@@ -115,7 +115,9 @@ public class GameActivity extends SDLActivity implements InputManager.InputDevic
 
     /** An Android action selected from the native settings menu (game-frontend/android.cpp). */
     public void onMenuAction(String action) {
-        if ("diagnostic".equals(action))
+        if ("driver".equals(action))
+            runOnUiThread(() -> DriverImport.pick(this));
+        else if ("diagnostic".equals(action))
             runOnUiThread(() -> ImportDiagnostics.share(this));
         else if ("controls".equals(action))
             runOnUiThread(this::openTouchEditor);

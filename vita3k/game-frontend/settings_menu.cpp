@@ -316,6 +316,7 @@ SettingsMenu::SettingsMenu(const IniLayout &layout, const Values &values, const 
         if (section.name == "controls")
             action("controls", "Edit touch layout", "Move, resize, and configure on-screen controls over the game.");
         if (section.name == "debug") {
+            action("driver", "Import driver ZIP", "Store a driver package; select it and restart to apply.");
             action("diagnostic", "Share diagnostic report", "Share existing setup/runtime logs with device and application details.");
         }
 #endif
