@@ -59,7 +59,8 @@ public:
     bool begin_launch(const AppLaunchRequest &launch_request, bool update_last_time_used = true);
     bool initialize_renderer(renderer::FrameHost &frame);
     bool initialize_runtime();
-    bool load_and_run();
+    // Called after loading the main module, before guest and renderer threads start.
+    bool load_and_run(const std::function<void()> &before_app_start = {});
     bool set_pause_reason(AppSessionPauseReason reason, bool enabled);
     bool set_input_intercepted(bool enabled);
     void stop(AppSessionStopReason reason = AppSessionStopReason::UserRequest);

@@ -106,7 +106,7 @@ bool AppSessionController::initialize_runtime() {
     return true;
 }
 
-bool AppSessionController::load_and_run() {
+bool AppSessionController::load_and_run(const std::function<void()> &before_app_start) {
     std::lock_guard<std::mutex> lock(mutex);
     const AppSessionPhase phase = current_phase.load(std::memory_order_relaxed);
     if (phase != AppSessionPhase::Launching || !renderer_initialized || !runtime_initialized) {
@@ -119,6 +119,9 @@ bool AppSessionController::load_and_run() {
     int32_t main_module_id = 0;
     if (load_app(main_module_id, emuenv, active_launch_request) != Success)
         return false;
+
+    if (before_app_start)
+        before_app_start();
 
     emuenv.renderer->set_app(emuenv.io.title_id.c_str(), emuenv.self_name.c_str());
     prepare_game_launch_overlay(emuenv);

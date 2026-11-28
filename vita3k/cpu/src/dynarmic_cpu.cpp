@@ -750,6 +750,7 @@ void DynarmicCPU::aot_sync_to_guest() {
     guest.tpidruro = cp15->get_tpidruro();
     guest.excl_valid = 0;
     guest.embedder = static_cast<AotOwner *>(this);
+    guest.reserved = aot_host_flags();
 }
 
 void DynarmicCPU::aot_sync_from_guest() {

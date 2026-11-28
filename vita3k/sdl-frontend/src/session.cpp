@@ -277,7 +277,7 @@ int run(EmuEnvState &emuenv, app::AppSessionController &session, AppLaunchReques
             break;
         }
 
-        if (!session.load_and_run()) {
+        if (!session.load_and_run(hooks.before_app_start)) {
             LOG_ERROR("Failed to load or start the app session.");
             exit_code = -1;
             cleanup_launch(app::AppSessionStopReason::LaunchFailure);

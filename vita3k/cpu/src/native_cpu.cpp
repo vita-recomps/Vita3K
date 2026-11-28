@@ -47,6 +47,7 @@ void NativeCPU::missing_native_code(uint32_t pc) {
 // -1 when guest code has no native code
 int NativeCPU::run() {
     halted = false;
+    guest.reserved = aot_host_flags();
     parent->svc_called = false;
     const uint32_t halt = aot_halt();
     try {

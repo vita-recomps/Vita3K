@@ -1687,6 +1687,9 @@ int run(Profile &profile, int argc, char *argv[]) {
         SDL_SetWindowTitle(window, title.c_str());
     };
 
+    if (profile.hooks.before_app_start)
+        hooks.before_app_start = [&] { profile.hooks.before_app_start(ctx); };
+
     app::AppSessionController session(emuenv);
     session_ptr = &session;
 #ifdef __ANDROID__

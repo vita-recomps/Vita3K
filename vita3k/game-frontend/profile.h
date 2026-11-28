@@ -76,6 +76,8 @@ struct Hooks {
     std::function<void(Context &, bool repatch)> before_mods;
     // once the game is known to be installed, before it starts (add-ons, the game's files, GXM)
     std::function<void(Context &)> before_run;
+    // Once the main module is loaded, before the guest and renderer threads start.
+    std::function<void(Context &)> before_app_start;
     // every frame of the frontend's loop
     std::function<void(Context &)> on_tick;
     // --dump-elfs: right before the dump run quits (load modules the game loads only later)

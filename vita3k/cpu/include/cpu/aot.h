@@ -52,8 +52,13 @@ std::string aot_load_failures();
 
 // A module (by the name stem of its ELF, e.g. "eboot") runs natively, its code checked against guest
 // memory, and was generated with an override feature of the game project (aot_abi.h
-// ARMRECOMP_AOT_FEATURES; ss-delta docs/decisions.md D30). False until the module's first native call.
+// ARMRECOMP_AOT_FEATURES; ss-delta docs/decisions.md D30). False until a native lookup verifies it.
 bool aot_module_has_feature(const std::string &module_stem, const std::string &feature);
+
+// Session options for native overrides, passed in GuestContext::reserved (zero for old hosts).
+inline constexpr uint32_t AOT_HOST_CONFIRM_CROSS = 1u << 0;
+void aot_set_host_flags(uint32_t flags);
+uint32_t aot_host_flags();
 
 // Where a module's native code expects its code segment: the page of its first function, found by
 // the name of the ELF it was generated from without the extension (e.g. "adhoc_matching"), or 0.

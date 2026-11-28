@@ -25,6 +25,7 @@
 #include <emuenv/state.h>
 #include <mem/ptr.h>
 #include <packages/sfo.h>
+#include <renderer/state.h>
 #include <util/log.h>
 
 #include <cstdlib>
@@ -38,12 +39,29 @@ namespace layout = game_frontend::layout;
 
 constexpr const char *TITLE_ID = "PCSG00351";
 constexpr const char *PATCH_CPK = "NOVA_FileList_Vita_patch.cpk";
+constexpr Address PAD_CONVERSION = 0x81b1c959; // Thumb entry on update 1.05
 
 constexpr Address FRAME_CLOCK_PTR = 0x82474314;
 constexpr Address FRAME_RATE_OFFSET = 0xcc;
 constexpr Address PHYSICS_STEP = 0x82474334;
 constexpr float VITA_PHYSICS_STEP = 1.0f / 31.0f;
 constexpr float PHYSICS_STEP_60 = 0.016f;
+
+void apply_confirm_button(game_frontend::Context &ctx) {
+    auto &emuenv = *ctx.emuenv;
+    const bool requested_cross = ctx.settings->values.get("game.confirm_button") == "cross";
+    const bool cross = requested_cross && emuenv.app_info.app_version == "1.05"
+        && aot_lookup(PAD_CONVERSION) && aot_module_has_feature("eboot", "confirm_button");
+    aot_set_host_flags(cross ? AOT_HOST_CONFIRM_CROSS : 0);
+    if (requested_cross && !cross)
+        LOG_WARN("confirm_button: Cross requires a 1.05 eboot built with the confirm override. Using Circle.");
+
+    const auto button = cross ? SCE_SYSTEM_PARAM_ENTER_BUTTON_CROSS : SCE_SYSTEM_PARAM_ENTER_BUTTON_CIRCLE;
+    emuenv.cfg.sys_button = button;
+    emuenv.cfg.current_config.sys_button = button;
+    emuenv.renderer->sys_button = button;
+    LOG_INFO("confirm_button: {}", cross ? "Cross" : "Circle");
+}
 
 bool apply_frame_rate(EmuEnvState &emuenv, int current, int requested) {
     auto &mem = emuenv.mem;
@@ -120,6 +138,12 @@ game_frontend::IniLayout ini_layout() {
         "How the game's memory is shared with the graphics card (Vita3K's memory mapping). Read\n"
         "when the game starts." };
     mapping.title = "Memory mapping";
+    game_frontend::SettingSpec confirm_button{ "confirm_button", Kind::Choice, "circle", 0, 0,
+        { "circle", "cross" },
+        "Confirm with Circle or Cross in Nova and Vita dialogs. Swaps their actions in gameplay too.\n"
+        "In-game prompts keep their original icons. Changes apply after restart." };
+    confirm_button.title = "Confirm button";
+    confirm_button.choice_labels = { "Circle", "Cross" };
     return {
         "Re:NOVA settings. Lines starting with ; are comments; delete the ; to use a line.",
         {
@@ -132,7 +156,7 @@ game_frontend::IniLayout ini_layout() {
                 { { "pstv_mode", Kind::Bool, "false", 0, 0, {},
                     "Run as a PS TV, where the game takes a DualShock's L2/R2 and L3/R3 and has no\n"
                     "touchscreens. Being studied. Read when the game starts." } } },
-            { "game", "", { layout::repatch() } },
+            { "game", "", { layout::repatch(), confirm_button } },
             layout::recompiled(id),
             layout::debug(id),
             layout::keyboard(),
@@ -176,6 +200,7 @@ int main(int argc, char *argv[]) {
     profile.hooks.before_mods = [](game_frontend::Context &ctx, bool repatch) {
         log_patch(*ctx.emuenv, repatch);
     };
+    profile.hooks.before_app_start = apply_confirm_button;
     profile.hooks.on_tick = [current = 30](game_frontend::Context &ctx) mutable {
         const int requested = ctx.settings->values.get("display.frame_rate") == "60" ? 60 : 30;
         if (requested != current && apply_frame_rate(*ctx.emuenv, current, requested))

@@ -83,6 +83,7 @@ struct Registry {
     std::unordered_map<uint32_t, std::pair<AotFn, LoadedModule *>> resumes;
     MemState *mem = nullptr;
     Address sentinel = 0;
+    std::atomic<uint32_t> host_flags{ 0 };
     Address halt = 0;
     bool enabled = false;
     bool count_jit_insns = false;
@@ -217,6 +218,7 @@ void aot_init(MemState &mem, Address sentinel) {
     static std::once_flag loaded;
     std::call_once(loaded, load_modules);
     registry.enabled = false;
+    aot_set_host_flags(0);
     registry.functions.clear();
     registry.resumes.clear();
     if (registry.modules.empty())
@@ -476,6 +478,14 @@ bool aot_module_has_feature(const std::string &module_stem, const std::string &f
                 return true;
     }
     return false;
+}
+
+void aot_set_host_flags(uint32_t flags) {
+    registry.host_flags.store(flags, std::memory_order_relaxed);
+}
+
+uint32_t aot_host_flags() {
+    return registry.host_flags.load(std::memory_order_relaxed);
 }
 
 AotFn aot_lookup(uint32_t addr) {

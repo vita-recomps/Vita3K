@@ -40,6 +40,8 @@ struct Hooks {
     std::function<void(SDL_Window *window)> on_window;
     // The app was found and starts booting
     std::function<void(const std::string &app_path)> on_launch;
+    // The app's main module is loaded and its guest threads have yet to start
+    std::function<void()> before_app_start;
     // The gamepad's guide button was pressed
     std::function<void()> on_guide_button;
     // The text or state of the active IME changed
