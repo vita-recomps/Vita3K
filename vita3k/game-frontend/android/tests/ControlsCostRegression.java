@@ -17,7 +17,7 @@
 
 package io.github.vitarecomps.frontend;
 
-import java.util.*;
+import java.util.HashMap;
 
 public class ControlsCostRegression {
     static class SystemClock {
@@ -155,125 +155,6 @@ public class ControlsCostRegression {
         }
     }
 
-    final class NewStick {
-        Settings config = new Settings();
-        final FloatingAnalog floating = new FloatingAnalog();
-        int modeValue, curveValue, restrictionValue;
-        boolean availableValue = true,
-                followValue,
-                invertXValue,
-                invertYValue,
-                idleValue,
-                baseValue = true,
-                knobValue = true;
-        float marginValue = 24,
-                activationValue = 1.5f,
-                radiusValue = 60,
-                sxValue = 1,
-                syValue = 1,
-                deadValue = .08f,
-                maximumValue = 1,
-                smoothingValue;
-
-        boolean available() {
-            return availableValue;
-        }
-
-        int mode() {
-            return modeValue;
-        }
-
-        float option(String k, float fallback) {
-            return (float) config.optDouble(k, fallback);
-        }
-
-        void refresh() {
-            modeValue = config.optInt("mode", 0);
-            availableValue = config.optBoolean("enabled", true);
-            marginValue = option("margin", 24);
-            activationValue = option("activationScale", 1.5f);
-            radiusValue = Math.max(20, Math.min(160, option("radius", 60)));
-            sxValue = option("sx", 1);
-            syValue = option("sy", 1);
-            deadValue = option("dead", .08f);
-            maximumValue = option("maximum", 1);
-            smoothingValue = option("smoothing", 0);
-            curveValue = config.optInt("curve", 0);
-            restrictionValue = config.optInt("restrict", 0);
-            followValue = config.optBoolean("follow", false);
-            invertXValue = config.optBoolean("invertX", false);
-            invertYValue = config.optBoolean("invertY", false);
-            idleValue = config.optBoolean("idle", false);
-            baseValue = config.optBoolean("base", true);
-            knobValue = config.optBoolean("knob", true);
-        }
-
-        boolean region(float x, float y) {
-            return AnalogActivation.contains(
-                    x, y, homeX, homeY, radius, marginValue, density, activationValue);
-        }
-
-        boolean tick() {
-            if (pointer < 0 || mode() == 0) return false;
-            boolean pending = floating.tick(SystemClock.uptimeMillis(), smoothingValue);
-            x = floating.x;
-            y = floating.y;
-            centerX = floating.baseX;
-            centerY = floating.baseY;
-            return pending;
-        }
-
-        private final AnalogControl analog = new AnalogControl();
-        float homeX, homeY, radius; // where it rests, the base's radius
-        float centerX, centerY; // while held: where the finger came down
-        float x, y; // -1 to 1, right and down positive
-        int pointer = -1;
-
-        void press(int id, float px, float py) {
-            pointer = id;
-            centerX = px;
-            centerY = py;
-            x = y = 0;
-            if (mode() != 0) {
-                floating.press(
-                        mode() == 1 ? homeX : px,
-                        mode() == 1 ? homeY : py,
-                        SystemClock.uptimeMillis());
-                move(px, py);
-            }
-        }
-
-        void move(float px, float py) {
-            if (mode() != 0) {
-                floating.move(
-                        px,
-                        py,
-                        radiusValue * density,
-                        mode() == 2 && followValue,
-                        sxValue,
-                        syValue,
-                        deadValue,
-                        maximumValue,
-                        curveValue,
-                        restrictionValue,
-                        invertXValue,
-                        invertYValue);
-                if (tick()) scheduleAnalog();
-                return;
-            }
-            analog.move(px - centerX, py - centerY, radius);
-            x = analog.x;
-            y = analog.y;
-        }
-
-        void release() {
-            analog.release();
-            floating.release();
-            pointer = -1;
-            x = y = 0;
-        }
-    }
-
     public static void main(String[] args) {
         ControlsCostRegression h = new ControlsCostRegression();
         int samples = 0, oldUnsmoothed = 0, newUnsmoothed = 0;
@@ -281,7 +162,7 @@ public class ControlsCostRegression {
             for (int smooth = 0; smooth < 3; smooth++)
                 for (int restrict = 0; restrict < 5; restrict++) {
                     OldStick old = h.new OldStick();
-                    NewStick opt = h.new NewStick();
+                    StickInput opt = new StickInput();
                     Settings settings = new Settings();
                     settings.put("mode", mode);
                     settings.put("smoothing", smooth * .3);
@@ -292,14 +173,14 @@ public class ControlsCostRegression {
                     settings.put("invertY", true);
                     settings.put("curve", restrict % 3);
                     old.config = settings;
-                    opt.config = settings;
-                    opt.refresh();
-                    old.radius = opt.radius = 60;
-                    old.homeX = opt.homeX = 120;
-                    old.homeY = opt.homeY = 150;
+                    opt.response = new StickInput.Response(mode, 60 * h.density, 1.4f, .8f,
+                        .08f, 1, (float) (smooth * .3), restrict % 3, restrict, true, false, true);
+                    old.radius = 60;
+                    old.homeX = 120;
+                    old.homeY = 150;
                     SystemClock.time = 0;
                     old.press(7, 100, 100);
-                    opt.press(7, 100, 100);
+                    opt.press(7, 100, 100, old.homeX, old.homeY, old.radius, SystemClock.time);
                     for (int i = 1; i <= 500; i++) {
                         SystemClock.time = i * 16;
                         float x = 100 + (float) Math.sin(i * .07) * 180,
@@ -307,9 +188,7 @@ public class ControlsCostRegression {
                         h.schedules = 0;
                         old.move(x, y);
                         int before = h.schedules;
-                        h.schedules = 0;
-                        opt.move(x, y);
-                        int after = h.schedules;
+                        int after = opt.move(x, y, old.radius, SystemClock.time) ? 1 : 0;
                         if (smooth == 0) {
                             oldUnsmoothed += before;
                             newUnsmoothed += after;
@@ -324,14 +203,15 @@ public class ControlsCostRegression {
                     opt.release();
                     same(old.x, opt.x);
                     same(old.y, opt.y);
-                    if (opt.pointer != -1) throw new AssertionError("release");
+                    if (opt.pointer != -1 || opt.tick(SystemClock.time + 16))
+                        throw new AssertionError("Released stick must not schedule an update");
                 }
         if (newUnsmoothed != 0 || oldUnsmoothed == 0)
             throw new AssertionError("redundant scheduling");
         System.out.println(
                 "PASS "
                         + samples
-                        + " samples using actual old/new Stick classes: identical"
+                        + " stick samples: identical"
                         + " axes/base/release; unsmoothed schedule requests "
                         + oldUnsmoothed
                         + " -> "

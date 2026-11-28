@@ -30,7 +30,11 @@ public final class EditorGeometry {
             float width,
             float height,
             float density) {
-        float radius = Math.min(22 * density, Math.min(width, height) / 9),
+        if (width <= 0 || height <= 0 || density <= 0)
+            throw new IllegalArgumentException("Editor viewport and density must be positive");
+        float shortSide = Math.min(width, height);
+        float space = Math.min(2 * density, shortSide / 36);
+        float radius = Math.min(22 * density, shortSide / 9),
                 gap = 6 * density,
                 cx = (left + right) / 2,
                 cy = (top + bottom) / 2;
@@ -40,31 +44,32 @@ public final class EditorGeometry {
             candidates[i][0] =
                     clamp(
                             cx + ((right - left) / 2 + radius + gap) * (float) Math.cos(angle),
-                            radius + 2,
-                            width - radius - 2);
+                            radius + space,
+                            width - radius - space);
             candidates[i][1] =
                     clamp(
                             cy + ((bottom - top) / 2 + radius + gap) * (float) Math.sin(angle),
-                            radius + 2,
-                            height - radius - 2);
+                            radius + space,
+                            height - radius - space);
         }
         int n = 8;
         for (int y = 0; y < 3; y++)
             for (int x = 0; x < 3; x++) {
-                candidates[n][0] = radius + 2 + x * (width - 2 * radius - 4) / 2;
-                candidates[n++][1] = radius + 2 + y * (height - 2 * radius - 4) / 2;
+                candidates[n][0] = radius + space + x * (width - 2 * (radius + space)) / 2;
+                candidates[n++][1] = radius + space + y * (height - 2 * (radius + space)) / 2;
             }
         float[] result = new float[7];
         result[6] = radius;
         for (int tool = 0; tool < 3; tool++) {
             int best = -1;
             float bestScore = Float.MAX_VALUE;
+            boolean bestOverlaps = true;
             for (int i = 0; i < candidates.length; i++) {
                 float x = candidates[i][0], y = candidates[i][1];
                 boolean collides = false;
                 for (int j = 0; j < tool; j++) {
                     float dx = x - result[2 * j], dy = y - result[2 * j + 1];
-                    if (dx * dx + dy * dy < (2 * radius + 2) * (2 * radius + 2)) {
+                    if (dx * dx + dy * dy < (2 * radius + space) * (2 * radius + space)) {
                         collides = true;
                         break;
                     }
@@ -74,21 +79,21 @@ public final class EditorGeometry {
                         ny = clamp(y, top, bottom),
                         dx = x - nx,
                         dy = y - ny;
-                float overlap = dx * dx + dy * dy < radius * radius ? 1000000 : 0;
+                boolean overlaps = dx * dx + dy * dy < radius * radius;
                 float preferred = (i - (tool == 0 ? 0 : tool == 1 ? 1 : 2) + 8) % 8;
                 float score =
-                        overlap
-                                + (x - cx) * (x - cx)
+                        (x - cx) * (x - cx)
                                 + (y - cy) * (y - cy)
                                 + preferred * radius * radius * .1f
                                 + (i >= 8 ? radius * radius : 0);
-                if (score < bestScore) {
+                if ((!overlaps && bestOverlaps) || (overlaps == bestOverlaps && score < bestScore)) {
                     bestScore = score;
+                    bestOverlaps = overlaps;
                     best = i;
                 }
             }
             if (best < 0)
-                throw new IllegalStateException("Area insuficiente para ferramentas do editor");
+                throw new IllegalStateException("Not enough space for editor tools");
             result[tool * 2] = candidates[best][0];
             result[tool * 2 + 1] = candidates[best][1];
         }

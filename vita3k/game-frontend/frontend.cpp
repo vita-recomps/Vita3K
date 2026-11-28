@@ -87,6 +87,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace game_frontend {
@@ -100,7 +101,8 @@ void android_set_session(app::AppSessionController *session); // android.cpp
 void android_configure_screen_controls(bool enabled, int size, int opacity, const std::vector<std::pair<float, float>> &spots,
     uint32_t latch_button, const std::string &latch_label);
 void android_settings_menu_open(bool open);
-void android_menu_action(const std::string &action);
+bool android_menu_action(const std::string &action);
+bool android_touch_editor_closed();
 #endif
 
 namespace {
@@ -1114,6 +1116,10 @@ int run(Profile &profile, int argc, char *argv[]) {
     // are written to the settings file here, on the main thread, and the live ones applied.
     app::AppSessionController *session_ptr = nullptr; // set once the session exists, below
     std::shared_ptr<SettingsMenu> menu;
+#ifdef __ANDROID__
+    bool touch_editor_requested = false;
+    bool touch_editor_open = false;
+#endif
     const auto toggle_capture = [&](input::PhysicalKeyCode key) {
         if (!mouse_camera_on() || menu
             || std::find(capture_keys.begin(), capture_keys.end(), key) == capture_keys.end())
@@ -1139,7 +1145,13 @@ int run(Profile &profile, int argc, char *argv[]) {
 #endif
     const auto apply_change = [&](const SettingsMenu::Change &change) {
 #ifdef __ANDROID__
-        if (change.section == "android_action") { android_menu_action(change.key); return; }
+        if (change.section == "android_action") {
+            if (change.key == "controls")
+                touch_editor_requested = true;
+            else
+                android_menu_action(change.key);
+            return;
+        }
 #endif
         std::string error;
         if (!save_setting(settings_file(ctx.exe_dir, profile.id, ctx.player), change.section, change.key, change.value, error))
@@ -1209,6 +1221,10 @@ int run(Profile &profile, int argc, char *argv[]) {
 #endif
     };
     const auto open_menu = [&] {
+#ifdef __ANDROID__
+        if (touch_editor_open || touch_editor_requested)
+            return;
+#endif
         if (menu || !session_ptr || !emuenv.overlay_manager || !emuenv.renderer)
             return;
         menu = emuenv.overlay_manager->create<SettingsMenu>(profile.ini, settings.values, profile.name, settings.touches, profile.default_touches);
@@ -1220,6 +1236,10 @@ int run(Profile &profile, int argc, char *argv[]) {
 #endif
         LOG_INFO("Settings menu: open");
     };
+    const auto release_menu_pause = [&] {
+        session_ptr->set_pause_reason(app::AppSessionPauseReason::Menu, false);
+        emuenv.renderer->hide_pause_overlay = false;
+    };
     const auto close_menu = [&] {
         if (!menu)
             return;
@@ -1229,11 +1249,16 @@ int run(Profile &profile, int argc, char *argv[]) {
             apply_change(change);
         emuenv.overlay_manager->remove<SettingsMenu>();
         menu.reset();
-        session_ptr->set_pause_reason(app::AppSessionPauseReason::Menu, false);
-        emuenv.renderer->hide_pause_overlay = false;
 #ifdef __ANDROID__
         android_settings_menu_open(false);
+        // Retain the Menu pause across the handoff, including its Ad Hoc rules.
+        if (std::exchange(touch_editor_requested, false)) {
+            touch_editor_open = android_menu_action("controls");
+            if (touch_editor_open)
+                return;
+        }
 #endif
+        release_menu_pause();
         LOG_INFO("Settings menu: closed");
     };
 
@@ -1550,9 +1575,21 @@ int run(Profile &profile, int argc, char *argv[]) {
                 SDL_Event quit{};
                 quit.type = SDL_EVENT_QUIT;
                 SDL_PushEvent(&quit);
-            } else if (menu->close_requested())
+            }
+#ifdef __ANDROID__
+            else if (touch_editor_requested)
+                close_menu();
+#endif
+            else if (menu->close_requested())
                 close_menu();
         }
+#ifdef __ANDROID__
+        if (touch_editor_open && android_touch_editor_closed()) {
+            touch_editor_open = false;
+            release_menu_pause();
+            LOG_INFO("Touch layout editor: closed");
+        }
+#endif
         {
             // Select (Back, View) held for a second on any gamepad: the menu, open or closed
             bool select = false;

@@ -24,7 +24,7 @@ public final class InputStateAggregator {
     private final boolean[] left, right, seen;
     private final long[] leftOrder, rightOrder;
     private long sequence;
-    public int outputButtons;
+    public int inputButtons, outputButtons;
     public float outputLx, outputLy, outputRx, outputRy;
 
     public InputStateAggregator(int capacity) {
@@ -99,6 +99,7 @@ public final class InputStateAggregator {
                 rs = i;
             }
         }
+        inputButtons = mask;
         outputButtons = resolveOpposites(mask);
         outputLx = ls < 0 ? 0 : lx[ls];
         outputLy = ls < 0 ? 0 : ly[ls];
@@ -111,7 +112,7 @@ public final class InputStateAggregator {
             buttons[i] = 0;
             left[i] = right[i] = seen[i] = false;
         }
-        outputButtons = 0;
+        inputButtons = outputButtons = 0;
         outputLx = outputLy = outputRx = outputRy = 0;
     }
 

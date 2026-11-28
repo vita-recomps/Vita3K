@@ -19,189 +19,115 @@ package io.github.vitarecomps.frontend;
 
 import android.app.AlertDialog;
 import android.content.Context;
-import android.widget.*;
+import android.widget.ArrayAdapter;
+import android.widget.CheckBox;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.SeekBar;
+import android.widget.Spinner;
+import android.widget.TextView;
 
-import org.json.*;
+import org.json.JSONObject;
 
-import java.util.*;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Consumer;
 
 final class AnalogOptions {
-    interface Commit {
-        void accept(JSONObject settings);
-    }
+    private AnalogOptions() {}
 
-    static void show(Context context, boolean left, JSONObject original, Commit commit) {
-        JSONObject draft;
-        try {
-            draft = new JSONObject(original.toString());
-        } catch (Exception e) {
-            draft = new JSONObject();
-        }
-        final JSONObject value = draft;
-        LinearLayout body = new LinearLayout(context);
-        body.setOrientation(1);
-        int pad = (int) (16 * context.getResources().getDisplayMetrics().density);
+    static AlertDialog show(Context context, boolean left, JSONObject value, Consumer<JSONObject> commit) {
+        AlertDialog.Builder dialog = new AlertDialog.Builder(context, android.R.style.Theme_DeviceDefault_Dialog_Alert);
+        Context themed = dialog.getContext();
+        LinearLayout body = new LinearLayout(themed);
+        body.setOrientation(LinearLayout.VERTICAL);
+        int pad = Math.round(16 * context.getResources().getDisplayMetrics().density);
         body.setPadding(pad, pad, pad, pad);
-        ScrollView scroll = new ScrollView(context);
+        ScrollView scroll = new ScrollView(themed);
         scroll.addView(body);
-        TextView note = new TextView(context);
-        note.setText(
-                "Original preserva a resposta anterior. Fixo usa o centro; flutuante nasce no toque"
-                    + " dentro do controle e sua margem. Fora dessa area, o toque vai ao jogo."
-                    + " Botoes e direcional tem prioridade. Salve o editor para manter.");
+        TextView note = new TextView(themed);
+        note.setText("Classic uses the original response. Fixed uses the drawn center. Floating starts "
+            + "where you touch inside its activation area. Buttons and Vita touch spots take priority.");
         body.addView(note);
+
+        if (value.optInt("visibilityVersion", 0) < 1)
+            value.remove("idle");
+        TouchLayoutStore.put(value, "visibilityVersion", 1);
         List<Runnable> save = new ArrayList<>();
-        choice(
-                context,
-                body,
-                value,
-                save,
-                "mode",
-                "Modo",
-                new String[] {"Original", "Fixo", "Flutuante"},
-                0);
-        number(
-                context,
-                body,
-                value,
-                save,
-                "activationScale",
-                "Area de ativacao (%; 100 = 1x)",
-                150,
-                100,
-                300,
-                100);
-        number(
-                context,
-                body,
-                value,
-                save,
-                "margin",
-                "Margem de ativacao ao redor (dp)",
-                24,
-                0,
-                80,
-                1);
-        number(context, body, value, save, "radius", "Raio (dp)", 60, 20, 160, 1);
-        number(context, body, value, save, "sx", "Sensibilidade X (%)", 100, 10, 300, 100);
-        number(context, body, value, save, "sy", "Sensibilidade Y (%)", 100, 10, 300, 100);
-        number(context, body, value, save, "dead", "Zona morta (%)", 8, 0, 80, 100);
-        number(context, body, value, save, "maximum", "Intensidade maxima (%)", 100, 10, 100, 100);
-        number(context, body, value, save, "smoothing", "Suavizacao (%)", 0, 0, 100, 100);
-        choice(
-                context,
-                body,
-                value,
-                save,
-                "curve",
-                "Curva",
-                new String[] {"Linear", "Precisao", "Rapida"},
-                0);
-        choice(
-                context,
-                body,
-                value,
-                save,
-                "restrict",
-                "Direcoes",
-                new String[] {"360 graus", "4 direcoes", "8 direcoes", "Horizontal", "Vertical"},
-                0);
-        check(context, body, value, save, "follow", "Base acompanha o dedo", false);
-        check(context, body, value, save, "invertX", "Inverter X", false);
-        check(context, body, value, save, "invertY", "Inverter Y", false);
-        check(context, body, value, save, "base", "Mostrar base", true);
-        check(context, body, value, save, "knob", "Mostrar alavanca", true);
-        check(context, body, value, save, "idle", "Mostrar flutuante quando solto", false);
-        new AlertDialog.Builder(context)
-                .setTitle(left ? "Analogico esquerdo" : "Analogico direito")
-                .setView(scroll)
-                .setPositiveButton(
-                        "Aplicar",
-                        (d, w) -> {
-                            for (Runnable r : save) r.run();
-                            commit.accept(value);
-                        })
-                .setNegativeButton("Cancelar", null)
-                .show();
+        choice(body, value, save, "mode", "Mode", new String[] { "Classic", "Fixed", "Floating" });
+        number(body, value, save, "activationScale", "Activation area (%)", 150, 100, 300, 100);
+        number(body, value, save, "margin", "Activation margin (dp)", 24, 0, 80, 1);
+        number(body, value, save, "radius", "Stick travel radius (dp)", 60, 20, 160, 1);
+        number(body, value, save, "sx", "X sensitivity (%)", 100, 10, 300, 100);
+        number(body, value, save, "sy", "Y sensitivity (%)", 100, 10, 300, 100);
+        number(body, value, save, "dead", "Deadzone (%)", 8, 0, 80, 100);
+        number(body, value, save, "maximum", "Maximum output (%)", 100, 10, 100, 100);
+        number(body, value, save, "smoothing", "Smoothing (%)", 0, 0, 100, 100);
+        choice(body, value, save, "curve", "Response curve", new String[] { "Linear", "Precision", "Fast" });
+        choice(body, value, save, "restrict", "Direction lock", new String[] { "360°", "4-way", "8-way", "Horizontal", "Vertical" });
+        check(body, value, save, "follow", "Floating base follows finger", false);
+        check(body, value, save, "invertX", "Invert X", false);
+        check(body, value, save, "invertY", "Invert Y", false);
+        check(body, value, save, "base", "Show base", true);
+        check(body, value, save, "knob", "Show knob", true);
+        check(body, value, save, "idle", "Show floating stick while idle", false);
+
+        return dialog.setTitle(left ? "Left stick" : "Right stick")
+            .setView(scroll)
+            .setPositiveButton("Apply", (d, which) -> {
+                for (Runnable action : save)
+                    action.run();
+                commit.accept(value);
+            })
+            .setNegativeButton("Cancel", null)
+            .show();
     }
 
-    static void put(JSONObject o, String k, Object v) {
-        try {
-            o.put(k, v);
-        } catch (JSONException e) {
-            throw new IllegalStateException(e);
-        }
-    }
-
-    static void choice(
-            Context c,
-            LinearLayout b,
-            JSONObject o,
-            List<Runnable> save,
-            String k,
-            String name,
-            String[] choices,
-            int fallback) {
-        TextView label = new TextView(c);
+    private static void choice(LinearLayout body, JSONObject value, List<Runnable> save,
+            String key, String name, String[] choices) {
+        Context context = body.getContext();
+        TextView label = new TextView(context);
         label.setText(name);
-        b.addView(label);
-        Spinner s = new Spinner(c);
-        s.setAdapter(
-                new ArrayAdapter<String>(
-                        c, android.R.layout.simple_spinner_dropdown_item, choices));
-        s.setSelection(Math.max(0, Math.min(choices.length - 1, o.optInt(k, fallback))));
-        b.addView(s);
-        save.add(() -> put(o, k, s.getSelectedItemPosition()));
+        body.addView(label);
+        Spinner spinner = new Spinner(context);
+        spinner.setAdapter(new ArrayAdapter<>(context, android.R.layout.simple_spinner_dropdown_item, choices));
+        spinner.setSelection(Math.max(0, Math.min(choices.length - 1, value.optInt(key, 0))));
+        body.addView(spinner);
+        save.add(() -> TouchLayoutStore.put(value, key, spinner.getSelectedItemPosition()));
     }
 
-    static void number(
-            Context c,
-            LinearLayout b,
-            JSONObject o,
-            List<Runnable> save,
-            String k,
-            String name,
-            int fallback,
-            int min,
-            int max,
-            float scale) {
-        TextView text = new TextView(c);
-        SeekBar s = new SeekBar(c);
-        s.setMax(max - min);
-        s.setProgress(
-                Math.max(
-                        0,
-                        Math.min(
-                                max - min,
-                                (int) Math.round(o.optDouble(k, fallback / scale) * scale) - min)));
-        text.setText(name + ": " + (s.getProgress() + min));
-        b.addView(text);
-        b.addView(s);
-        s.setOnSeekBarChangeListener(
-                new SeekBar.OnSeekBarChangeListener() {
-                    public void onProgressChanged(SeekBar v, int p, boolean user) {
-                        text.setText(name + ": " + (p + min));
-                    }
+    private static void number(LinearLayout body, JSONObject value, List<Runnable> save,
+            String key, String name, int fallback, int min, int max, float scale) {
+        TextView text = new TextView(body.getContext());
+        SeekBar slider = new SeekBar(body.getContext());
+        slider.setMax(max - min);
+        double stored = value.optDouble(key, fallback / scale) * scale;
+        int position = Double.isFinite(stored) ? (int) Math.round(Math.max(min, Math.min(max, stored))) : fallback;
+        slider.setProgress(position - min);
+        text.setText(name + " — " + position);
+        body.addView(text);
+        body.addView(slider);
+        slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar view, int progress, boolean user) {
+                text.setText(name + " — " + (progress + min));
+            }
 
-                    public void onStartTrackingTouch(SeekBar v) {}
+            @Override
+            public void onStartTrackingTouch(SeekBar view) {}
 
-                    public void onStopTrackingTouch(SeekBar v) {}
-                });
-        save.add(() -> put(o, k, (s.getProgress() + min) / scale));
+            @Override
+            public void onStopTrackingTouch(SeekBar view) {}
+        });
+        save.add(() -> TouchLayoutStore.put(value, key, (slider.getProgress() + min) / scale));
     }
 
-    static void check(
-            Context c,
-            LinearLayout b,
-            JSONObject o,
-            List<Runnable> save,
-            String k,
-            String name,
-            boolean fallback) {
-        CheckBox x = new CheckBox(c);
-        x.setText(name);
-        x.setChecked(o.optBoolean(k, fallback));
-        b.addView(x);
-        save.add(() -> put(o, k, x.isChecked()));
+    private static void check(LinearLayout body, JSONObject value, List<Runnable> save,
+            String key, String name, boolean fallback) {
+        CheckBox check = new CheckBox(body.getContext());
+        check.setText(name);
+        check.setChecked(value.optBoolean(key, fallback));
+        body.addView(check);
+        save.add(() -> TouchLayoutStore.put(value, key, check.isChecked()));
     }
 }

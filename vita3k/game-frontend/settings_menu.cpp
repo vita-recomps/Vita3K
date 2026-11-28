@@ -297,7 +297,7 @@ SettingsMenu::SettingsMenu(const IniLayout &layout, const Values &values, const 
         Page page{ page_title(section.name), {} };
         for (const auto &spec : section.settings) {
 #ifdef __ANDROID__
-            if (spec.desktop_only)
+            if (spec.desktop_only || (section.name == "controls" && spec.key == "on_screen_size"))
                 continue;
 #endif
             Row row;
@@ -313,7 +313,8 @@ SettingsMenu::SettingsMenu(const IniLayout &layout, const Values &values, const 
             row.spec.help = help; row.spec.live = true; row.editable = true;
             page.rows.push_back(std::move(row));
         };
-        if (section.name == "controls") action("controls", "Edit touch controls", "Edit control geometry and local touch/stick bindings.");
+        if (section.name == "controls")
+            action("controls", "Edit touch layout", "Move, resize, and configure on-screen controls over the game.");
         if (section.name == "debug") {
             action("diagnostic", "Share diagnostic report", "Share existing setup/runtime logs with device and application details.");
         }

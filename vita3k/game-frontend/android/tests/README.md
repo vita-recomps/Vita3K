@@ -23,3 +23,21 @@ Compile the frontend against Android SDK 35 and the pinned SDL Android sources a
 3. Query an exported report URI with null projection, size only, name only, and size then name. Verify returned supported columns and values follow the requested order. Reject write access, invented filenames, traversal paths and missing reports.
 4. After a failed setup step, export from setup again and verify the relevant setup log or native-launch error is present. Also check the in-game Debug action where setup has succeeded.
 5. Leave/rotate/recreate the activity during report preparation and confirm there is no stale dialog or crash. Report preparation must leave the UI responsive.
+
+## Touch layout host checks
+
+Use JDK 17 or later and the [org.json 20240303 JAR](https://maven-central.storage-download.googleapis.com/maven2/org/json/json/20240303/json-20240303.jar). From the Vita3K repository root in Bash, with the JAR saved in `out/`:
+
+```sh
+android=vita3k/game-frontend/android
+src=$android/src/main/java/io/github/vitarecomps/frontend
+json=out/json-20240303.jar
+classes=out/touch-layout-test
+javac --release 17 -encoding UTF-8 -cp "$json" -d "$classes" \
+    "$src"/{AnalogActivation,AnalogControl,ButtonAppearance,ControlElement,ControlLayout,DPadControl,EditorGeometry,FloatingAnalog,InputStateAggregator,StickInput,TouchInputManager,TouchTargetMap,TouchLayoutStore}.java \
+    "$android"/tests/{ControlsCostRegression,TouchLayoutTest}.java
+java -cp "$classes:$json" io.github.vitarecomps.frontend.ControlsCostRegression
+java -cp "$classes:$json" io.github.vitarecomps.frontend.TouchLayoutTest
+```
+
+On Windows, use `;` between entries on the Java classpath. The checks cover 22,500 stick response samples, idle scheduling, target coordinates at three aspect ratios, activation bounds, simultaneous input sources, touch cancellation, tool placement and layout persistence.

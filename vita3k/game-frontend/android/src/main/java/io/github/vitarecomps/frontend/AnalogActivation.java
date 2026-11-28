@@ -20,6 +20,8 @@ package io.github.vitarecomps.frontend;
 /** Activation uses the saved anchor, never the moving floating base. */
 public final class AnalogActivation {
     public static float reach(float radius, float marginDp, float density, float scale) {
+        if (!Float.isFinite(radius) || !Float.isFinite(marginDp) || !Float.isFinite(density) || radius < 0 || density <= 0)
+            return 0;
         return (radius + Math.max(0, Math.min(80, marginDp)) * density)
                 * Math.max(1, Math.min(3, Float.isFinite(scale) ? scale : 1.5f));
     }
@@ -35,6 +37,8 @@ public final class AnalogActivation {
             float scale) {
         if (!Float.isFinite(x)
                 || !Float.isFinite(y)
+                || !Float.isFinite(homeX)
+                || !Float.isFinite(homeY)
                 || !Float.isFinite(radius)
                 || !Float.isFinite(marginDp)
                 || !Float.isFinite(density)

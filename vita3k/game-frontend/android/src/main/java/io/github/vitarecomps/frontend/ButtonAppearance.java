@@ -54,6 +54,16 @@ public final class ButtonAppearance {
                 if (out.length() > 0) out.append('+');
                 out.append(names[i]);
             }
-        return out.length() == 0 ? "Botao" : out.toString();
+        return out.length() == 0 ? "Button" : out.toString();
+    }
+
+    static int faceColor(int mask) {
+        return switch (mask) {
+        case 0x1000 -> 0xff40e0b0;
+        case 0x2000 -> 0xffff6b6b;
+        case 0x4000 -> 0xff8ab4ff;
+        case 0x8000 -> 0xfff49ad8;
+        default -> 0xffffffff;
+        };
     }
 }

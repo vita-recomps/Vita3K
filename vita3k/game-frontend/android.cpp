@@ -46,6 +46,7 @@
 
 #include <jni.h>
 
+#include <atomic>
 #include <fstream>
 #include <mutex>
 #include <set>
@@ -63,6 +64,7 @@ EmuEnvState *s_emuenv = nullptr;
 // the running game's session, for the pause in the background (guarded by s_emuenv_mutex; null
 // outside sdl_frontend::run)
 app::AppSessionController *s_session = nullptr;
+std::atomic<bool> s_touch_editor_closed{ false };
 
 // The game pauses while the app is in the background, as behind the settings menu (the session's
 // Background reason; during Ad Hoc Play it keeps running, session_controller.cpp). Without it the
@@ -235,18 +237,21 @@ void android_set_session(app::AppSessionController *session) {
 // Calls a method of GameActivity, `call(env, activity, method)`, from the game's thread. The setup's
 // activities run this library too, without GameActivity's methods: nothing happens there.
 template <typename Call>
-void call_game_activity(const char *name, const char *signature, Call &&call) {
+bool call_game_activity(const char *name, const char *signature, Call &&call) {
     JNIEnv *env = static_cast<JNIEnv *>(SDL_GetAndroidJNIEnv());
     jobject activity = static_cast<jobject>(SDL_GetAndroidActivity()); // a local reference
     if (!env || !activity)
-        return;
+        return false;
     jclass cls = env->GetObjectClass(activity);
-    if (jmethodID method = env->GetMethodID(cls, name, signature))
+    jmethodID method = env->GetMethodID(cls, name, signature);
+    if (method)
         call(env, activity, method);
-    if (env->ExceptionCheck())
+    const bool failed = env->ExceptionCheck();
+    if (failed)
         env->ExceptionClear(); // NoSuchMethodError outside GameActivity
     env->DeleteLocalRef(cls);
     env->DeleteLocalRef(activity);
+    return method && !failed;
 }
 
 // The on-screen controls' settings ([controls]), the game's touch spots (960x544 points) they leave
@@ -283,10 +288,12 @@ void android_settings_menu_open(bool open) {
 
 // An Android action selected from the settings menu (e.g. "diagnostic" on the Debug page): flush the
 // async log first so the report captures the latest lines before Java reads vita3k.log
-void android_menu_action(const std::string &action) {
+bool android_menu_action(const std::string &action) {
+    if (action == "controls")
+        s_touch_editor_closed = false;
     if (action == "diagnostic")
         spdlog::apply_all([](const std::shared_ptr<spdlog::logger> &logger) { logger->flush(); });
-    call_game_activity("onMenuAction", "(Ljava/lang/String;)V", [&](JNIEnv *env, jobject activity, jmethodID method) {
+    return call_game_activity("onMenuAction", "(Ljava/lang/String;)V", [&](JNIEnv *env, jobject activity, jmethodID method) {
         jstring name = env->NewStringUTF(action.c_str());
         if (!name)
             return;
@@ -295,7 +302,16 @@ void android_menu_action(const std::string &action) {
     });
 }
 
+bool android_touch_editor_closed() {
+    return s_touch_editor_closed.exchange(false);
+}
+
 } // namespace game_frontend
+
+extern "C" JNIEXPORT void JNICALL
+Java_io_github_vitarecomps_frontend_GameActivity_onTouchEditorClosed(JNIEnv *, jclass) {
+    s_touch_editor_closed = true;
+}
 
 extern "C" JNIEXPORT void JNICALL
 Java_io_github_vitarecomps_frontend_GameSurface_setSurfaceStatus(JNIEnv *, jobject, jboolean surface_present) {

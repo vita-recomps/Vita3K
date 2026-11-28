@@ -23,8 +23,17 @@ public final class TouchTargetMap {
         return Float.isFinite(v) ? Math.max(0, Math.min(1, v)) : .5f;
     }
 
-    private static float scale(float w, float h) {
+    static float scale(float w, float h) {
         return Math.min(Math.max(1, w) / 960f, Math.max(1, h) / 544f);
+    }
+
+    private static float pixelSpan(float size) {
+        return Math.max(1, size - 1);
+    }
+
+    // Match SDLSurface: the last Android pixel maps to 1.0.
+    static float normalize(float pixel, float size) {
+        return pixel / pixelSpan(size);
     }
 
     public static float screenX(float x, float w, float h) {
@@ -38,12 +47,35 @@ public final class TouchTargetMap {
     }
 
     public static float vitaX(float x, float w, float h) {
-        float s = scale(w, h);
-        return (x - (w - 960 * s) / 2) / (960 * s);
+        return safe(rawVitaX(x, w, h));
     }
 
     public static float vitaY(float y, float w, float h) {
+        return safe(rawVitaY(y, w, h));
+    }
+
+    static float pixelX(float x, float w, float h) {
+        return screenX(x, w, h) * pixelSpan(w);
+    }
+
+    static float pixelY(float y, float w, float h) {
+        return screenY(y, w, h) * pixelSpan(h);
+    }
+
+    static boolean inside(float x, float y, float w, float h) {
+        float vx = rawVitaX(x, w, h), vy = rawVitaY(y, w, h);
+        // The round trip can land a fraction of a pixel outside a fitted edge.
+        float epsilon = 0.000001f;
+        return vx >= -epsilon && vx <= 1 + epsilon && vy >= -epsilon && vy <= 1 + epsilon;
+    }
+
+    private static float rawVitaX(float x, float w, float h) {
         float s = scale(w, h);
-        return (y - (h - 544 * s) / 2) / (544 * s);
+        return (normalize(x, w) * w - (w - 960 * s) / 2) / (960 * s);
+    }
+
+    private static float rawVitaY(float y, float w, float h) {
+        float s = scale(w, h);
+        return (normalize(y, h) * h - (h - 544 * s) / 2) / (544 * s);
     }
 }
