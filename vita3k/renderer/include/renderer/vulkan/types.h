@@ -44,7 +44,7 @@ constexpr bool is_frame_timestamp_in_flight(const uint64_t frame_timestamp, cons
 
 struct TextureStagingBuffer {
     vkutil::Buffer buffer;
-    uint32_t used_so_far = 0;
+    vk::DeviceSize used_so_far = 0;
     uint64_t scene_timestamp = ~0;
     uint64_t frame_timestamp = ~0;
     vk::Fence waiting_fence;
@@ -55,7 +55,7 @@ struct TextureCacheEntry {
     bool is_cube;
     uint16_t mip_count;
     uint16_t uploaded_mip_count = 1;
-    uint32_t memory_needed;
+    vk::DeviceSize memory_needed;
 };
 
 struct VKTextureCache : public TextureCache {
