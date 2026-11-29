@@ -1138,8 +1138,9 @@ int run(Profile &profile, int argc, char *argv[]) {
         for (const auto &touch : settings.touches)
             if (!profile.touch_targets.contains(touch.name))
                 spots.emplace_back(touch.x, touch.y);
+        // Sizing is managed in the touch layout editor; keep on_screen_size in settings.cpp for old ini files.
         android_configure_screen_controls(settings.values.get_bool("controls.on_screen"),
-            settings.values.get_int("controls.on_screen_size"), settings.values.get_int("controls.on_screen_opacity"), spots,
+            100, settings.values.get_int("controls.on_screen_opacity"), spots,
             profile.screen_latch.button, profile.screen_latch.label);
     };
 #endif

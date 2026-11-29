@@ -753,11 +753,21 @@ public class OnScreenControls extends View {
             if ((held & ~heldButtons & (1 << i)) != 0)
                 pressedAt[i] = now;
         heldButtons = held;
-        // a press let go too soon stays down until its time is up
+        // a press let go too soon stays down until its time is up (unless its opposite direction is now held)
+        int blockedByOpposite = 0;
+        if ((held & UP) != 0)
+            blockedByOpposite |= DOWN;
+        if ((held & DOWN) != 0)
+            blockedByOpposite |= UP;
+        if ((held & LEFT) != 0)
+            blockedByOpposite |= RIGHT;
+        if ((held & RIGHT) != 0)
+            blockedByOpposite |= LEFT;
         for (int i = 0; i < 16; i++) {
+            int bit = 1 << i;
             long left = pressedAt[i] + MIN_PRESS_MS - now;
-            if ((sentButtons & ~inputs.inputButtons & (1 << i)) != 0 && left > 0) {
-                held |= 1 << i;
+            if ((sentButtons & ~inputs.inputButtons & ~blockedByOpposite & bit) != 0 && left > 0) {
+                held |= bit;
                 wait = wait == 0 ? left : Math.min(wait, left);
             }
         }
@@ -823,7 +833,7 @@ public class OnScreenControls extends View {
             canvas.drawRoundRect(b.rect, corner, corner, fill);
             canvas.drawRoundRect(b.rect, corner, corner, stroke);
         }
-        int color = b.pressed && b.symbol != SYMBOL_TEXT && b.symbol != SYMBOL_MENU ? 0xff202020 : b.color;
+        int color = b.pressed && b.symbol != SYMBOL_TEXT ? 0xff202020 : b.color;
         float s = b.rect.height() * 0.24f; // a symbol's half size
         symbol.setColor(color);
         symbol.setStrokeWidth(Math.max(2 * u, b.rect.height() * 0.07f));
@@ -871,7 +881,7 @@ public class OnScreenControls extends View {
                 canvas.drawLine(cx - s, cy + i * s * 0.75f, cx + s, cy + i * s * 0.75f, symbol);
             break;
         default:
-            text.setColor(stroke.getColor());
+            text.setColor(b.pressed ? 0xff202020 : Color.WHITE);
 
             if (b.labelWidth != b.rect.width() || b.labelHeight != b.rect.height()) {
                 text.setTextSize(b.label.length() > 1 ? b.rect.height() * .42f : b.rect.height() * .55f);

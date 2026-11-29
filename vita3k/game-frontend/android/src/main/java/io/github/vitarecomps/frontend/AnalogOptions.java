@@ -19,6 +19,8 @@ package io.github.vitarecomps.frontend;
 
 import android.app.AlertDialog;
 import android.content.Context;
+import android.view.View;
+import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.CheckBox;
 import android.widget.LinearLayout;
@@ -46,31 +48,51 @@ final class AnalogOptions {
         ScrollView scroll = new ScrollView(themed);
         scroll.addView(body);
         TextView note = new TextView(themed);
-        note.setText("Classic uses the original response. Fixed uses the drawn center. Floating starts "
-            + "where you touch inside its activation area. Buttons and Vita touch spots take priority.");
+        note.setText("Classic uses the original stick response and ignores the activation and response options below. "
+            + "Fixed uses the drawn center; Floating starts where you touch inside its activation area. "
+            + "Buttons and Vita touch spots always take priority.");
         body.addView(note);
 
         if (value.optInt("visibilityVersion", 0) < 1)
             value.remove("idle");
         TouchLayoutStore.put(value, "visibilityVersion", 1);
         List<Runnable> save = new ArrayList<>();
-        choice(body, value, save, "mode", "Mode", new String[] { "Classic", "Fixed", "Floating" });
-        number(body, value, save, "activationScale", "Activation area (%)", 150, 100, 300, 100);
-        number(body, value, save, "margin", "Activation margin (dp)", 24, 0, 80, 1);
-        number(body, value, save, "radius", "Stick travel radius (dp)", 60, 20, 160, 1);
-        number(body, value, save, "sx", "X sensitivity (%)", 100, 10, 300, 100);
-        number(body, value, save, "sy", "Y sensitivity (%)", 100, 10, 300, 100);
-        number(body, value, save, "dead", "Deadzone (%)", 8, 0, 80, 100);
-        number(body, value, save, "maximum", "Maximum output (%)", 100, 10, 100, 100);
-        number(body, value, save, "smoothing", "Smoothing (%)", 0, 0, 100, 100);
-        choice(body, value, save, "curve", "Response curve", new String[] { "Linear", "Precision", "Fast" });
-        choice(body, value, save, "restrict", "Direction lock", new String[] { "360°", "4-way", "8-way", "Horizontal", "Vertical" });
-        check(body, value, save, "follow", "Floating base follows finger", false);
-        check(body, value, save, "invertX", "Invert X", false);
-        check(body, value, save, "invertY", "Invert Y", false);
-        check(body, value, save, "base", "Show base", true);
-        check(body, value, save, "knob", "Show knob", true);
-        check(body, value, save, "idle", "Show floating stick while idle", false);
+        List<View> responseViews = new ArrayList<>();
+        List<View> floatingViews = new ArrayList<>();
+
+        Spinner modeSpinner = choice(body, value, save, "mode", "Mode", new String[] { "Classic", "Fixed", "Floating" }, null);
+        number(body, value, save, "activationScale", "Activation area (%)", 150, 100, 300, 100, responseViews);
+        number(body, value, save, "margin", "Activation margin (dp)", 24, 0, 80, 1, responseViews);
+        number(body, value, save, "radius", "Stick travel radius (dp)", 60, 20, 160, 1, responseViews);
+        number(body, value, save, "sx", "X sensitivity (%)", 100, 10, 300, 100, responseViews);
+        number(body, value, save, "sy", "Y sensitivity (%)", 100, 10, 300, 100, responseViews);
+        number(body, value, save, "dead", "Deadzone (%)", 8, 0, 80, 100, responseViews);
+        number(body, value, save, "maximum", "Maximum output (%)", 100, 10, 100, 100, responseViews);
+        number(body, value, save, "smoothing", "Smoothing (%)", 0, 0, 100, 100, responseViews);
+        choice(body, value, save, "curve", "Response curve", new String[] { "Linear", "Precision", "Fast" }, responseViews);
+        choice(body, value, save, "restrict", "Direction lock", new String[] { "360°", "4-way", "8-way", "Horizontal", "Vertical" }, responseViews);
+        check(body, value, save, "follow", "Floating base follows finger", false, floatingViews);
+        check(body, value, save, "invertX", "Invert X", false, responseViews);
+        check(body, value, save, "invertY", "Invert Y", false, responseViews);
+        check(body, value, save, "base", "Show base", true, null);
+        check(body, value, save, "knob", "Show knob", true, null);
+        check(body, value, save, "idle", "Show floating stick while idle", false, floatingViews);
+
+        Runnable syncEnabled = () -> {
+            int mode = modeSpinner.getSelectedItemPosition();
+            setGroupEnabled(responseViews, mode != StickInput.CLASSIC);
+            setGroupEnabled(floatingViews, mode == StickInput.FLOATING);
+        };
+        syncEnabled.run();
+        modeSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                syncEnabled.run();
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) {}
+        });
 
         return dialog.setTitle(left ? "Left stick" : "Right stick")
             .setView(scroll)
@@ -83,8 +105,16 @@ final class AnalogOptions {
             .show();
     }
 
-    private static void choice(LinearLayout body, JSONObject value, List<Runnable> save,
-            String key, String name, String[] choices) {
+    private static void setGroupEnabled(List<View> views, boolean enabled) {
+        float alpha = enabled ? 1f : .45f;
+        for (View view : views) {
+            view.setEnabled(enabled);
+            view.setAlpha(alpha);
+        }
+    }
+
+    private static Spinner choice(LinearLayout body, JSONObject value, List<Runnable> save,
+            String key, String name, String[] choices, List<View> group) {
         Context context = body.getContext();
         TextView label = new TextView(context);
         label.setText(name);
@@ -93,11 +123,16 @@ final class AnalogOptions {
         spinner.setAdapter(new ArrayAdapter<>(context, android.R.layout.simple_spinner_dropdown_item, choices));
         spinner.setSelection(Math.max(0, Math.min(choices.length - 1, value.optInt(key, 0))));
         body.addView(spinner);
+        if (group != null) {
+            group.add(label);
+            group.add(spinner);
+        }
         save.add(() -> TouchLayoutStore.put(value, key, spinner.getSelectedItemPosition()));
+        return spinner;
     }
 
     private static void number(LinearLayout body, JSONObject value, List<Runnable> save,
-            String key, String name, int fallback, int min, int max, float scale) {
+            String key, String name, int fallback, int min, int max, float scale, List<View> group) {
         TextView text = new TextView(body.getContext());
         SeekBar slider = new SeekBar(body.getContext());
         slider.setMax(max - min);
@@ -107,6 +142,10 @@ final class AnalogOptions {
         text.setText(name + " — " + position);
         body.addView(text);
         body.addView(slider);
+        if (group != null) {
+            group.add(text);
+            group.add(slider);
+        }
         slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
             public void onProgressChanged(SeekBar view, int progress, boolean user) {
@@ -123,11 +162,13 @@ final class AnalogOptions {
     }
 
     private static void check(LinearLayout body, JSONObject value, List<Runnable> save,
-            String key, String name, boolean fallback) {
+            String key, String name, boolean fallback, List<View> group) {
         CheckBox check = new CheckBox(body.getContext());
         check.setText(name);
         check.setChecked(value.optBoolean(key, fallback));
         body.addView(check);
+        if (group != null)
+            group.add(check);
         save.add(() -> TouchLayoutStore.put(value, key, check.isChecked()));
     }
 }

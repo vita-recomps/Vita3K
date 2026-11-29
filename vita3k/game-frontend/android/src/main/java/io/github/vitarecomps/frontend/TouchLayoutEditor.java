@@ -34,6 +34,7 @@ import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.CheckBox;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.RelativeLayout;
 import android.widget.ScrollView;
@@ -94,14 +95,17 @@ final class TouchLayoutEditor {
         toolbar.setBackground(background);
         toolbar.setElevation(dp(4));
 
+        HorizontalScrollView scrollRow = new HorizontalScrollView(context);
+        scrollRow.setHorizontalScrollBarEnabled(false);
         LinearLayout row = new LinearLayout(context);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        toolbar.addView(row);
+        scrollRow.addView(row);
+        toolbar.addView(scrollRow);
         actions = new LinearLayout(context);
         row.addView(actions);
         button(actions, "Buttons", this::showButtons);
         button(actions, "Reset", this::confirmReset);
-        button(actions, "Cancel", finish);
+        button(actions, "Cancel", this::cancel);
         button(actions, "Save", this::save).setBackground(buttonBackground(0xff294e70));
         move = button(row, "Move down", this::moveToolbar);
         collapse = button(row, "Collapse", this::toggleToolbar);
@@ -177,9 +181,18 @@ final class TouchLayoutEditor {
     }
 
     void detach() {
-        if (dialog != null)
-            dialog.dismiss();
+        dismissDialog();
         parent.removeView(toolbar);
+    }
+
+    private void cancel() {
+        if (!dirty) {
+            finish.run();
+        } else {
+            show(builder().setTitle("Discard touch layout changes?")
+                .setPositiveButton("Discard", (d, which) -> finish.run())
+                .setNegativeButton("Keep editing", null));
+        }
     }
 
     void back() {
@@ -236,8 +249,10 @@ final class TouchLayoutEditor {
         });
         if (selected instanceof OnScreenControls.Button button && !controls.isMenu(button) && !controls.isLatch(button))
             option(options, actions, "Duplicate selected", () -> duplicate(button));
-        if (selected != null && !controls.isMenu(selected))
-            option(options, actions, "Remove or hide selected", this::confirmRemove);
+        if (selected != null && !controls.isMenu(selected)) {
+            boolean extra = selected instanceof OnScreenControls.Button button && button.slot >= 0;
+            option(options, actions, extra ? "Remove selected" : "Hide selected", this::confirmRemove);
+        }
         if (selected instanceof OnScreenControls.Button button && button.touchButton)
             option(options, actions, "Set touch target", this::startPicking);
         for (LayoutControl control : controls.editableControls()) {
@@ -277,9 +292,9 @@ final class TouchLayoutEditor {
         }
         ScrollView scroll = new ScrollView(themed);
         scroll.addView(content);
-        dialog = builder.setView(scroll).setPositiveButton("Add", null)
-            .setNegativeButton("Cancel", null).show();
-        AlertDialog addDialog = dialog;
+        dismissDialog();
+        AlertDialog addDialog = trackDialog(builder.setView(scroll).setPositiveButton("Add", null)
+            .setNegativeButton("Cancel", null).show());
         addDialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             int mask = 0;
             for (int i = 0; i < masks.length; i++)
@@ -505,11 +520,12 @@ final class TouchLayoutEditor {
     private void activateTool(int tool) {
         if (tool == OPTIONS && selected instanceof Stick) {
             boolean left = controls.isLeftStick(selected);
-            dialog = AnalogOptions.show(context, left, controls.draft().analog(left), value -> {
+            dismissDialog();
+            trackDialog(AnalogOptions.show(context, left, controls.draft().analog(left), value -> {
                 controls.draft().setAnalog(left, value);
                 controls.refreshEditingLayout();
                 dirty = true;
-            });
+            }));
         } else {
             RectF rect = selected.rect;
             float width = rect.width(), height = rect.height();
@@ -606,8 +622,26 @@ final class TouchLayoutEditor {
         return new AlertDialog.Builder(context, DIALOG_THEME);
     }
 
+    private void dismissDialog() {
+        if (dialog != null) {
+            AlertDialog current = dialog;
+            dialog = null;
+            current.dismiss();
+        }
+    }
+
+    private AlertDialog trackDialog(AlertDialog next) {
+        dialog = next;
+        next.setOnDismissListener(d -> {
+            if (dialog == next)
+                dialog = null;
+        });
+        return next;
+    }
+
     private void show(AlertDialog.Builder builder) {
-        dialog = builder.show();
+        dismissDialog();
+        trackDialog(builder.show());
     }
 
     private void notify(String message) {

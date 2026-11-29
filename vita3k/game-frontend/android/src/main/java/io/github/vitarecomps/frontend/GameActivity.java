@@ -158,10 +158,14 @@ public class GameActivity extends SDLActivity implements InputManager.InputDevic
     // a gamepad's buttons and sticks hide the on-screen controls
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
-        if (touchEditor != null && event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
-            if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled())
-                touchEditor.back();
-            return true;
+        if (touchEditor != null) {
+            if (event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
+                if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled())
+                    touchEditor.back();
+                return true;
+            }
+            if (fromGamepad(event.getDevice(), event.getSource()))
+                return true;
         }
         if (touchEditor == null && controls != null && event.getAction() == KeyEvent.ACTION_DOWN && fromGamepad(event.getDevice(), event.getSource()))
             controls.gamepadUsed();
@@ -170,6 +174,8 @@ public class GameActivity extends SDLActivity implements InputManager.InputDevic
 
     @Override
     public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        if (touchEditor != null && fromGamepad(event.getDevice(), event.getSource()))
+            return true;
         if (touchEditor == null && controls != null && fromGamepad(event.getDevice(), event.getSource()) && stickMoved(event))
             controls.gamepadUsed();
         return super.dispatchGenericMotionEvent(event);
