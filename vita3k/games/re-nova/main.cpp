@@ -161,6 +161,7 @@ game_frontend::IniLayout ini_layout() {
             layout::debug(id),
             layout::keyboard(),
             layout::gamepad(),
+            layout::mouse(),
             layout::touch("; None yet.\n"),
         },
     };
@@ -175,6 +176,10 @@ int main(int argc, char *argv[]) {
     profile.id = "re-nova";
     profile.smooth_mip_sampling = true;
     profile.ini = ini_layout();
+    // Nova's field camera removes the first quarter of stick travel. Its turn limits are 200
+    // degrees per second horizontally and 110 vertically (with the default in-game sensitivity).
+    profile.stick_response.points = { { 0.25f, 0.0f }, { 1.0f, 200.0f } };
+    profile.stick_response_y = game_frontend::StickResponse{ { { 0.25f, 0.0f }, { 1.0f, 110.0f } } };
     profile.hooks.configure = [](game_frontend::Context &ctx, Config &cfg) {
         // a PS TV: pads on the external ports, the PS TV model (SceCtrl, SceSysmem)
         cfg.pstv_mode = ctx.settings->values.get_bool("controls.pstv_mode");
