@@ -404,11 +404,40 @@ void apply_fps_counter(Config &cfg, const std::string &value) {
     cfg.performance_overlay_position = static_cast<int>(TOP_LEFT);
 }
 
+// The language packs of `title_id` that may be offered beside the game's own [game] language choices.
+std::vector<LanguagePack> valid_language_packs(const Profile &profile, const fs::path &vita_fs,
+    const std::string &title_id, const std::vector<std::string> &own, bool log_rejected) {
+    std::vector<LanguagePack> offered;
+    const auto region = profile.title_languages.find(title_id);
+    const auto has = [](const std::vector<std::string> &list, const std::string &key) {
+        return std::find(list.begin(), list.end(), key) != list.end();
+    };
+    std::vector<std::string> seen;
+    for (const auto &pack : language_packs(vita_fs, title_id)) {
+        if (has(own, pack.language)) {
+            if (log_rejected)
+                LOG_WARN("Language pack {}: \"{}\" is one of the game's own languages; not offered", pack.name, pack.language);
+            continue;
+        }
+        if (has(seen, pack.language))
+            continue;
+        if (pack.base.empty() || !(region == profile.title_languages.end() ? has(own, pack.base) : has(region->second, pack.base))) {
+            if (log_rejected)
+                LOG_WARN("Language pack {}: runs on {}, which the {} game doesn't have; not offered", pack.name,
+                    pack.base.empty() ? "no language it names for this title" : pack.base, title_id);
+            continue;
+        }
+        seen.push_back(pack.language);
+        offered.push_back(pack);
+    }
+    return offered;
+}
+
 // [game] language (packaged_mods.h): the language packs of profile.title_id whose base language its
 // game has, added after the game's own languages (and so to the settings menu, which reads
 // profile.ini). The game's own choices stay first; a pack with the key of one of them isn't offered.
 // Returns the packs offered: the only ones startup may pick.
-std::vector<LanguagePack> add_language_packs(Profile &profile, const fs::path &vita_fs) {
+std::vector<LanguagePack> add_language_packs(Profile &profile, const fs::path &vita_fs, std::vector<std::string> &own_languages) {
     std::vector<LanguagePack> offered;
     SettingSpec *spec = nullptr;
     for (auto &section : profile.ini.sections)
@@ -418,28 +447,13 @@ std::vector<LanguagePack> add_language_packs(Profile &profile, const fs::path &v
                     spec = &s;
     if (!spec)
         return offered;
-    const std::vector<std::string> own = spec->choices;
-    const auto region = profile.title_languages.find(profile.title_id);
-    const auto has = [](const std::vector<std::string> &list, const std::string &key) {
-        return std::find(list.begin(), list.end(), key) != list.end();
-    };
-    for (const auto &pack : language_packs(vita_fs, profile.title_id)) {
-        if (has(own, pack.language)) {
-            LOG_WARN("Language pack {}: \"{}\" is one of the game's own languages; not offered", pack.name, pack.language);
-            continue;
-        }
-        if (has(spec->choices, pack.language))
-            continue;
-        if (pack.base.empty() || !(region == profile.title_languages.end() ? has(own, pack.base) : has(region->second, pack.base))) {
-            LOG_WARN("Language pack {}: runs on {}, which the {} game doesn't have; not offered", pack.name,
-                pack.base.empty() ? "no language it names for this title" : pack.base, profile.title_id);
-            continue;
-        }
+    own_languages = spec->choices;
+    offered = valid_language_packs(profile, vita_fs, profile.title_id, own_languages, true);
+    for (const auto &pack : offered) {
         if (spec->choice_labels.size() < spec->choices.size())
             spec->choice_labels.insert(spec->choice_labels.end(), spec->choices.begin() + spec->choice_labels.size(), spec->choices.end());
         spec->choices.push_back(pack.language);
         spec->choice_labels.push_back(pack.label);
-        offered.push_back(pack);
     }
     return offered;
 }
@@ -782,7 +796,8 @@ int run(Profile &profile, int argc, char *argv[]) {
     }
 
     // [game] language may name a language pack of this title: offered, and the settings read again
-    const auto offered_packs = add_language_packs(profile, settings.vita_fs);
+    std::vector<std::string> own_languages;
+    const auto offered_packs = add_language_packs(profile, settings.vita_fs, own_languages);
     if (!offered_packs.empty())
         settings = read_settings();
     for (const auto &line : settings.warnings)
@@ -795,6 +810,7 @@ int run(Profile &profile, int argc, char *argv[]) {
             LOG_INFO("Language: {} ({} {}, a language pack running on {})", pack.label, pack.name, pack.version, pack.base);
             ctx.language_pack = pack.language;
             ctx.base_language = pack.base;
+            break;
         }
 
     if (profile.hooks.before_init) {
@@ -1033,8 +1049,19 @@ int run(Profile &profile, int argc, char *argv[]) {
         // packaged mods merged again into an archive a rePatch mod just replaced (an undub's)
         if (!install_content.empty())
             for (const auto &id : title_ids)
-                if (fs::is_directory(emuenv.vita_fs_path / "ux0" / "rePatch" / id))
-                    refresh_packaged_mods(emuenv.vita_fs_path, id, ctx.language_pack, ctx.player == 1);
+                if (fs::is_directory(emuenv.vita_fs_path / "ux0" / "rePatch" / id)) {
+                    std::string pack_for_id;
+                    if (!ctx.language_pack.empty()) {
+                        if (id == profile.title_id)
+                            pack_for_id = ctx.language_pack;
+                        else {
+                            const auto id_packs = valid_language_packs(profile, emuenv.vita_fs_path, id, own_languages, false);
+                            if (std::any_of(id_packs.begin(), id_packs.end(), [&](const LanguagePack &p) { return p.language == ctx.language_pack; }))
+                                pack_for_id = ctx.language_pack;
+                        }
+                    }
+                    refresh_packaged_mods(emuenv.vita_fs_path, id, pack_for_id, ctx.player == 1);
+                }
         LOG_INFO("{} {}", remove_mods.empty() || !install_content.empty() ? "Installation" : "Removal", ok ? "done" : "failed");
         if (!ok && !problems.empty()) {
             fs::ofstream file(step_error, std::ios::binary);

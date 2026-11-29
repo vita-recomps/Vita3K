@@ -848,7 +848,8 @@ int main(int argc, char *argv[]) {
         // scene is tinted blue; with it the colours match the Vita's (as ss-delta's fog)
         cfg.clamp_color_varyings = true;
         // [game] language: the system language the game asks SceAppUtil for at boot
-        cfg.sys_lang = LANGUAGES.at(ctx.settings->values.get("game.language"));
+        const auto lang_it = LANGUAGES.find(ctx.base_language.empty() ? ctx.settings->values.get("game.language") : ctx.base_language);
+        cfg.sys_lang = lang_it != LANGUAGES.end() ? lang_it->second : SCE_SYSTEM_PARAM_LANG_ENGLISH_US;
     };
     profile.hooks.before_run = [](game_frontend::Context &ctx) {
         const bool effects = ctx.settings->values.get_bool("audio.effects");
