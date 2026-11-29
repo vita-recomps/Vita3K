@@ -78,8 +78,8 @@ struct DisplayState {
     // vblanks that sceDisplayWaitVblankStart(CB) waits for: 1 as on the Vita; a game's front end
     // sets 2 to run a game that waits once per frame at 30 fps for a while (shinobido2)
     std::atomic<int> vblank_start_count{ 1 };
-    // emulated vblank frequency in Hz: 60 as on the Vita; a game's front end raises it (e.g. 90 or
-    // 120) for frame rates above 60 so vblank-paced pad/touch reads and flips can keep up
+    // emulated vblank frequency in Hz: defaults to the Vita's 60 Hz. A game's front end can adjust
+    // it (e.g. to 40, 45, 90 or 120 Hz) to match its target frame rate for pad/touch reads and flips.
     std::atomic<int> vblank_rate{ 60 };
 
     // if set to true, make sceDisplayWaitVblankStartMulti/sceDisplayWaitSetFrameBufMulti behave as sceDisplayWaitVblankStart/sceDisplayWaitSetFrameBuf

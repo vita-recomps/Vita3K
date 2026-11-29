@@ -36,7 +36,7 @@ void test_all_live_transitions() {
     int vblank = 60;
 
     // Repeated live switches across every supported rate (including back to 30)
-    const int rates[] = { 30, 60, 90, 120 };
+    const int rates[] = { 30, 40, 45, 60, 90, 120 };
     for (int from : rates) {
         auto init = ss_delta::apply_frame_pacing(from, false, period, flip, vblank);
         CHECK(!init.unexpected);
@@ -67,32 +67,28 @@ void test_all_live_transitions() {
 }
 
 void test_loading_screen_fallback() {
-    uint64_t period = 33333;
-    uint32_t flip = 2;
-    int vblank = 60;
+    const struct {
+        int fps;
+        uint64_t period_us;
+    } cases[] = { { 40, 23500 }, { 45, 20700 }, { 90, 9800 }, { 120, 6800 } };
 
-    // Enter 120 fps, drop to 30 during legacy loading screen, then restore 120
-    auto r120 = ss_delta::apply_frame_pacing(120, false, period, flip, vblank);
-    CHECK(r120.changed && r120.rate == 120 && vblank == 120 && period == 6800 && flip == 1);
+    for (const auto &[fps, expected_period] : cases) {
+        uint64_t period = 33333;
+        uint32_t flip = 2;
+        int vblank = 60;
 
-    auto load = ss_delta::apply_frame_pacing(120, true, period, flip, vblank);
-    CHECK(load.changed && load.rate == 30 && vblank == 60 && period == 33333 && flip == 2);
+        auto start = ss_delta::apply_frame_pacing(fps, false, period, flip, vblank);
+        CHECK(start.changed && start.rate == fps && vblank == fps && period == expected_period && flip == 1);
 
-    auto steady = ss_delta::apply_frame_pacing(120, true, period, flip, vblank);
-    CHECK(!steady.changed && !steady.unexpected && steady.rate == 30);
+        auto load = ss_delta::apply_frame_pacing(fps, true, period, flip, vblank);
+        CHECK(load.changed && load.rate == 30 && vblank == 60 && period == 33333 && flip == 2);
 
-    auto done = ss_delta::apply_frame_pacing(120, false, period, flip, vblank);
-    CHECK(done.changed && done.rate == 120 && vblank == 120 && period == 6800 && flip == 1);
+        auto steady = ss_delta::apply_frame_pacing(fps, true, period, flip, vblank);
+        CHECK(!steady.changed && !steady.unexpected && steady.rate == 30);
 
-    // Same for 90 fps
-    auto r90 = ss_delta::apply_frame_pacing(90, false, period, flip, vblank);
-    CHECK(r90.changed && r90.rate == 90 && vblank == 90 && period == 9800 && flip == 1);
-
-    auto load90 = ss_delta::apply_frame_pacing(90, true, period, flip, vblank);
-    CHECK(load90.changed && load90.rate == 30 && vblank == 60 && period == 33333 && flip == 2);
-
-    auto done90 = ss_delta::apply_frame_pacing(90, false, period, flip, vblank);
-    CHECK(done90.changed && done90.rate == 90 && vblank == 90 && period == 9800 && flip == 1);
+        auto done = ss_delta::apply_frame_pacing(fps, false, period, flip, vblank);
+        CHECK(done.changed && done.rate == fps && vblank == fps && period == expected_period && flip == 1);
+    }
 }
 
 void test_unexpected_guest_state_and_invalid_targets() {
@@ -104,19 +100,19 @@ void test_unexpected_guest_state_and_invalid_targets() {
     CHECK(bad_period.unexpected && !bad_period.changed && bad_period.rate == -1);
     CHECK(period == 12345 && flip == 2 && vblank == 60);
 
-    // Mismatched (period, flip) pair is left untouched
-    period = 16000;
-    flip = 2;
-    vblank = 60;
-    auto bad_pair = ss_delta::apply_frame_pacing(120, false, period, flip, vblank);
-    CHECK(bad_pair.unexpected && !bad_pair.changed && bad_pair.rate == -1);
-    CHECK(period == 16000 && flip == 2 && vblank == 60);
+    // Mismatched (period, flip) pairs are left untouched
+    for (uint64_t mismatched_period : { 16000, 23500, 20700 }) {
+        period = mismatched_period;
+        auto bad_pair = ss_delta::apply_frame_pacing(120, false, period, flip, vblank);
+        CHECK(bad_pair.unexpected && !bad_pair.changed && bad_pair.rate == -1);
+        CHECK(period == mismatched_period && flip == 2 && vblank == 60);
+    }
 
     // Unsupported target rate is rejected without touching guest state
     period = 33333;
     flip = 2;
     vblank = 60;
-    for (int invalid : { 0, -30, 45, 144 }) {
+    for (int invalid : { 0, -30, 24, 50, 144 }) {
         auto bad_target = ss_delta::apply_frame_pacing(invalid, false, period, flip, vblank);
         CHECK(bad_target.unexpected && !bad_target.changed && bad_target.rate == -1);
         CHECK(period == 33333 && flip == 2 && vblank == 60);

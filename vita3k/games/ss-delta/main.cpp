@@ -202,11 +202,12 @@ game_frontend::IniLayout ini_layout() {
             layout::window_scale(),
             layout::fullscreen(id, exe),
             layout::vsync(),
-            { "frame_rate", Kind::Choice, "60", 0, 0, { "30", "60", "90", "120" },
-                "The game's frame rate: 60 (default), 30 as on the Vita, or 90 / 120 on a high-refresh screen.\n"
-                "The game keeps its speed at 60; 90 and 120 raise the emulated vblank rate to match and need a\n"
-                "90/120 Hz screen (or VSync off) and enough CPU headroom. Loading screens run at 30 only with\n"
-                "a game built before ss-delta 0.5.0 (build it again)." },
+            { "frame_rate", Kind::Choice, "60", 0, 0, { "30", "40", "45", "60", "90", "120" },
+                "60 fps by default, or 30 as on the Vita. Choose 40 for 40/80/120 Hz or 45 for 90 Hz.\n"
+                "Both also suit VRR displays. On a fixed 60 Hz screen with VSync, their cadence is uneven.\n"
+                "90 and 120 need a matching high-refresh screen (or VSync off) and enough CPU headroom.\n"
+                "The emulated vblank rate matches the selected rate except at 30 fps, which uses 60 Hz.\n"
+                "Loading screens run at 30 fps with an eboot built before ss-delta 0.5.0 (build it again)." },
             layout::filter(),
             layout::fps_counter(),
             // off: no visible change on the shimmering ST17 ground (the owner, 2026-10-14), so its cause

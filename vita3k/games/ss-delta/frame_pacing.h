@@ -30,6 +30,8 @@ struct FramePacing {
 
 // Supported frame rates and their pacing parameters:
 // - 30 fps: Vita default (33333 us timer, flip every 2nd 60 Hz vblank).
+// - 40 fps: 23500 us timer (1500 us margin), every 40 Hz vblank. Suits 40/80/120 Hz or VRR displays.
+// - 45 fps: 20700 us timer (1522 us margin), every 45 Hz vblank. Suits 90 Hz or VRR displays.
 // - 60 fps: 16000 us timer (666 us margin below 16666 us for host sleep overshoot), every 60 Hz vblank.
 // - 90 fps: 9800 us timer (1311 us margin below 11111 us for Windows 1 ms CV rounding), every 90 Hz vblank.
 // - 120 fps: 6800 us timer (1533 us margin below 8333 us for Windows 1 ms CV rounding), every 120 Hz vblank.
@@ -37,6 +39,8 @@ struct FramePacing {
 // vblank_rate even with the timer margin.
 inline constexpr FramePacing FRAME_PACING_TABLE[] = {
     { 30, 33333, 2, 60 },
+    { 40, 23500, 1, 40 },
+    { 45, 20700, 1, 45 },
     { 60, 16000, 1, 60 },
     { 90, 9800, 1, 90 },
     { 120, 6800, 1, 120 },
