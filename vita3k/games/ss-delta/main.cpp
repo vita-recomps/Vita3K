@@ -24,6 +24,7 @@
 #include "allies.h"
 #include "dlc.h"
 #include "frame_pacing.h"
+#include "guest_layout.h"
 #include "saves.h"
 
 #include <config/state.h>
@@ -64,10 +65,10 @@ using game_frontend::SettingSpec;
 using Kind = SettingSpec::Kind;
 namespace layout = game_frontend::layout;
 
-// The regions the port runs, at update 1.30 (the frontend runs the one installed). Their eboots
-// share the same 1.30 code and guest addresses (the EU one linked 31 s before US, and AS
-// PCSD00079 matches the same layout; ss-delta docs/01-research.md), so the recompiled modules and
-// guest addresses below hold across all three regions.
+// US/EU share the 1.30 code (NID 0xD66AEBF4). AS (NID 0xAE2CCD8C, Jul 28 2014)
+// shares the early code through 0x816b47b8, the instruction overrides and the data/BSS
+// addresses, and has its own recompiled eboot. The class markers in read-only data
+// moved by 0x80 bytes. See ss-delta docs/01-research.md.
 struct Region {
     const char *title_id;
     const char *name;
@@ -157,7 +158,7 @@ SettingSpec language_setting() {
         "game Chinese (Traditional/Simplified) and Korean; other choices fall back to English (US/EU)\n"
         "or Chinese (Traditional, AS)." };
     s.title = "Language";
-    s.choice_labels = { "English (US/EU)", "French (US/EU)", "Spanish (US/EU)", "German (EU game)", "Italian (EU game)", "Portuguese (US game)", "Chinese (Traditional, AS)", "Chinese (Simplified, AS)", "Korean (AS)" };
+    s.choice_labels = { "English (US/EU)", "French (US/EU)", "Spanish (US/EU)", "German (EU)", "Italian (EU)", "Portuguese (US)", "Chinese (Traditional, AS)", "Chinese (Simplified, AS)", "Korean (AS)" };
     return s;
 }
 
@@ -484,7 +485,7 @@ Address skip_intro_logos(EmuEnvState &emuenv, Address done) {
     const uint32_t *const state = u32(control + 0x44);
     const uint32_t *const count = u32(control + 0x48);
     const uint32_t *const list = u32(control + 0x50);
-    if (!vtable || *vtable != CONTROL_VTABLE || !state || !count || !list)
+    if (!vtable || !ss_delta::matches_class(*vtable, CONTROL_VTABLE) || !state || !count || !list)
         return done;
     if (*state != CONTROL_RUNNING)
         return *state > CONTROL_RUNNING ? control : done;
@@ -496,7 +497,7 @@ Address skip_intro_logos(EmuEnvState &emuenv, Address done) {
         if (!entry || !*entry || !is_valid_addr(mem, *entry + 0x63))
             continue;
         uint32_t *const logo = Ptr<uint32_t>(*entry).get(mem);
-        if (logo[0] != LOGO_VTABLE || logo[0x44 / 4] == LOGO_DONE)
+        if (!ss_delta::matches_class(logo[0], LOGO_VTABLE) || logo[0x44 / 4] == LOGO_DONE)
             continue;
         for (uint32_t field = 0x50; field <= 0x60; field += 4)
             logo[field / 4] = 0; // 0.0f
@@ -672,7 +673,7 @@ void apply_buff_durations(MemState &mem, CheatState &state, const std::map<uint3
     int changed = 0;
     for (Address a = first_record(mem, state, state.gimmicks); is_duration_record(mem, state, state.gimmicks, a); a += state.gimmicks.stride) {
         const auto skill = lasting_skills.find(word_at(mem, a));
-        if (skill == lasting_skills.end() || word_at(mem, a + 4) != BUFF_TYPE || word_at(mem, a + 0x1c) != STRING_CLASS)
+        if (skill == lasting_skills.end() || word_at(mem, a + 4) != BUFF_TYPE || !ss_delta::matches_class(word_at(mem, a + 0x1c), STRING_CLASS))
             continue;
         const Address field = a + 0x20, text = word_at(mem, field);
         if (!text || text == state.lasting_text || !is_valid_addr_range(mem, text, text + 16))
@@ -817,10 +818,10 @@ void apply_cheats(EmuEnvState &emuenv, const game_frontend::Values &values, Chea
     if (health || offerings || one_hit) {
         const uint32_t *const quest_holder = u32(QUEST_HOLDER);
         const uint32_t *const quest = quest_holder && *quest_holder ? u32(*quest_holder) : nullptr;
-        const uint32_t *const player_ref = quest && *quest == QUEST_VTABLE ? u32(*quest_holder + 0x18) : nullptr;
+        const uint32_t *const player_ref = quest && ss_delta::matches_class(*quest, QUEST_VTABLE) ? u32(*quest_holder + 0x18) : nullptr;
         const Address player = player_ref ? *player_ref : 0;
         const uint32_t *const vtable = player ? u32(player) : nullptr;
-        if (vtable && *vtable == PLAYER_VTABLE && is_valid_addr_range(mem, player, player + 0x400)) {
+        if (vtable && ss_delta::matches_class(*vtable, PLAYER_VTABLE) && is_valid_addr_range(mem, player, player + 0x400)) {
             uint8_t *const p = Ptr<uint8_t>(player).get(mem);
             if (health) {
                 float hp;

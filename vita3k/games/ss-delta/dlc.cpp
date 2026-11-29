@@ -16,6 +16,7 @@
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
 #include "dlc.h"
+#include "guest_layout.h"
 
 #include "../../game-frontend/packaged_mods.h"
 
@@ -796,7 +797,7 @@ void grant_addon_gifts(EmuEnvState &emuenv, GiftState &state, bool japan) {
     const auto mapped = [&](Address a, uint32_t size) { return a && is_valid_addr_range(mem, a, a + size); };
     if (mapped(CLOD_TASK_HOLDER, 4)) {
         const Address task = *Ptr<uint32_t>(CLOD_TASK_HOLDER).get(mem);
-        if (mapped(task, CLOD_TASK_SIZE) && *Ptr<uint32_t>(task).get(mem) == CLOD_TASK_VTABLE) {
+        if (mapped(task, CLOD_TASK_SIZE) && matches_class(*Ptr<uint32_t>(task).get(mem), CLOD_TASK_VTABLE)) {
             const auto field = [&](uint32_t offset) { return Ptr<uint32_t>(task + offset).get(mem); };
             const int32_t needed = static_cast<int32_t>(*field(CLOD_NEEDED));
             if (*Ptr<uint8_t>(task + CLOD_STORE).get(mem) == 0 && *field(CLOD_SHORT_TEXT) == CLOD_SHORT_TEXT_ID && needed > 0
