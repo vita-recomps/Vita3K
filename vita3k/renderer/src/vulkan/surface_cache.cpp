@@ -1221,13 +1221,12 @@ std::optional<TextureLookupResult> VKSurfaceCache::retrieve_depth_stencil_as_tex
     uint32_t surface_address = 0;
     DepthStencilSurfaceCacheInfo *found_info = nullptr;
 
-    // a tiled surface occupies whole 32-row tiles, so a texture over it may cover more rows than the
-    // surface's own height (Soul Sacrifice Delta samples its 1440x816 MSAA depth as a 1472x832 texture)
-    const auto surface_rows_allocated = [](const DepthStencilSurfaceCacheInfo *info) -> uint32_t {
+    // A tiled texture view can include padding beyond the surface's rendered height.
+    const auto surface_rows_allocated = [](const DepthStencilSurfaceCacheInfo *info, uint32_t tile_rows) -> uint32_t {
         if (info->memory_height <= 0)
             return 0;
         const uint32_t rows = static_cast<uint32_t>(info->memory_height);
-        return (info->tiling == SurfaceTiling::Tiled) ? align(rows, 32u) : rows;
+        return (info->tiling == SurfaceTiling::Tiled) ? align(rows, tile_rows) : rows;
     };
 
     if (can_be_depth) {
@@ -1236,9 +1235,18 @@ std::optional<TextureLookupResult> VKSurfaceCache::retrieve_depth_stencil_as_tex
         if (it != depth_address_lookup.begin()) {
             --it;
 
-            uint32_t surface_bytes = it->second->total_bytes;
-            if (it->second->memory_height > 0)
-                surface_bytes = (surface_bytes / static_cast<uint32_t>(it->second->memory_height)) * surface_rows_allocated(it->second);
+            const auto *info = it->second;
+            uint32_t surface_bytes = info->total_bytes;
+            if (info->memory_height > 0) {
+                // A full depth view can be rounded to 32 pixel rows before MSAA expands
+                // them into sample rows. SS Delta's 480x272 mode reads its 960x544
+                // depth at the same address as a 960x576 X8U24 texture.
+                const bool full_multisample_view = address == it->first
+                    && info->multisample_mode != SCE_GXM_MULTISAMPLE_NONE
+                    && base_format == SCE_GXM_TEXTURE_BASE_FORMAT_X8U24;
+                const uint32_t tile_rows = full_multisample_view ? 64u : 32u;
+                surface_bytes = (surface_bytes / static_cast<uint32_t>(info->memory_height)) * surface_rows_allocated(info, tile_rows);
+            }
 
             // the texture must be contained entirely in the depth surface
             if (address + total_bytes <= it->first + surface_bytes) {
@@ -1255,7 +1263,7 @@ std::optional<TextureLookupResult> VKSurfaceCache::retrieve_depth_stencil_as_tex
 
             // note: we don't support sampling the stencil from a D24S8 depth-stencil
             // so we can assume any stencil uses only 1 byte per sample
-            uint32_t surface_bytes = it->second->stride_samples * surface_rows_allocated(it->second) * 1;
+            uint32_t surface_bytes = it->second->stride_samples * surface_rows_allocated(it->second, 32u) * 1;
 
             // the texture must be contained entirely in the stencil surface
             if (address + total_bytes <= it->first + surface_bytes) {
