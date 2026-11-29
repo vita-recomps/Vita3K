@@ -438,10 +438,23 @@ void TextureCache::export_done() {
     exporting_texture = false;
 }
 
+// A side of mip level `mip`: halved per level, never below one texel (a rectangular texture's
+// shorter side reaches one before the chain ends).
+static uint32_t dds_mip_side(uint32_t side, uint32_t mip) {
+    return std::max<uint32_t>(side >> mip, 1);
+}
+
+// Texels a DDS stores for a mip side: whole blocks. The size check and the upload both use it;
+// align() only rounds to powers of two, and an ASTC block can be 5, 6, 8, 10 or 12 texels wide.
+static uint32_t dds_stored_side(uint32_t side, uint32_t block) {
+    return (side + block - 1) / block * block;
+}
+
 // Whether a DDS holds every texel the upload reads: for each face, the mip chain as
-// ddspp::get_offset lays it out (ddspp only decodes the header). Sizes are counted in 64 bits:
-// get_offset multiplies in 32, so a mip must also stay below 2^32 bits.
-static bool dds_payload_fits(const ddspp::Descriptor &desc, uint32_t faces, size_t file_size, const std::string &file_name) {
+// ddspp::get_offset lays it out (ddspp only decodes the header), with the block size the upload
+// uses (that of base_format). Sizes are counted in 64 bits: get_offset multiplies in 32, so a mip
+// must also stay below 2^32 bits.
+static bool dds_payload_fits(const ddspp::Descriptor &desc, SceGxmTextureBaseFormat base_format, uint32_t faces, size_t file_size, const std::string &file_name) {
     constexpr uint32_t max_side = 16384;
     if (desc.width == 0 || desc.height == 0 || desc.width > max_side || desc.height > max_side) {
         LOG_ERROR("Texture {}: {}x{} is outside 1-{}", file_name, desc.width, desc.height, max_side);
@@ -450,6 +463,12 @@ static bool dds_payload_fits(const ddspp::Descriptor &desc, uint32_t faces, size
     if (desc.type == ddspp::Texture3D || desc.blockWidth == 0 || desc.blockHeight == 0 || desc.bitsPerPixelOrBlock == 0) {
         LOG_ERROR("Texture {}: unsupported layout (type {}, block {}x{}, {} bits)", file_name, fmt::underlying(desc.type),
             desc.blockWidth, desc.blockHeight, desc.bitsPerPixelOrBlock);
+        return false;
+    }
+    const auto [block_width, block_height] = gxm::get_block_size(base_format);
+    if (desc.blockWidth != block_width || desc.blockHeight != block_height) {
+        LOG_ERROR("Texture {}: {}x{} blocks in the file, {}x{} for its format", file_name, desc.blockWidth, desc.blockHeight,
+            block_width, block_height);
         return false;
     }
     uint32_t max_mips = 1;
@@ -461,9 +480,9 @@ static bool dds_payload_fits(const ddspp::Descriptor &desc, uint32_t faces, size
     }
     uint64_t chain_bits = 0;
     for (uint32_t mip = 0; mip < desc.numMips; mip++) {
-        const uint64_t mip_width = std::max<uint64_t>(desc.width >> mip, 1);
-        const uint64_t mip_height = std::max<uint64_t>(desc.height >> mip, 1);
-        const uint64_t mip_bits = ((mip_width + desc.blockWidth - 1) / desc.blockWidth) * ((mip_height + desc.blockHeight - 1) / desc.blockHeight) * desc.bitsPerPixelOrBlock;
+        const uint64_t blocks_wide = dds_stored_side(dds_mip_side(desc.width, mip), block_width) / block_width;
+        const uint64_t blocks_high = dds_stored_side(dds_mip_side(desc.height, mip), block_height) / block_height;
+        const uint64_t mip_bits = blocks_wide * blocks_high * desc.bitsPerPixelOrBlock;
         if (mip_bits >= (uint64_t{ 1 } << 32)) {
             LOG_ERROR("Texture {}: mip {} is too large", file_name, mip);
             return false;
@@ -570,7 +589,7 @@ bool TextureCache::import_configure_texture() {
 
         // a truncated or inconsistent file would make the upload read past its end: the game's own
         // texture is drawn instead, and the file isn't tried again until the folder is read again
-        if (!dds_payload_fits(*dds_descriptor, is_cube ? 6 : 1, file_size, file_name)) {
+        if (!dds_payload_fits(*dds_descriptor, base_format, is_cube ? 6 : 1, file_size, file_name)) {
             available_textures_hash.erase(hash);
             return false;
         }
@@ -608,7 +627,7 @@ bool TextureCache::import_configure_finish(SceGxmTextureBaseFormat base_format, 
     if (current_info->is_imported
         && current_info->width == width
         && current_info->height == height
-        && current_info->mip_count == 1
+        && current_info->mip_count == mipcount
         && current_info->format == base_format
         && current_info->is_srgb == is_srgb) {
         // no parameter was changed, no need to reconfigure the texture
@@ -628,23 +647,19 @@ bool TextureCache::import_configure_finish(SceGxmTextureBaseFormat base_format, 
 
 void TextureCache::import_upload_texture() {
     if (loading_texture.is_dds) {
-        auto [block_width, _] = gxm::get_block_size(current_info->format);
+        const uint32_t block_width = gxm::get_block_size(current_info->format).first;
         const uint32_t mipcount = current_info->mip_count;
         const bool is_cube = current_info->texture.texture_type() == SCE_GXM_TEXTURE_CUBE || current_info->texture.texture_type() == SCE_GXM_TEXTURE_CUBE_ARBITRARY;
 
         // upload each face one by one
         for (uint32_t face = 0; face < (is_cube ? 6 : 1); face++) {
-            uint32_t width = current_info->width;
-            uint32_t height = current_info->height;
             // upload each mip one by one
             for (uint32_t mip = 0; mip < mipcount; mip++) {
+                const uint32_t width = dds_mip_side(current_info->width, mip);
+                const uint32_t height = dds_mip_side(current_info->height, mip);
                 const uint8_t *mip_data = imported_texture_decoded + ddspp::get_offset(*dds_descriptor, mip, face);
-                // dds textures are tightly packed (up to the block size)
-                upload_texture_impl(current_info->format, width, height, mip, mip_data, is_cube + face, align(width, block_width));
-
-                // on to the next mip
-                width /= 2;
-                height /= 2;
+                // dds textures are tightly packed (up to the block size), as dds_payload_fits() counts them
+                upload_texture_impl(current_info->format, width, height, mip, mip_data, is_cube + face, dds_stored_side(width, block_width));
             }
         }
     } else {
