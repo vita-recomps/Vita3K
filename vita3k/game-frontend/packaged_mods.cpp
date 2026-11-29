@@ -269,7 +269,22 @@ struct Mod {
     std::vector<std::string> titles, tables_from;
     std::vector<Append> appends;
     std::map<std::string, fs::path> files; // path in the archive -> the file
+    // a language pack: its key, menu name, and base language (one for every title, or by title)
+    std::string language, language_label, base_language;
+    std::map<std::string, std::string> base_by_title;
+
+    // the language this pack runs on in title ("" when it names none for it)
+    std::string base_for(const std::string &title) const {
+        if (const auto it = base_by_title.find(title); it != base_by_title.end())
+            return it->second;
+        return base_by_title.empty() ? base_language : std::string();
+    }
 };
+
+// "id@version", how .merged records a mod
+std::string stamp(const Mod &mod) {
+    return mod.id + "@" + mod.version;
+}
 
 bool safe_relative(const std::string &p) {
     if (p.empty() || p.front() == '/' || p.find(':') != std::string::npos)
@@ -308,6 +323,25 @@ std::optional<Mod> parse_manifest(const std::string &text, const std::string &wh
         mod.remove_note = m["remove_note"] ? m["remove_note"].as<std::string>() : "";
         mod.titles = strings(m["titles"]);
         mod.tables_from = strings(m["tables_from"]);
+        if (m["language"]) {
+            static const std::regex key("[a-z][a-z0-9_]{0,31}");
+            mod.language = m["language"].as<std::string>();
+            mod.language_label = m["language_label"] ? m["language_label"].as<std::string>() : "";
+            if (!std::regex_match(mod.language, key)) {
+                LOG_ERROR("{}: \"language\" is a key of a-z, 0-9 and _, starting with a letter: {}", where, mod.language);
+                return std::nullopt;
+            }
+            if (mod.language_label.empty()) {
+                mod.language_label = mod.language;
+                mod.language_label[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(mod.language_label[0])));
+            }
+            const YAML::Node base = m["base_language"];
+            if (base && base.IsMap()) {
+                for (const auto &kv : base)
+                    mod.base_by_title[kv.first.as<std::string>()] = kv.second.as<std::string>();
+            } else
+                mod.base_language = base ? base.as<std::string>() : "english";
+        }
         static const std::regex id("[A-Za-z0-9_-]{1,64}");
         if (!std::regex_match(mod.id, id) || !safe_relative(mod.archive)) {
             LOG_ERROR("{}: needs an \"id\" (letters, digits, - and _) and the \"archive\" it changes", where);
@@ -390,7 +424,161 @@ std::vector<Mod> installed_mods(const fs::path &vita_fs, const std::string &titl
             if (auto mod = load_mod(it->path()))
                 mods.push_back(std::move(*mod));
     }
+    // a fixed order (by id): the merge order, where two mods replace one file
+    std::sort(mods.begin(), mods.end(), [](const Mod &a, const Mod &b) { return a.id < b.id; });
     return mods;
+}
+
+// --- ss-delta-mods/.merged: a line per archive the packages are merged into: the archive's path,
+// its .pkh's size and time, and the stamps of the mods in it, in merge order
+
+struct Merged {
+    uint64_t size = 0;
+    int64_t time = 0;
+    std::vector<std::string> mods;
+};
+
+fs::path state_file(const fs::path &vita_fs, const std::string &title) {
+    return mods_dir(vita_fs, title) / ".merged";
+}
+
+std::vector<std::string> split(const std::string &text, char sep) {
+    std::vector<std::string> out;
+    size_t pos = 0;
+    while (pos <= text.size()) {
+        const size_t end = std::min(text.find(sep, pos), text.size());
+        out.push_back(text.substr(pos, end - pos));
+        pos = end + 1;
+    }
+    return out;
+}
+
+std::map<std::string, Merged> read_state(const fs::path &vita_fs, const std::string &title) {
+    std::map<std::string, Merged> out;
+    fs::ifstream in(state_file(vita_fs, title));
+    std::string line;
+    while (std::getline(in, line)) {
+        const auto fields = split(line_of(line), '\t');
+        if (fields.size() != 4)
+            continue;
+        Merged m;
+        try {
+            m.size = std::stoull(fields[1]);
+            m.time = std::stoll(fields[2]);
+        } catch (const std::exception &) {
+            continue;
+        }
+        if (!fields[3].empty())
+            m.mods = split(fields[3], ',');
+        out[fields[0]] = m;
+    }
+    return out;
+}
+
+fs::path target_of(const fs::path &vita_fs, const std::string &title, const std::string &archive) {
+    return vita_fs / "ux0" / "rePatch" / title / fs_utils::utf8_to_path(archive);
+}
+
+// whether the archive in rePatch is still the one .merged describes (not replaced by a rePatch mod)
+bool unchanged(const fs::path &target, const Merged &m) {
+    boost::system::error_code ec;
+    const fs::path pkh = with_ext(target, ".pkh");
+    const uint64_t size = fs::file_size(pkh, ec);
+    if (ec)
+        return false;
+    const int64_t time = static_cast<int64_t>(fs::last_write_time(pkh, ec));
+    return !ec && size == m.size && time == m.time;
+}
+
+// records `merged` as what archive now holds (null: the archive is the game's own again)
+void write_state(const fs::path &vita_fs, const std::string &title, const std::string &archive, const std::vector<const Mod *> *merged) {
+    auto state = read_state(vita_fs, title);
+    boost::system::error_code ec;
+    if (merged) {
+        const fs::path pkh = with_ext(target_of(vita_fs, title, archive), ".pkh");
+        Merged m;
+        m.size = fs::file_size(pkh, ec);
+        m.time = static_cast<int64_t>(fs::last_write_time(pkh, ec));
+        for (const Mod *mod : *merged)
+            m.mods.push_back(stamp(*mod));
+        state[archive] = m;
+    } else
+        state.erase(archive);
+    const fs::path file = state_file(vita_fs, title);
+    if (state.empty()) {
+        fs::remove(file, ec);
+        return;
+    }
+    fs::create_directories(file.parent_path(), ec);
+    fs::ofstream out(file, std::ios::binary | std::ios::trunc);
+    for (const auto &[path, m] : state)
+        out << path << '\t' << m.size << '\t' << m.time << '\t' << fmt::format("{}", fmt::join(m.mods, ",")) << '\n';
+}
+
+// the language of the language pack .merged has in archive ("" when none)
+std::string merged_language(const std::map<std::string, Merged> &state, const std::vector<Mod> &mods, const std::string &archive) {
+    const auto it = state.find(archive);
+    if (it == state.end())
+        return {};
+    for (const auto &m : mods)
+        if (!m.language.empty() && m.archive == archive && std::find(it->second.mods.begin(), it->second.mods.end(), stamp(m)) != it->second.mods.end())
+            return m.language;
+    return {};
+}
+
+// --- ss-delta-mods/.underlay/<archive>/<member hash>: what a member was in an archive that isn't the
+// game's own (a rePatch mod's, an undub's) before a package replaced it, put back when that package
+// is taken out (the game's own member otherwise)
+
+fs::path underlay_dir(const fs::path &vita_fs, const std::string &title, const std::string &archive) {
+    std::string flat = archive;
+    std::replace(flat.begin(), flat.end(), '/', '_');
+    return mods_dir(vita_fs, title) / ".underlay" / fs_utils::utf8_to_path(flat);
+}
+
+fs::path underlay_file(const fs::path &dir, uint32_t hash) {
+    return dir / fmt::format("{:08X}", hash);
+}
+
+// the members of `base` that are a package's (not the archive's underneath): those of the mods
+// .merged records in it when it is still the archive .merged describes; with no record yet
+// (merged before .merged existed), those of the plain mods; none in an archive a rePatch mod
+// replaced since
+std::set<uint32_t> packaged_members(const fs::path &vita_fs, const std::string &title, const std::string &archive) {
+    std::set<uint32_t> out;
+    const auto state = read_state(vita_fs, title);
+    const auto recorded = state.find(archive);
+    const bool ours = recorded != state.end() && unchanged(target_of(vita_fs, title, archive), recorded->second);
+    if (recorded != state.end() && !ours)
+        return out;
+    for (const auto &m : installed_mods(vita_fs, title)) {
+        if (m.archive != archive)
+            continue;
+        const bool in = ours ? std::find(recorded->second.mods.begin(), recorded->second.mods.end(), stamp(m)) != recorded->second.mods.end()
+                             : m.language.empty();
+        if (in)
+            for (const auto &[path, _] : m.files)
+                out.insert(path_hash(path));
+    }
+    return out;
+}
+
+// what archive should hold: its plain mods (but `except`), then the language pack of key `language`
+std::vector<const Mod *> wanted(const std::vector<Mod> &mods, const std::string &archive, const std::string &language,
+    const std::string &except = {}) {
+    std::vector<const Mod *> out;
+    const Mod *pack = nullptr;
+    for (const auto &m : mods) {
+        if (m.archive != archive || m.id == except)
+            continue;
+        if (m.language.empty())
+            out.push_back(&m);
+        else if (!language.empty() && m.language == language)
+            pack = &m;
+    }
+    if (pack)
+        out.push_back(pack);
+    return out;
 }
 
 void remove_empty_dirs(fs::path dir, const fs::path &top) {
@@ -421,13 +609,47 @@ bool rebuild(const fs::path &vita_fs, const std::string &title, const std::strin
     std::vector<const Mod *> all = keep;
     all.insert(all.end(), strip.begin(), strip.end());
 
-    // files: a mod's earlier copy taken out (the game's own put back), then the kept mods' added
+    // the underlay: kept while the packages are merged over a rePatch mod's archive; stale when the
+    // archive is the game's own again or was replaced
+    boost::system::error_code uec;
+    const fs::path under = underlay_dir(vita_fs, title, archive);
+    if (base == own)
+        fs::remove_all(under, uec);
+    else {
+        const auto state = read_state(vita_fs, title);
+        if (const auto recorded = state.find(archive); recorded != state.end() && !unchanged(target, recorded->second))
+            fs::remove_all(under, uec); // a rePatch mod replaced it since .merged was written
+        const auto ours = packaged_members(vita_fs, title, archive);
+        // a member of the rePatch mod's that a kept package replaces now: saved first
+        for (const Mod *mod : keep)
+            for (const auto &[path, _] : mod->files) {
+                const uint32_t h = path_hash(path);
+                if (!index->contains(h) || ours.contains(h) || fs::exists(underlay_file(under, h)))
+                    continue;
+                const auto data = read_member(base, *index, path);
+                const auto stock = own_index->contains(h) ? read_member(own, *own_index, path) : std::nullopt;
+                if (!data || (stock && *stock == *data))
+                    continue;
+                fs::create_directories(under, uec);
+                fs::ofstream out(underlay_file(under, h), std::ios::binary | std::ios::trunc);
+                out.write(reinterpret_cast<const char *>(data->data()), static_cast<std::streamsize>(data->size()));
+                if (!out) {
+                    LOG_ERROR("Mods: {} could not be kept in {}", path, under);
+                    return false;
+                }
+            }
+    }
+
+    // files: a mod's earlier copy taken out (what was underneath put back: the rePatch mod's member,
+    // or the game's own), then the kept mods' added
     for (const Mod *mod : all)
         for (const auto &[path, _] : mod->files) {
             const uint32_t h = path_hash(path);
             if (!index->contains(h))
                 continue;
-            if (own_index->contains(h) && base != own) {
+            if (const auto saved = base != own ? read_file(underlay_file(under, h)) : std::nullopt)
+                put[h] = *saved;
+            else if (own_index->contains(h) && base != own) {
                 if (const auto data = read_member(own, *own_index, path))
                     put[h] = *data;
             } else if (!own_index->contains(h))
@@ -497,6 +719,8 @@ bool rebuild(const fs::path &vita_fs, const std::string &title, const std::strin
         else
             drop.insert(h);
     }
+    // in keep's order: a later mod's file replaces an earlier one's (the language pack is last)
+    std::map<uint32_t, const Mod *> put_by;
     for (const Mod *mod : keep)
         for (const auto &[path, file] : mod->files) {
             const auto data = read_file(file);
@@ -504,8 +728,12 @@ bool rebuild(const fs::path &vita_fs, const std::string &title, const std::strin
                 LOG_ERROR("Mods: {} could not be read", file);
                 return false;
             }
-            put[path_hash(path)] = *data;
-            drop.erase(path_hash(path));
+            const uint32_t h = path_hash(path);
+            if (const auto by = put_by.find(h); by != put_by.end())
+                LOG_WARN("Mods: {} and {} both replace {}: {}'s is used", by->second->name, mod->name, path, mod->name);
+            put_by[h] = mod;
+            put[h] = *data;
+            drop.erase(h);
         }
 
     boost::system::error_code ec;
@@ -524,6 +752,8 @@ bool rebuild(const fs::path &vita_fs, const std::string &title, const std::strin
             fs::remove(with_ext(target, ext), ec);
         }
         LOG_INFO("Mods: {} is the game's own again: rePatch's copy deleted", archive);
+        write_state(vita_fs, title, archive, nullptr);
+        fs::remove_all(under, ec);
         remove_empty_dirs(target.parent_path(), vita_fs / "ux0" / "rePatch");
         return true;
     }
@@ -534,17 +764,10 @@ bool rebuild(const fs::path &vita_fs, const std::string &title, const std::strin
             return false;
         }
     }
+    write_state(vita_fs, title, archive, &keep);
     LOG_INFO("Mods: {} written ({} file{} added or changed, over {})", generic(target.lexically_relative(vita_fs)),
         put.size(), put.size() == 1 ? "" : "s", base == own ? "the game's own" : "the rePatch mod's");
     return true;
-}
-
-std::vector<const Mod *> on_archive(const std::vector<Mod> &mods, const std::string &archive, const std::string &except = {}) {
-    std::vector<const Mod *> out;
-    for (const auto &m : mods)
-        if (m.archive == archive && m.id != except)
-            out.push_back(&m);
-    return out;
 }
 
 bool merged(const fs::path &vita_fs, const std::string &title, const Mod &mod) {
@@ -707,29 +930,64 @@ std::optional<bool> install_packaged_mod(const fs::path &vita_fs, const fs::path
         return false;
     }
 
-    // merged with the others on that archive, an earlier version of it taken out
     const auto mods = installed_mods(vita_fs, title);
+    const auto state = read_state(vita_fs, title);
     const Mod *old = nullptr;
     for (const auto &m : mods)
         if (m.id == fresh->id)
             old = &m;
-    auto keep = on_archive(mods, fresh->archive, fresh->id);
+    const std::string merged_pack = merged_language(state, mods, fresh->archive);
+    const auto place = [&] {
+        const fs::path final_dir = dir / fresh->id;
+        fs::remove_all(final_dir, ec);
+        fs::rename(incoming, final_dir, ec);
+        if (ec)
+            LOG_ERROR("Mods: {} could not be moved to {}: {}", incoming, final_dir, ec.message());
+        return !ec;
+    };
+    LOG_INFO("Mods: installing {} {}{} for {}", fresh->name, fresh->version, old ? fmt::format(" (in place of {})", old->version) : "", title);
+
+    if (!fresh->language.empty()) {
+        // a language pack: kept, and merged when [game] language picks it (refresh_packaged_mods)
+        for (const auto &m : mods)
+            if (m.language == fresh->language && m.id != fresh->id) {
+                LOG_ERROR("Mods: {} is a language pack for \"{}\", as {} is: remove that one first (--remove-mod {})",
+                    fresh->name, fresh->language, m.name, m.id);
+                fs::remove_all(incoming, ec);
+                return false;
+            }
+        // an earlier version merged (a plain mod before, or the language chosen now): taken out, so
+        // the next start merges this one if it is chosen
+        const bool old_merged = old && (old->language.empty() || old->language == merged_pack);
+        if (old_merged
+            && !rebuild(vita_fs, title, old->archive, wanted(mods, old->archive, merged_pack == old->language ? "" : merged_pack, old->id), { old })) {
+            fs::remove_all(incoming, ec);
+            return false;
+        }
+        if (!place())
+            return false;
+        LOG_INFO("Mods: {} installed, a language pack: choose {} in the settings menu (Game, Language) or set "
+                 "[game] language = {}; --remove-mod {} takes it out",
+            fresh->name, fresh->language_label, fresh->language, fresh->id);
+        return true;
+    }
+
+    // merged with the others on that archive (and the language pack merged there now, last), an
+    // earlier version of it taken out
+    auto keep = wanted(mods, fresh->archive, {}, fresh->id);
     keep.push_back(&*fresh);
+    for (const auto &m : mods)
+        if (!merged_pack.empty() && m.language == merged_pack && m.archive == fresh->archive)
+            keep.push_back(&m);
     std::vector<const Mod *> strip;
     if (old)
         strip.push_back(old);
-    LOG_INFO("Mods: installing {} {}{} for {}", fresh->name, fresh->version, old ? fmt::format(" (in place of {})", old->version) : "", title);
     if (!rebuild(vita_fs, title, fresh->archive, keep, strip)) {
         fs::remove_all(incoming, ec);
         return false;
     }
-    const fs::path final_dir = dir / fresh->id;
-    fs::remove_all(final_dir, ec);
-    fs::rename(incoming, final_dir, ec);
-    if (ec) {
-        LOG_ERROR("Mods: {} could not be moved to {}: {}", incoming, final_dir, ec.message());
+    if (!place())
         return false;
-    }
     LOG_INFO("Mods: {} installed ({} file{}, {} table{}; --remove-mod {} takes it out)", fresh->name, fresh->files.size(),
         fresh->files.size() == 1 ? "" : "s", fresh->appends.size(), fresh->appends.size() == 1 ? "" : "s", fresh->id);
     return true;
@@ -744,7 +1002,11 @@ bool remove_packaged_mod(const fs::path &vita_fs, const std::string &id, const s
         const auto it = std::find_if(mods.begin(), mods.end(), [&](const Mod &m) { return m.id == id; });
         if (it == mods.end())
             continue;
-        if (!rebuild(vita_fs, title, it->archive, on_archive(mods, it->archive, id), { &*it }))
+        // taken out of the archive (unless it is a language pack not merged now), the others kept
+        const auto state = read_state(vita_fs, title);
+        const std::string merged_pack = merged_language(state, mods, it->archive);
+        const bool merged_now = it->language.empty() || !state.contains(it->archive) || it->language == merged_pack;
+        if (merged_now && !rebuild(vita_fs, title, it->archive, wanted(mods, it->archive, merged_pack == it->language ? "" : merged_pack, id), { &*it }))
             return false;
         boost::system::error_code ec;
         fs::remove_all(it->dir, ec);
@@ -758,19 +1020,60 @@ bool remove_packaged_mod(const fs::path &vita_fs, const std::string &id, const s
     return false;
 }
 
-void refresh_packaged_mods(const fs::path &vita_fs, const std::string &title_id) {
+void refresh_packaged_mods(const fs::path &vita_fs, const std::string &title_id, const std::string &language, bool may_write) {
     const auto mods = installed_mods(vita_fs, title_id);
+    const auto state = read_state(vita_fs, title_id);
     std::set<std::string> archives;
     for (const auto &m : mods)
         archives.insert(m.archive);
     for (const auto &archive : archives) {
-        const auto keep = on_archive(mods, archive);
-        const bool all_there = std::all_of(keep.begin(), keep.end(), [&](const Mod *m) { return merged(vita_fs, title_id, *m); });
-        if (all_there)
+        const auto keep = wanted(mods, archive, language);
+        std::vector<const Mod *> strip;
+        std::string why;
+        const auto recorded = state.find(archive);
+        if (recorded != state.end() && unchanged(target_of(vita_fs, title_id, archive), recorded->second)) {
+            // ours, as .merged says: the language packs not chosen taken out
+            std::vector<std::string> stamps;
+            for (const Mod *m : keep)
+                stamps.push_back(stamp(*m));
+            if (stamps == recorded->second.mods)
+                continue;
+            for (const auto &m : mods)
+                if (m.archive == archive && !m.language.empty() && m.language != language)
+                    strip.push_back(&m);
+            why = "other mods, versions or language chosen";
+        } else {
+            // replaced by a rePatch mod, deleted, or merged before .merged existed: the packages put
+            // in again, nothing taken out of an archive that isn't ours. Plain mods are found by
+            // their files (a language pack replaces files the archive has anyway).
+            if (keep.empty()) {
+                if (recorded != state.end() && may_write)
+                    write_state(vita_fs, title_id, archive, nullptr);
+                continue;
+            }
+            const bool pack = !keep.back()->language.empty();
+            if (!pack && std::all_of(keep.begin(), keep.end(), [&](const Mod *m) { return merged(vita_fs, title_id, *m); })) {
+                if (may_write)
+                    write_state(vita_fs, title_id, archive, &keep);
+                continue;
+            }
+            why = recorded != state.end() ? "another mod replaced it, or it was deleted" : "not merged yet";
+        }
+        if (!may_write) {
+            LOG_WARN("Mods: {} isn't merged as this player's settings ask ({}); player 1 merges it", archive, why);
             continue;
-        LOG_INFO("Mods: {} lacks the packaged mods (another mod replaced it, or it was deleted): merging them again", archive);
-        rebuild(vita_fs, title_id, archive, keep, {});
+        }
+        LOG_INFO("Mods: merging the packaged mods into {} again ({})", archive, why);
+        rebuild(vita_fs, title_id, archive, keep, strip);
     }
+}
+
+std::vector<LanguagePack> language_packs(const fs::path &vita_fs, const std::string &title_id) {
+    std::vector<LanguagePack> out;
+    for (const auto &m : installed_mods(vita_fs, title_id))
+        if (!m.language.empty())
+            out.push_back({ m.id, m.name, m.version, m.language, m.language_label, m.base_for(title_id) });
+    return out;
 }
 
 } // namespace game_frontend

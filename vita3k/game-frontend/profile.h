@@ -61,6 +61,10 @@ struct Context {
     // the device the player used last (a key or mouse button, or a gamepad), for button prompts that
     // follow it ([game] button_labels = auto)
     InputDevice last_input = InputDevice::None;
+    // [game] language: the game's own language it runs in (a language pack's base language when
+    // the setting names a pack), and the pack's key ("" when it names one of the game's own)
+    std::string base_language;
+    std::string language_pack;
 };
 
 struct Hooks {
@@ -87,6 +91,9 @@ struct Profile {
     // the same game's title IDs in other regions: when title_id is not installed, the first of these
     // that is runs instead (--title-id <id> picks one), and title_id is set to it before any hook runs
     std::vector<std::string> other_title_ids;
+    // [game] language's own choices each region's game has: a language pack (packaged_mods.h) is
+    // offered there when its base language is one of them. A title not listed takes any of them.
+    std::map<std::string, std::vector<std::string>> title_languages;
     std::string name; // the game's name: window title, messages
     std::string id; // file names: <id>.ini, <id>/ (config, log), <id>_<date>.png screenshots
     // the settings file: its layout, from which the default file is written and the file is read

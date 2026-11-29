@@ -32,8 +32,21 @@
 //    "tables_from": ["<archives to read a table from when 'archive' lacks it>"],
 //    "append": [{"member": "<the table's path in the archive>", "lines": "<file in the package>",
 //                "conflicts": ["<the start of a line that means the rows are taken>"]}],
-//    "remove_note": "<shown when it is removed>"}
+//    "remove_note": "<shown when it is removed>",
+//    "language": "<a language pack's key: a-z, 0-9, _>", "language_label": "<its name in the menu>",
+//    "base_language": "<the game's own language it runs on>" or {"<title ID>": "<language>", ...}}
 // plus files/<path in the archive>: added, or replacing the archive's member of that path.
+//
+// Language packs (a manifest with "language"): a translation, offered beside the game's own
+// languages by a game whose [game] language setting lists them (Profile::title_languages). An
+// installed language pack is kept in ss-delta-mods/<id>/ but merged only while [game] language is
+// its key; the game then runs in its base language ("english" by default), whose files the pack
+// replaces. The other mods on the archive are merged with it, the language pack last: where both
+// replace a file, the language pack's is used (logged).
+//
+// ss-delta-mods/.merged records what each merged archive holds (the mods and their versions, and
+// the archive's size and time), so a change of language, a new version or another mod writing over
+// the archive is merged again at the next start, and nothing is rewritten otherwise.
 
 #include <util/fs.h>
 
@@ -54,7 +67,19 @@ std::optional<bool> install_packaged_mod(const fs::path &vita_fs, const fs::path
 bool remove_packaged_mod(const fs::path &vita_fs, const std::string &id, const std::vector<std::string> &title_ids);
 
 // Merges the installed packages of title_id again into archives that lack them (another mod
-// installed over the archive, or the archive deleted).
-void refresh_packaged_mods(const fs::path &vita_fs, const std::string &title_id);
+// installed over the archive, or the archive deleted), with the language pack of key `language`
+// (none: "") and without the others. may_write false (players 2 and up): only logs what is out of
+// date, as player 1 merges it.
+void refresh_packaged_mods(const fs::path &vita_fs, const std::string &title_id, const std::string &language = {},
+    bool may_write = true);
+
+// An installed language pack of title_id.
+struct LanguagePack {
+    std::string id, name, version;
+    std::string language; // its [game] language key
+    std::string label; // its name in the settings menu
+    std::string base; // the game's own language it runs on in title_id
+};
+std::vector<LanguagePack> language_packs(const fs::path &vita_fs, const std::string &title_id);
 
 } // namespace game_frontend
