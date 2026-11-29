@@ -623,7 +623,7 @@ IniSection debug(const std::string &id) {
     return s;
 }
 
-IniSection keyboard(const std::string &extra_help) {
+IniSection keyboard(const std::string &extra_help, bool stick_clicks) {
     IniSection s{ "keyboard",
         "Vita button = key(s), up to two, separated by commas. Key names: A-Z, 0-9, Up, Down, Left,\n"
         "Right, Return, Space, Tab, Backspace, Escape, Left Shift, Right Shift, Left Ctrl, Right Ctrl,\n"
@@ -634,7 +634,8 @@ IniSection keyboard(const std::string &extra_help) {
         "button front, right button rear). The settings menu's Controls page changes them too."
             + (extra_help.empty() ? "" : "\n" + extra_help) };
     s.free_keys = true;
-    s.body = default_keyboard_lines();
+    s.body = default_keyboard_lines(stick_clicks);
+    s.keyboard_stick_clicks = stick_clicks;
     return s;
 }
 

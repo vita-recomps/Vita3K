@@ -232,7 +232,7 @@ SettingsMenu::SettingsMenu(const IniLayout &layout, const Values &values, const 
             rows.push_back(header);
             const auto &keyboard = values.section("keyboard");
             const auto &gamepad = values.section("gamepad");
-            for (const auto &b : button_bindings()) {
+            for (const auto &b : button_bindings(section.keyboard_stick_clicks)) {
 #ifdef __ANDROID__
                 // the gamepad only: nothing to change for what a gamepad's sticks and triggers drive
                 if (*b.fixed_gamepad)
@@ -257,6 +257,8 @@ SettingsMenu::SettingsMenu(const IniLayout &layout, const Values &values, const 
                 if (name == "l2" || name == "r2")
                     row.spec.help = "A PS TV's " + string_utils::toupper(name) + ": only with PS TV controls (the Game page). On a gamepad: "
                         + row.fixed_gamepad + " (always; a Vita button can take it as well).";
+                else if (name == "l3" || name == "r3")
+                    row.spec.help = "Requires PS TV controls. On a gamepad: " + row.fixed_gamepad + ".";
                 else if (!row.fixed_gamepad.empty())
                     row.spec.help = "On a gamepad: the " + string_utils::tolower(row.fixed_gamepad) + ".";
                 rows.push_back(std::move(row));

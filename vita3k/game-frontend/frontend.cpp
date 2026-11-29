@@ -1021,7 +1021,9 @@ int run(Profile &profile, int argc, char *argv[]) {
 
     // window: size and fullscreen from the settings, F11 or Alt+Enter switch, frame rate in the title
     SDL_Window *window = nullptr;
-    Keyboard keyboard;
+    const bool keyboard_stick_clicks = std::any_of(profile.ini.sections.begin(), profile.ini.sections.end(),
+        [](const auto &section) { return section.keyboard_stick_clicks; });
+    Keyboard keyboard(keyboard_stick_clicks);
     Touches touches;
     {
         std::vector<std::string> touch_warnings;
@@ -1054,7 +1056,8 @@ int run(Profile &profile, int argc, char *argv[]) {
                 return std::find(codes.begin(), codes.end(), key) != codes.end();
             };
             std::erase_if(capture_keys, [&](input::PhysicalKeyCode key) {
-                const bool bound = std::any_of(button_bindings().begin(), button_bindings().end(), [&](const auto &button) {
+                const auto &buttons = button_bindings(keyboard_stick_clicks);
+                const bool bound = std::any_of(buttons.begin(), buttons.end(), [&](const auto &button) {
                     const auto it = settings.keyboard.find(button.name);
                     return uses_key(key, it == settings.keyboard.end() ? button.keys : it->second);
                 }) || std::any_of(settings.touches.begin(), settings.touches.end(), [&](const auto &touch) {

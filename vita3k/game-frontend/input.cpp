@@ -132,7 +132,7 @@ std::vector<GamepadInput> parse_gamepad_inputs(const std::vector<std::string> &l
 
 } // namespace
 
-const std::vector<ButtonBinding> &button_bindings() {
+const std::vector<ButtonBinding> &button_bindings(bool stick_clicks) {
     static const std::vector<ButtonBinding> bindings{
         { "cross", "Cross", "X", "south", "" },
         { "circle", "Circle", "C", "east", "" },
@@ -158,12 +158,18 @@ const std::vector<ButtonBinding> &button_bindings() {
         { "l2", "L2 (PS TV)", "U", "", "LT", false },
         { "r2", "R2 (PS TV)", "O", "", "RT", false },
     };
-    return bindings;
+    static const auto with_stick_clicks = [] {
+        auto buttons = bindings;
+        buttons.push_back({ "l3", "L3 (PS TV)", "F", "", "Left stick click" });
+        buttons.push_back({ "r3", "R3 (PS TV)", "H", "", "Right stick click" });
+        return buttons;
+    }();
+    return stick_clicks ? with_stick_clicks : bindings;
 }
 
-std::string default_keyboard_lines() {
+std::string default_keyboard_lines(bool stick_clicks) {
     std::string out;
-    for (const auto &b : button_bindings())
+    for (const auto &b : button_bindings(stick_clicks))
         if (b.in_default_file)
             out += fmt::format("{} = {}\n", b.name, b.keys);
     return out;
@@ -321,6 +327,8 @@ void apply_bindings(EmuEnvState &emuenv, const std::map<std::string, std::string
         { "r", { &Config::keyboard_button_r1, &Config::keyboard_button_r1_alt } },
         { "l2", { &Config::keyboard_button_l2, &Config::keyboard_button_l2_alt } },
         { "r2", { &Config::keyboard_button_r2, &Config::keyboard_button_r2_alt } },
+        { "l3", { &Config::keyboard_button_l3, &Config::keyboard_button_l3_alt } },
+        { "r3", { &Config::keyboard_button_r3, &Config::keyboard_button_r3_alt } },
         { "start", { &Config::keyboard_button_start, &Config::keyboard_button_start_alt } },
         { "select", { &Config::keyboard_button_select, &Config::keyboard_button_select_alt } },
         { "up", { &Config::keyboard_button_up, &Config::keyboard_button_up_alt } },
@@ -518,6 +526,10 @@ void Keyboard::update(EmuEnvState &emuenv) {
     // Vita's L/R in the same bits
     set(cfg.keyboard_button_l2, cfg.keyboard_button_l2_alt, SCE_CTRL_L2, buttons_ext);
     set(cfg.keyboard_button_r2, cfg.keyboard_button_r2_alt, SCE_CTRL_R2, buttons_ext);
+    if (stick_clicks) {
+        set(cfg.keyboard_button_l3, cfg.keyboard_button_l3_alt, SCE_CTRL_L3, buttons_ext);
+        set(cfg.keyboard_button_r3, cfg.keyboard_button_r3_alt, SCE_CTRL_R3, buttons_ext);
+    }
 
     const std::lock_guard<std::mutex> lock(emuenv.ctrl.mutex);
     auto &kb = emuenv.ctrl.keyboard_state;

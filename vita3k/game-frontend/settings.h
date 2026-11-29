@@ -69,6 +69,7 @@ struct IniSection {
     bool free_keys = false;
     bool keep_case = false; // keys as written (the game's own keys), otherwise lower case
     std::string body;
+    bool keyboard_stick_clicks = false;
 };
 
 struct IniLayout {
@@ -181,7 +182,7 @@ SettingSpec repatch();
 IniSection audio();
 IniSection recompiled(const std::string &id);
 IniSection debug(const std::string &id);
-IniSection keyboard(const std::string &extra_help = {});
+IniSection keyboard(const std::string &extra_help = {}, bool stick_clicks = false);
 IniSection gamepad();
 // [mouse]: the mouse camera (input.h MouseCamera), for a game whose right stick turns the camera; the
 // frontend captures the cursor only in a game whose layout has it. Its hide_cursor (the idle cursor

@@ -47,9 +47,9 @@ struct ButtonBinding {
     const char *fixed_gamepad; // what drives it on a gamepad when [gamepad] can't change it (a stick, a trigger)
     bool in_default_file = true; // [keyboard] in the default file has a line for it
 };
-const std::vector<ButtonBinding> &button_bindings();
+const std::vector<ButtonBinding> &button_bindings(bool stick_clicks = false);
 // the default file's [keyboard] and [gamepad] lines, from button_bindings()
-std::string default_keyboard_lines();
+std::string default_keyboard_lines(bool stick_clicks);
 std::string default_gamepad_lines();
 
 // Applies [keyboard] and [gamepad] (Vita button -> up to two keys / up to two gamepad buttons or
@@ -101,6 +101,8 @@ enum class InputDevice {
 // Keys held down, turned into buttons and stick axes in the controller's keyboard state
 class Keyboard {
 public:
+    explicit Keyboard(bool stick_clicks) : stick_clicks(stick_clicks) {}
+
     // an SDL scancode went down or up
     void key(EmuEnvState &emuenv, int scancode, bool pressed);
     // a mouse button (SDL_BUTTON_X1 ...) went down or up, as a binding (mouse_button_code)
@@ -113,6 +115,7 @@ public:
 
 private:
     void update(EmuEnvState &emuenv);
+    bool stick_clicks;
     std::set<input::PhysicalKeyCode> pressed;
 };
 
