@@ -176,7 +176,7 @@ SettingSpec language_setting() {
         "game Chinese (Traditional/Simplified) and Korean; other choices fall back to English (US/EU)\n"
         "or Chinese (Traditional, AS). Installed language packs (docs/MODS.md) are listed after these\n"
         "and run on the game's language they name. Read when the game starts." };
-    s.title = "Language";
+    s.title = "Game language";
     s.choice_labels = { "English (US/EU)", "Français (US/EU)", "Español (US/EU)", "Deutsch (EU)", "Italiano (EU)", "Português (US)", "繁體中文 (AS)", "简体中文 (AS)", "한국어 (AS)" };
     return s;
 }
