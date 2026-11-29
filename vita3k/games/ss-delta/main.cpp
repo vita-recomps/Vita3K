@@ -25,10 +25,8 @@
 #include "dlc.h"
 #include "frame_pacing.h"
 #include "guest_layout.h"
-#include "saves.h"
 #include "native_resolution.h"
-#include <cstdlib>
-#include <cstddef>
+#include "saves.h"
 
 #include <config/state.h>
 #include <cpu/aot.h>
@@ -56,11 +54,15 @@
 // provides WinMain for the windowed executable, which calls main below
 #include <SDL3/SDL_main.h>
 
+#include <charconv>
 #include <cmath>
+#include <cstddef>
+#include <cstdlib>
 #include <cstring>
 #include <iterator>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <string>
 
@@ -169,13 +171,24 @@ SettingSpec language_setting() {
     return s;
 }
 
+SettingSpec native_resolution_setting() {
+    SettingSpec spec{ "full_3d", Kind::Choice, "true", 0, 0, { "half", "false", "true" },
+        "Internal 3D resolution: half (480x272), false (720x408, as on the Vita), or true (960x544).\n"
+        "HUD and menus follow the general resolution scale. Restart the game to apply." };
+    spec.title = "Native 3D resolution";
+    spec.choice_labels = { "0.5x (480x272)", "0.75x (720x408)", "1x (960x544)" };
+    spec.choice_aliases = {
+        { "0", "false" }, { "no", "false" }, { "off", "false" },
+        { "1", "true" }, { "yes", "true" }, { "on", "true" },
+    };
+    return spec;
+}
+
 game_frontend::IniLayout ini_layout() {
     const std::string id = "ss-delta", exe = id + game_frontend::executable_suffix;
     IniSection display{ "display", "",
         {
-            { "full_3d", Kind::Choice, "true", 0, 0, { "half", "false", "true" },
-                "Resolucao interna do 3D: 0.5x 480x272, 0.75x 720x408 ou 1x 960x544.\n"
-                "HUD e menus mantem 960x544 na escala geral 1x. Reinicie o jogo para aplicar." },
+            native_resolution_setting(),
             layout::scale(),
             layout::window_scale(),
             layout::fullscreen(id, exe),
@@ -196,7 +209,6 @@ game_frontend::IniLayout ini_layout() {
     for (auto &spec : display.settings) {
         if (spec.key == "frame_rate")
             spec.live = true;
-        if (spec.key == "full_3d") { spec.title = "Native 3D resolution"; spec.choice_labels = { "0.5x (480x272)", "0.75x (720x408)", "1x (960x544)" }; }
     }
     IniSection game{ "game", "",
         { { "dlc", Kind::Bool, "true", 0, 0, {},
@@ -347,59 +359,105 @@ game_frontend::IniLayout ini_layout() {
 // The game reads its engine settings from app0:resource/boot_config.ini, "Key<tab>Value" lines in
 // two blocks (development, then retail). Serves a copy, written to `dir`, in which each key of
 // `values` has the given value everywhere it is set; the installed file stays as it is.
-void override_boot_config(EmuEnvState &emuenv, const std::string &title_id, const fs::path &dir, const std::map<std::string, std::string> &values) {
+bool override_boot_config(EmuEnvState &emuenv, const std::string &title_id, const fs::path &dir, const std::map<std::string, std::string> &values) {
     const fs::path installed = emuenv.vita_fs_path / "ux0" / "app" / title_id / "resource" / "boot_config.ini";
     // a rePatch mod's copy, when it has one (game_frontend::apply_repatch ran before)
-    const auto modded = emuenv.io.read_overrides.find(read_override_key(installed));
-    fs::ifstream in(modded == emuenv.io.read_overrides.end() ? installed : modded->second, std::ios::binary);
+    const auto key = read_override_key(installed);
+    const auto modded = emuenv.io.read_overrides.find(key);
+    const fs::path &source = modded == emuenv.io.read_overrides.end() ? installed : modded->second;
+    fs::ifstream in(source, std::ios::binary);
     if (!in) {
-        LOG_WARN("boot_config.ini not found at {}; the game's own settings stay", installed);
-        return;
+        LOG_WARN("Cannot open boot configuration at {}", source);
+        return false;
     }
-    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     std::string out;
     std::set<std::string> found;
-    size_t pos = 0;
-    while (pos < text.size()) {
-        size_t end = text.find('\n', pos);
-        end = end == std::string::npos ? text.size() : end + 1;
-        std::string line = text.substr(pos, end - pos);
+    for (std::string line; std::getline(in, line);) {
         const auto tab = line.find('\t');
         if (tab != std::string::npos) {
             const auto it = values.find(line.substr(0, tab));
             if (it != values.end()) {
-                const bool crlf = line.ends_with("\r\n");
-                line = it->first + "\t" + it->second + (crlf ? "\r\n" : "\n");
+                const bool crlf = line.ends_with('\r');
+                line = it->first + "\t" + it->second + (crlf ? "\r" : "");
                 found.insert(it->first);
             }
         }
         out += line;
-        pos = end;
+        if (!in.eof())
+            out += '\n';
     }
-    for (const auto &[key, value] : values) {
-        if (!found.contains(key))
-            out += key + "\t" + value + "\r\n";
-        LOG_INFO("boot_config.ini: {} {}", key, value);
+    if (in.bad() || !in.eof()) {
+        LOG_WARN("Cannot read boot configuration at {}", source);
+        return false;
     }
-    fs::create_directories(dir);
+    for (const auto &[name, value] : values) {
+        if (found.contains(name))
+            continue;
+        if (!out.empty() && !out.ends_with('\n'))
+            out += "\r\n";
+        out += name + "\t" + value + "\r\n";
+    }
+
+    boost::system::error_code ec;
+    fs::create_directories(dir, ec);
+    if (ec) {
+        LOG_WARN("Cannot create boot configuration directory {}: {}", dir, ec.message());
+        return false;
+    }
     const fs::path copy = dir / "boot_config.ini";
-    fs::ofstream(copy, std::ios::binary) << out;
-    emuenv.io.read_overrides[read_override_key(installed)] = copy;
+    const fs::path pending = dir / fs::unique_path("boot_config-%%%%-%%%%.new", ec);
+    if (ec) {
+        LOG_WARN("Cannot stage boot configuration in {}: {}", dir, ec.message());
+        return false;
+    }
+    fs::ofstream file(pending, std::ios::binary | std::ios::trunc);
+    if (!file) {
+        LOG_WARN("Cannot open temporary boot configuration at {}", pending);
+        return false;
+    }
+    file << out;
+    file.close();
+    if (!file) {
+        LOG_WARN("Cannot write boot configuration to {}", pending);
+        fs::remove(pending, ec);
+        return false;
+    }
+    fs::rename(pending, copy, ec);
+    if (ec) {
+        LOG_WARN("Cannot replace boot configuration {}: {}", copy, ec.message());
+        fs::remove(pending, ec);
+        return false;
+    }
+    emuenv.io.read_overrides[key] = copy;
+    for (const auto &[name, value] : values)
+        LOG_INFO("boot_config.ini: {} {}", name, value);
+    return true;
 }
 
-// With the 3D at 960x544 (full_3d), the game samples its depth buffer through vertex shaders that
-// scale the coordinates by 720/736 and 408/416: right for the 720x408 mode, whose depth texture is
-// padded to whole 32-pixel tiles (1472x832 samples), 2% short at 960x544, which needs no padding.
-// Depth of field and haze then use the depth beside each pixel (bones in the hub blurred). Both
-// values are in the shaders' literal table, a list of {u32 register, f32 value}, as consecutive
-// entries; they are set to 1.0 there.
+std::optional<int> parse_resolution_mode(std::string_view value) {
+    if (value.starts_with('+'))
+        value.remove_prefix(1);
+    if (value.empty())
+        return std::nullopt;
+    int mode = 0;
+    const auto end = value.data() + value.size();
+    const auto [ptr, ec] = std::from_chars(value.data(), end, mode);
+    if (ec != std::errc{} || ptr != end || mode < 0)
+        return std::nullopt;
+    return mode;
+}
+
+// The depth shaders scale UVs by 720/736 and 408/416 for the Vita's 32-pixel tile padding.
+// Update the two consecutive literals so effects sample the right pixel at other native sizes.
 void scale_depth_uvs(SceGxmProgram &program, ss_delta::native_resolution::Mode mode) {
-    const size_t field=offsetof(SceGxmProgram,literals_offset);
-    if(program.size<field+sizeof(program.literals_offset))return;
-    const size_t table=field+static_cast<size_t>(program.literals_offset);
-    const size_t replaced=ss_delta::native_resolution::patch_literals(
-        reinterpret_cast<uint8_t*>(&program),program.size,table,program.literals_count,mode);
-    LOG_INFO_IF(replaced,"3D resolution: depth UVs set to {}/{} in a {} shader",mode.uv_x(),mode.uv_y(),program.is_vertex()?"vertex":"fragment");
+    constexpr size_t field = offsetof(SceGxmProgram, literals_offset);
+    if (program.size < field + sizeof(program.literals_offset) || program.literals_offset > program.size - field)
+        return;
+    const size_t table = field + program.literals_offset;
+    const size_t replaced = ss_delta::native_resolution::patch_literals(
+        reinterpret_cast<uint8_t *>(&program), program.size, table, program.literals_count, mode);
+    LOG_INFO_IF(replaced, "3D resolution: depth UVs set to {}/{} in a {} shader",
+        mode.uv_x(), mode.uv_y(), program.is_vertex() ? "vertex" : "fragment");
 }
 
 // The frame rate (docs/03-plan.md, 60 fps): the game paces its main loop with a frame timer
@@ -1126,22 +1184,25 @@ int main(int argc, char *argv[]) {
                 LOG_WARN("Add-ons: not unlocked, the installed game lacks them ({})", why);
         }
         // the game's own engine settings that ss-delta.ini changes
-        const int requested_mode=ss_delta::native_resolution::setting_mode(values.get("display.full_3d"));
+        const int requested_mode = ss_delta::native_resolution::setting_mode(values.get("display.full_3d"));
         std::map<std::string, std::string> boot_config{ { "ResoDown", std::to_string(requested_mode) } };
         for (const auto &[key, value] : values.section("boot_config"))
             boot_config[key] = value;
-        override_boot_config(emuenv, profile.title_id, ctx.data_dir / "game", boot_config);
-        // Respect an explicit boot_config override and derive UV padding from the effective mode.
-        char *end=nullptr;const std::string &configured=boot_config.at("ResoDown");
-        const long number=std::strtol(configured.c_str(),&end,10);
-        if(end!=configured.c_str()&&*end=='\0'&&number>=0&&number<=2147483647L){
-            const auto mode=ss_delta::native_resolution::mode_for(static_cast<int>(number));
-            emuenv.gxm.on_program_registered=[mode](SceGxmProgram &program){scale_depth_uvs(program,mode);};
-            LOG_INFO("3D resolution: mode {} -> {}x{}; depth padded {}x{}; UV {}/{}; HUD 960x544; global scale {}",number,mode.width,mode.height,mode.padded_width(),mode.padded_height(),mode.uv_x(),mode.uv_y(),settings.scale);
-        } else {
-            emuenv.gxm.on_program_registered=nullptr;
-            LOG_WARN("3D resolution: unrecognized ResoDown {}; depth literals left unchanged",configured);
+
+        emuenv.gxm.on_program_registered = nullptr;
+        if (!override_boot_config(emuenv, profile.title_id, ctx.data_dir / "game", boot_config))
+            return;
+        const auto &configured = boot_config.at("ResoDown");
+        const auto number = parse_resolution_mode(configured);
+        if (!number) {
+            LOG_WARN("3D resolution: unrecognized ResoDown {}; depth literals left unchanged", configured);
+            return;
         }
+        const auto mode = ss_delta::native_resolution::mode_for(*number);
+        if (*number != 1)
+            emuenv.gxm.on_program_registered = [mode](SceGxmProgram &program) { scale_depth_uvs(program, mode); };
+        LOG_INFO("3D resolution: mode {} -> {}x{}; depth padded {}x{}; global scale {}",
+            *number, mode.width, mode.height, mode.padded_width(), mode.padded_height(), settings.scale);
     };
     hooks.on_tick = [&](game_frontend::Context &ctx) {
         const int fps = ctx.settings->values.get_int("display.frame_rate");

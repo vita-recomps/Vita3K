@@ -89,12 +89,16 @@ std::optional<std::string> check(const SettingSpec &spec, const std::string &tex
         return std::nullopt;
     }
     case Kind::Choice: {
+        const auto lower = string_utils::tolower(text);
         const auto it = std::find_if(spec.choices.begin(), spec.choices.end(), [&](const std::string &c) {
-            return string_utils::tolower(c) == string_utils::tolower(text);
+            return string_utils::tolower(c) == lower;
         });
-        if (it == spec.choices.end())
-            return std::nullopt;
-        return *it;
+        if (it != spec.choices.end())
+            return *it;
+        const auto alias = spec.choice_aliases.find(lower);
+        if (alias != spec.choice_aliases.end())
+            return alias->second;
+        return std::nullopt;
     }
     case Kind::Path:
     case Kind::Text:

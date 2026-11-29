@@ -59,6 +59,8 @@ struct SettingSpec {
     // gamepad, Up/Down changing the character at the cursor (text_chars, in that order)
     bool text_entry = false;
     std::string text_chars;
+    // Additional input spellings for a Choice, keyed in lower case, with canonical values.
+    std::map<std::string, std::string> choice_aliases;
 };
 
 struct IniSection {
