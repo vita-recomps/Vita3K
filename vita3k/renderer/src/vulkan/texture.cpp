@@ -541,6 +541,14 @@ static void *add_alpha_channel(const void *pixels, const uint32_t width, const u
     return data.data();
 }
 
+static vk::DeviceSize texture_upload_size(SceGxmTextureBaseFormat format, uint32_t row_length, uint32_t height) {
+    if (gxm::is_bcn_format(format) || renderer::texture::is_astc_format(format))
+        return renderer::texture::get_compressed_size(format, row_length, height);
+
+    const size_t bytes_per_texel = (gxm::bits_per_pixel(format) + 7) / 8;
+    return vk::DeviceSize{ row_length } * height * bytes_per_texel;
+}
+
 void VKTextureCache::upload_texture_impl(SceGxmTextureBaseFormat base_format, uint32_t width, uint32_t height,
     uint32_t mip_index, const void *pixels, int face, uint32_t pixels_per_stride) {
     if (!is_texture_transfer_ready)
@@ -562,21 +570,15 @@ void VKTextureCache::upload_texture_impl(SceGxmTextureBaseFormat base_format, ui
         base_format = (base_format == SCE_GXM_TEXTURE_BASE_FORMAT_U8U8U8) ? SCE_GXM_TEXTURE_BASE_FORMAT_U8U8U8U8 : SCE_GXM_TEXTURE_BASE_FORMAT_S8S8S8S8;
     }
 
-    vk::DeviceSize upload_size;
+    const vk::DeviceSize upload_size = texture_upload_size(base_format, pixels_per_stride, height);
     uint32_t buffer_height = height;
     if (gxm::is_bcn_format(base_format)) {
-        upload_size = renderer::texture::get_compressed_size(base_format, pixels_per_stride, height);
         pixels_per_stride = align(pixels_per_stride, 4);
         buffer_height = align(buffer_height, 4);
     } else if (renderer::texture::is_astc_format(base_format)) {
-        upload_size = renderer::texture::get_compressed_size(base_format, pixels_per_stride, height);
         const uint32_t block_height = gxm::get_block_size(base_format).second;
         // align can only be used with powers of 2 (not necessarily the case here)
         buffer_height = (buffer_height + block_height - 1) / block_height * block_height;
-    } else {
-        size_t bpp = gxm::bits_per_pixel(base_format);
-        size_t bytes_per_pixel = (bpp + 7) >> 3;
-        upload_size = pixels_per_stride * height * bytes_per_pixel;
     }
 
     if (staging_buffer.used_so_far + upload_size > staging_buffer.buffer.size) {
@@ -722,23 +724,20 @@ void VKTextureCache::configure_sampler(size_t index, const SceGxmTexture &textur
 }
 
 void VKTextureCache::import_configure_impl(SceGxmTextureBaseFormat base_format, uint32_t width, uint32_t height, bool is_srgb, uint16_t nb_components, uint16_t mipcount, bool swap_rb) {
-    uint32_t texture_size;
-    if (renderer::texture::is_astc_format(base_format)) {
-        texture_size = renderer::texture::get_compressed_size(base_format, width, height);
-    } else {
-        const size_t bpp = gxm::bits_per_pixel(base_format);
-        texture_size = static_cast<uint32_t>((align(width, 4) * align(height, 4) * bpp) / 8);
-    }
-    current_texture->memory_needed = align(texture_size, 16);
-
+    // All imported levels are provided by the file, including for a cache entry that generated mips before.
+    current_info->generate_mips = false;
     current_texture->mip_count = mipcount;
-    if (mipcount > 1)
-        current_texture->memory_needed += current_texture->memory_needed / 2;
+    current_texture->uploaded_mip_count = mipcount;
 
     const bool is_cube = current_info->texture.texture_type() == SCE_GXM_TEXTURE_CUBE || current_info->texture.texture_type() == SCE_GXM_TEXTURE_CUBE_ARBITRARY;
     current_texture->is_cube = is_cube;
-    if (is_cube)
-        current_texture->memory_needed *= 6;
+    vk::DeviceSize mip_chain_size = 0;
+    for (uint32_t mip = 0; mip < mipcount; mip++) {
+        const uint32_t mip_width = std::max(width >> mip, 1U);
+        const uint32_t mip_height = std::max(height >> mip, 1U);
+        mip_chain_size += texture_upload_size(base_format, mip_width, mip_height);
+    }
+    current_texture->memory_needed = align(mip_chain_size * (is_cube ? 6 : 1), 16);
 
     vkutil::Image &image = current_texture->texture;
     // In case the cache is full, no need to put the previous image in the destroy queue

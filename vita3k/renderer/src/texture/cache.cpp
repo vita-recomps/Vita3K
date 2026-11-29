@@ -618,6 +618,10 @@ void TextureCache::upload_texture(const SceGxmTexture &gxm_texture, MemState &me
             pixels = texture_pixels_lineared.data();
         }
 
+        // DDS export uses the guest's compressed format even if the renderer needs decoded pixels.
+        if (export_textures && !save_as_png)
+            export_texture_impl(upload_format, width, height, mip_index, pixels, upload_type, pixels_per_stride);
+
         if ((!support_dxt || (current_info && current_info->generate_mips)) && gxm::is_bcn_format(base_format)) {
             // decompress the texture (also to generate its mips, which needs a format that can be blitted)
             const int num_comp = gxm::get_num_components(base_format);
@@ -629,7 +633,7 @@ void TextureCache::upload_texture(const SceGxmTexture &gxm_texture, MemState &me
         }
 
         upload_texture_impl(upload_format, width, height, mip_index, pixels, upload_type, pixels_per_stride);
-        if (export_textures)
+        if (export_textures && save_as_png)
             export_texture_impl(upload_format, width, height, mip_index, pixels, upload_type, pixels_per_stride);
 
         const uint32_t nb_pixels = align(layout_width, align_width) * align(layout_height, align_height);

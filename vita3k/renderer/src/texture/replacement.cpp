@@ -629,7 +629,8 @@ bool TextureCache::import_configure_finish(SceGxmTextureBaseFormat base_format, 
         && current_info->height == height
         && current_info->mip_count == mipcount
         && current_info->format == base_format
-        && current_info->is_srgb == is_srgb) {
+        && current_info->is_srgb == is_srgb
+        && current_info->import_swap_rb == swap_rb) {
         // no parameter was changed, no need to reconfigure the texture
         return true;
     }
@@ -640,6 +641,7 @@ bool TextureCache::import_configure_finish(SceGxmTextureBaseFormat base_format, 
     current_info->mip_count = mipcount;
     current_info->format = base_format;
     current_info->is_srgb = is_srgb;
+    current_info->import_swap_rb = swap_rb;
 
     import_configure_impl(base_format, width, height, is_srgb, nb_comp, mipcount, swap_rb);
     return true;
