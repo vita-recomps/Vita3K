@@ -24,6 +24,7 @@
 // [touch]: each Vita button's two keys and two gamepad buttons, each touch's), set by pressing the new key
 // or button. Its last page, Exit, quits the game (exit_requested).
 
+#include "menu_i18n.h"
 #include "settings.h"
 
 #include <overlay/user_interface.h>
@@ -61,13 +62,15 @@ public:
         std::string fixed_gamepad; // what drives it on a gamepad when that can't be changed (a stick)
     };
     struct Page {
+        std::string section; // canonical section ID ("display", "audio", "controls", "exit", ...)
         std::string title;
         std::vector<Row> rows;
     };
 
     // touches, default_touches: [touch] as read, and the game's defaults (Profile::default_touches)
     SettingsMenu(const IniLayout &layout, const Values &values, const std::string &game_name,
-        const std::vector<TouchBinding> &touches = {}, const std::vector<TouchBinding> &default_touches = {});
+        const std::vector<TouchBinding> &touches = {}, const std::vector<TouchBinding> &default_touches = {},
+        const MenuTranslations &translations = {});
 
     ::overlay::compiled_resource get_compiled() override;
     void on_button_pressed(::overlay::pad_button button, bool is_auto_repeat) override;
@@ -123,6 +126,18 @@ private:
     std::string m_note; // what the last binding did (a swap), under the help
     std::vector<std::string> m_mouse_capture_keys;
     bool m_mouse_camera_enabled = false;
+    MenuTranslations m_translations;
+    std::string m_menu_language_setting;
+    std::string m_game_language_setting;
+    std::string m_lang = "english";
+
+    std::string tr(std::string_view key, std::string_view fallback) const;
+    std::string tr_fmt(std::string_view key, std::string_view fallback,
+        std::initializer_list<std::pair<std::string_view, std::string_view>> args) const;
+    std::string display_row_title(const Row &row) const;
+    std::string display_fixed_gamepad(const std::string &fixed, bool lower = false) const;
+    std::string shown_value(const Row &row) const;
+    void update_language();
 
     void step(Row &row, int direction);
     void binding_button(Row &row, ::overlay::pad_button button);

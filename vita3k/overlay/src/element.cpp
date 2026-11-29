@@ -358,34 +358,66 @@ void overlay_element::measure_text(uint16_t &width, uint16_t &height, bool ignor
     }
 
     auto renderer = get_font();
+    const auto is_cjk_before = [](char32_t c) {
+        return (c >= 0x4E00 && c <= 0x9FFF)
+            || (c >= 0x3400 && c <= 0x4DBF)
+            || (c >= 0xF900 && c <= 0xFAFF)
+            || (c >= 0x3040 && c <= 0x30FF)
+            || c == 0x300A || c == 0x300C || c == 0x300E || c == 0x3010 || c == 0xFF08;
+    };
+    const auto is_cjk_after = [](char32_t c) {
+        return c == 0x3001 || c == 0x3002 || c == 0x300B || c == 0x300D || c == 0x300F || c == 0x3011
+            || c == 0xFF01 || c == 0xFF09 || c == 0xFF0C || c == 0xFF1A || c == 0xFF1B || c == 0xFF1F;
+    };
 
     float text_width = 0.f;
     float unused = 0.f;
     float max_w = 0.f;
-    float last_word = 0.f;
+    float last_break = 0.f;
+    const uint16_t line_h = static_cast<uint16_t>(renderer->get_size_px() + 2);
     height = static_cast<uint16_t>(renderer->get_size_px());
 
     for (auto c : text) {
+        if (c == '\r')
+            continue;
         if (c == '\n') {
-            height += static_cast<uint16_t>(renderer->get_size_px() + 2);
+            height += line_h;
             max_w = std::max(max_w, text_width);
             text_width = 0.f;
-            last_word = 0.f;
+            last_break = 0.f;
             continue;
         }
 
-        if (c == ' ') {
-            last_word = text_width;
+        const float char_start = text_width;
+        if (is_cjk_before(c) && char_start > 0.f) {
+            last_break = char_start;
+        }
+
+        if (c == ' ' && text_width <= 0.f) {
+            continue;
         }
 
         renderer->get_char(c, text_width, unused);
 
-        if (!ignore_word_wrap && wrap_text && text_width >= w) {
-            if ((text_width - last_word) < w) {
-                max_w = std::max(max_w, last_word);
-                text_width -= (last_word + renderer->get_em_size());
-                height += static_cast<uint16_t>(renderer->get_size_px() + 2);
+        if (!ignore_word_wrap && wrap_text && text_width > w) {
+            if (c == ' ') {
+                max_w = std::max(max_w, char_start);
+                text_width = 0.f;
+                last_break = 0.f;
+                height += line_h;
+                continue;
             }
+            const float wrap_x = last_break > 0.f ? last_break : char_start;
+            if (wrap_x > 0.f) {
+                max_w = std::max(max_w, wrap_x);
+                text_width -= wrap_x;
+                last_break = 0.f;
+                height += line_h;
+            }
+        }
+
+        if (c == ' ' || is_cjk_after(c)) {
+            last_break = text_width;
         }
     }
 

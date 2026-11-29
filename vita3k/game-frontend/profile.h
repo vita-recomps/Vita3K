@@ -22,6 +22,7 @@
 // (games/<id>/main.cpp) fills in its Profile and calls game_frontend::run.
 
 #include "input.h"
+#include "menu_i18n.h"
 #include "settings.h"
 
 #include <util/fs.h>
@@ -98,6 +99,8 @@ struct Profile {
     std::string id; // file names: <id>.ini, <id>/ (config, log), <id>_<date>.png screenshots
     // the settings file: its layout, from which the default file is written and the file is read
     IniLayout ini;
+    // game-specific settings menu translations (overlaid on frontend_menu_translations())
+    MenuTranslations menu_translations;
     // [touch] bindings when the file has no [touch] section at all (a file from before it existed)
     std::vector<TouchBinding> default_touches;
     // [touch] bindings whose point the game decides (a HUD element that moves), by binding name

@@ -25,6 +25,7 @@
 #include "dlc.h"
 #include "frame_pacing.h"
 #include "guest_layout.h"
+#include "menu_translations.h"
 #include "native_resolution.h"
 #include "saves.h"
 
@@ -176,7 +177,7 @@ SettingSpec language_setting() {
         "or Chinese (Traditional, AS). Installed language packs (docs/MODS.md) are listed after these\n"
         "and run on the game's language they name. Read when the game starts." };
     s.title = "Language";
-    s.choice_labels = { "English (US/EU)", "French (US/EU)", "Spanish (US/EU)", "German (EU)", "Italian (EU)", "Portuguese (US)", "Chinese (Traditional, AS)", "Chinese (Simplified, AS)", "Korean (AS)" };
+    s.choice_labels = { "English (US/EU)", "Français (US/EU)", "Español (US/EU)", "Deutsch (EU)", "Italiano (EU)", "Português (US)", "繁體中文 (AS)", "简体中文 (AS)", "한국어 (AS)" };
     return s;
 }
 
@@ -259,6 +260,7 @@ game_frontend::IniLayout ini_layout() {
         "out of the bones at the start of a new game. Read when the game starts." });
     game.settings.back().title = "PS TV controls";
     game.settings.push_back(language_setting());
+    game.settings.push_back(game_frontend::layout::menu_language());
     game.settings.push_back(game_frontend::button_labels_setting());
     game.settings.push_back({ "left_stick_sensitivity", Kind::Float, "1", 0.7, 2.0, {},
         "How strongly the game responds to the gamepad's left stick. Lower values make movement less responsive.\n"
@@ -1064,6 +1066,7 @@ int main(int argc, char *argv[]) {
     profile.name = "Soul Sacrifice Delta";
     profile.id = "ss-delta";
     profile.ini = ini_layout();
+    profile.menu_translations = ss_delta::menu_translations();
     profile.default_touches = { { "black_rite", 56, 494, "F", "lefttrigger", "Black Rite (touch)" } };
     // the lock-on is L held: on a phone's on-screen controls, a toggle holds it (the owner, 2026-11-21)
     profile.screen_latch = { SCE_CTRL_L1, "LOCK" };

@@ -66,12 +66,6 @@ constexpr size_t FIRST_COLUMN = 2;
 #else
 constexpr size_t FIRST_COLUMN = 0;
 #endif
-// the key that stops waiting for a gamepad button (Android's Back arrives as a key)
-#ifdef __ANDROID__
-#define CANCEL_KEY "Back"
-#else
-#define CANCEL_KEY "Esc"
-#endif
 constexpr int16_t cell_x(size_t column) { return static_cast<int16_t>(CELL_X + (CELL_W + CELL_GAP) * static_cast<int16_t>(column)); }
 // a binding waits this long for its input, ignores input for the first moments (the press that started
 // it), and the menu's own buttons are ignored for a moment after (the bound press reaching the menu)
@@ -188,21 +182,72 @@ std::string format_float(double v) {
     return s;
 }
 
-std::string shown_value(const SettingsMenu::Row &row) {
-    if (!row.android_action.empty()) return "Open";
+} // namespace
+
+std::string SettingsMenu::tr(std::string_view key, std::string_view fallback) const {
+    if (const auto s = lookup_menu_string(m_translations, m_lang, key); !s.empty())
+        return std::string(s);
+    return std::string(fallback);
+}
+
+std::string SettingsMenu::tr_fmt(std::string_view key, std::string_view fallback,
+    std::initializer_list<std::pair<std::string_view, std::string_view>> args) const {
+    return format_menu_string(tr(key, fallback), args);
+}
+
+std::string SettingsMenu::display_row_title(const Row &row) const {
+    if (row.exit)
+        return tr("ui.exit.title", "Exit the game");
+    if (row.reset)
+        return tr("ui.bind.reset_title", "Reset all controls");
+    if (!row.android_action.empty())
+        return tr("android." + row.android_action + ".title", row.spec.title);
+    if (row.binding == Binding::Button)
+        return tr("button." + row.name, row.spec.title);
+    if (row.binding == Binding::Touch) {
+        if (const auto s = lookup_menu_string(m_translations, m_lang, "touch." + row.name); !s.empty())
+            return std::string(s);
+        if (!row.spec.title.empty())
+            return row.spec.title;
+        return row_title(row.name) + tr("ui.touch_suffix", " (touch)");
+    }
+    const std::string fallback = row.spec.title.empty() ? row_title(row.spec.key) : row.spec.title;
+    return tr("setting." + row.section + "." + row.spec.key + ".title", fallback);
+}
+
+std::string SettingsMenu::display_fixed_gamepad(const std::string &fixed, bool lower) const {
+    if (fixed == "Left stick")
+        return tr(lower ? "ui.fixed.left_stick_lower" : "ui.fixed.left_stick", lower ? "left stick" : "Left stick");
+    if (fixed == "Right stick")
+        return tr(lower ? "ui.fixed.right_stick_lower" : "ui.fixed.right_stick", lower ? "right stick" : "Right stick");
+    return lower ? string_utils::tolower(fixed) : fixed;
+}
+
+std::string SettingsMenu::shown_value(const Row &row) const {
+    if (!row.android_action.empty())
+        return tr("ui.value.open", "Open");
+    const auto localized_choice = [&](const std::string &choice, const std::string &fallback) -> std::string {
+        const std::string key = "choice." + row.section + "." + row.spec.key + "." + string_utils::tolower(choice);
+        return tr(key, fallback);
+    };
     // a choice with labels shows its label (an unset one its example's, as the default)
-    if (!row.spec.choice_labels.empty()) {
+    if (row.spec.kind == Kind::Choice) {
         const std::string &value = row.value.empty() ? row.spec.value : row.value;
-        for (size_t i = 0; i < row.spec.choices.size() && i < row.spec.choice_labels.size(); i++)
-            if (row.spec.choices[i] == value)
-                return row.spec.choice_labels[i] + (row.value.empty() ? " (default)" : "");
+        for (size_t i = 0; i < row.spec.choices.size(); i++) {
+            if (row.spec.choices[i] == value) {
+                const std::string &fallback = i < row.spec.choice_labels.size() ? row.spec.choice_labels[i] : row.spec.choices[i];
+                const std::string label = localized_choice(value, fallback);
+                if (!row.spec.choice_labels.empty() || label != value)
+                    return label + (row.value.empty() ? tr("ui.value.default_suffix", " (default)") : std::string());
+            }
+        }
     }
     if (row.value.empty() && row.spec.text_entry)
-        return "(none)";
+        return tr("ui.value.none", "(none)");
     if (row.value.empty())
-        return row.editable ? "(default)" : "(not set)";
+        return row.editable ? tr("ui.value.default", "(default)") : tr("ui.value.not_set", "(not set)");
     if (row.spec.kind == Kind::Bool)
-        return row.value == "true" ? "On" : "Off";
+        return row.value == "true" ? tr("ui.value.on", "On") : tr("ui.value.off", "Off");
     if (row.spec.key == "scale" || row.spec.key == "window_scale")
         return row.value + "x";
     if (row.spec.key == "on_screen_size" || row.spec.key == "on_screen_opacity")
@@ -210,14 +255,23 @@ std::string shown_value(const SettingsMenu::Row &row) {
     return row.value;
 }
 
-} // namespace
+void SettingsMenu::update_language() {
+    m_lang = resolve_menu_language(m_menu_language_setting, m_game_language_setting);
+    if (m_lang == "chinese_t" || m_lang == "chinese_s" || m_lang == "korean")
+        ::overlay::fontmgr::set_system_lang(menu_language_font_hint(m_lang));
+}
 
 SettingsMenu::SettingsMenu(const IniLayout &layout, const Values &values, const std::string &game_name,
-    const std::vector<TouchBinding> &touches, const std::vector<TouchBinding> &default_touches)
-    : m_game_name(game_name) {
+    const std::vector<TouchBinding> &touches, const std::vector<TouchBinding> &default_touches,
+    const MenuTranslations &translations)
+    : m_game_name(game_name)
+    , m_translations(translations)
+    , m_menu_language_setting(values.get("game.menu_language"))
+    , m_game_language_setting(values.get("game.language")) {
     visible = true;
     m_allow_input_on_pause = true;
     m_column = FIRST_COLUMN;
+    update_language();
     m_mouse_camera_enabled = values.values.contains("mouse.camera") && values.get_bool("mouse.camera");
     m_mouse_capture_keys = binding_keys(values.get("mouse.capture_key"), "");
     const bool has_gamepad = std::any_of(layout.sections.begin(), layout.sections.end(), [](const IniSection &s) { return s.name == "gamepad"; });
@@ -270,7 +324,7 @@ SettingsMenu::SettingsMenu(const IniLayout &layout, const Values &values, const 
                 row.spec.key = touch.name;
                 row.spec.title = !touch.title.empty() ? touch.title
                     : def != default_touches.end() && !def->title.empty()      ? def->title
-                                                                               : row_title(touch.name) + " (touch)";
+                                                                               : std::string();
                 // a touch the game doesn't have by default resets to what it is
                 row.default_keys = binding_keys(def != default_touches.end() ? def->keys : touch.keys, def != default_touches.end() ? def->keys : touch.keys);
                 const std::string default_pads = def != default_touches.end() ? def->gamepad : touch.gamepad;
@@ -285,16 +339,16 @@ SettingsMenu::SettingsMenu(const IniLayout &layout, const Values &values, const 
             reset.spec.title = "Reset all controls";
             reset.spec.help = "Puts every key and gamepad button on this page back to its default.";
             rows.push_back(std::move(reset));
-            const auto controls = std::find_if(m_pages.begin(), m_pages.end(), [](const Page &p) { return p.title == "Controls"; });
+            const auto controls = std::find_if(m_pages.begin(), m_pages.end(), [](const Page &p) { return p.section == "controls"; });
             if (controls != m_pages.end())
                 controls->rows.insert(controls->rows.end(), rows.begin(), rows.end());
             else
-                m_pages.push_back({ "Controls", std::move(rows) });
+                m_pages.push_back({ "controls", "Controls", std::move(rows) });
             continue;
         }
         if (section.free_keys || section.settings.empty())
             continue;
-        Page page{ page_title(section.name), {} };
+        Page page{ section.name, page_title(section.name), {} };
         for (const auto &spec : section.settings) {
 #ifdef __ANDROID__
             if (spec.desktop_only || (section.name == "controls" && spec.key == "on_screen_size"))
@@ -331,25 +385,25 @@ SettingsMenu::SettingsMenu(const IniLayout &layout, const Values &values, const 
         row.spec.title = "Exit the game";
         row.spec.help = "Closes the game. Progress since the game last saved is lost; settings changed here are already saved.";
         row.exit = true;
-        m_pages.push_back({ "Exit", { std::move(row) } });
+        m_pages.push_back({ "exit", "Exit", { std::move(row) } });
     }
     // Controls after Audio (where Android's on-screen controls are), and Mouse after it
-    const auto place_after = [this](const char *title, const char *after) {
-        const auto find = [this](const char *t) {
-            return std::find_if(m_pages.begin(), m_pages.end(), [&](const Page &p) { return p.title == t; });
+    const auto place_after = [this](const char *section, const char *after) {
+        const auto find = [this](const char *s) {
+            return std::find_if(m_pages.begin(), m_pages.end(), [&](const Page &p) { return p.section == s; });
         };
-        auto page = find(title);
+        auto page = find(section);
         if (page == m_pages.end() || find(after) == m_pages.end())
             return;
         Page moved = std::move(*page);
         m_pages.erase(page);
         m_pages.insert(find(after) + 1, std::move(moved));
     };
-    place_after("Controls", "Audio");
-    place_after("Mouse", "Controls");
+    place_after("controls", "audio");
+    place_after("mouse", "controls");
     // start on Display, the page most changes are on
     for (size_t i = 0; i < m_pages.size(); i++)
-        if (m_pages[i].title == "Display")
+        if (m_pages[i].section == "display")
             m_page = i;
 }
 
@@ -430,6 +484,15 @@ void SettingsMenu::step(Row &row, int direction) {
     row.value = next;
     if (row.section == "mouse" && spec.key == "camera")
         m_mouse_camera_enabled = next == "true";
+    if (row.section == "game" && spec.key == "menu_language") {
+        m_menu_language_setting = next;
+        update_language();
+        m_note.clear();
+    } else if (row.section == "game" && spec.key == "language") {
+        m_game_language_setting = next;
+        update_language();
+        m_note.clear();
+    }
     if (!spec.live)
         row.needs_restart = true;
     m_changes.push_back({ row.section, spec.key, next });
@@ -664,8 +727,10 @@ void SettingsMenu::assign_key(Row &row, size_t column, const std::string &key) {
         else
             *it = old;
         set_keys(*other, other_keys);
-        m_note = old.empty() || has_old ? fmt::format("{} was on {}: no longer there.", key, other->spec.title)
-                                        : fmt::format("{} was on {}: {} is there now.", key, other->spec.title, old);
+        const std::string other_title = display_row_title(*other);
+        m_note = old.empty() || has_old
+            ? tr_fmt("ui.bind.note_removed", "{input} was on {other}: no longer there.", { { "input", key }, { "other", other_title } })
+            : tr_fmt("ui.bind.note_swapped", "{input} was on {other}: {old} is there now.", { { "input", key }, { "other", other_title }, { "old", old } });
     }
     if (column < keys.size())
         keys[column] = key;
@@ -674,7 +739,7 @@ void SettingsMenu::assign_key(Row &row, size_t column, const std::string &key) {
     set_keys(row, keys);
     if (m_note.empty() && m_mouse_camera_enabled
         && std::any_of(m_mouse_capture_keys.begin(), m_mouse_capture_keys.end(), [&](const auto &capture) { return same(key, capture); }))
-        m_note = key + " now has a game binding. Middle-click can still capture the cursor.";
+        m_note = tr_fmt("ui.bind.note_capture_conflict", "{key} now has a game binding. Middle-click can still capture the cursor.", { { "key", key } });
 }
 
 // A gamepad button or trigger into one of a row's two gamepad cells (slot 0, 1), as assign_key does it
@@ -706,9 +771,12 @@ void SettingsMenu::assign_gamepad(Row &row, size_t slot, const std::string &game
         else
             *it = old;
         set_gamepads(*other, other_pads);
-        m_note = old.empty() || has_old ? fmt::format("{} was on {}: no longer there.", gamepad_display_name(gamepad), other->spec.title)
-                                        : fmt::format("{} was on {}: {} is there now.", gamepad_display_name(gamepad), other->spec.title,
-                                              gamepad_display_name(old));
+        const std::string other_title = display_row_title(*other);
+        const std::string pad_name = gamepad_display_name(gamepad);
+        const std::string old_name = old.empty() ? std::string() : gamepad_display_name(old);
+        m_note = old.empty() || has_old
+            ? tr_fmt("ui.bind.note_removed", "{input} was on {other}: no longer there.", { { "input", pad_name }, { "other", other_title } })
+            : tr_fmt("ui.bind.note_swapped", "{input} was on {other}: {old} is there now.", { { "input", pad_name }, { "other", other_title }, { "old", old_name } });
     }
     if (slot < pads.size())
         pads[slot] = gamepad;
@@ -717,7 +785,8 @@ void SettingsMenu::assign_gamepad(Row &row, size_t slot, const std::string &game
     set_gamepads(row, pads);
     // the triggers press a PS TV's L2 and R2 whatever else they are (ctrl.cpp, apply_controller)
     if (is_trigger(gamepad) && m_note.empty())
-        m_note = fmt::format("{} stays a PS TV's {} as well.", gamepad_display_name(gamepad), gamepad == "lefttrigger" ? "L2" : "R2");
+        m_note = tr_fmt("ui.bind.note_trigger_pstv", "{pad} stays a PS TV's {btn} as well.",
+            { { "pad", gamepad_display_name(gamepad) }, { "btn", gamepad == "lefttrigger" ? "L2" : "R2" } });
 }
 
 void SettingsMenu::reset_bindings() {
@@ -725,7 +794,7 @@ void SettingsMenu::reset_bindings() {
         set_keys(*row, row->default_keys);
         set_gamepads(*row, row->default_gamepads);
     }
-    m_note = "Every control is back to its default.";
+    m_note = tr("ui.bind.note_reset_done", "Every control is back to its default.");
 }
 
 void SettingsMenu::end_listen() {
@@ -759,7 +828,7 @@ void SettingsMenu::binding_button(Row &row, pad_button button) {
     case pad_button::cross:
     case pad_button::start:
         if (m_column >= PAD_COLUMN && !row.fixed_gamepad.empty()) {
-            m_note = "The gamepad's sticks and triggers can't be changed.";
+            m_note = tr("ui.bind.note_fixed_pad", "The gamepad's sticks and triggers can't be changed.");
             break;
         }
         m_note.clear();
@@ -840,7 +909,8 @@ void SettingsMenu::bind_mouse(int sdl_button) {
         end_listen();
         assign_key(*row, m_column, key_name(mouse_button_code(sdl_button)));
         if (m_note.empty() && (sdl_button == SDL_BUTTON_LEFT || sdl_button == SDL_BUTTON_RIGHT))
-            m_note = key_name(mouse_button_code(sdl_button)) + " presses it while the mouse camera has the cursor (otherwise it touches the screen).";
+            m_note = tr_fmt("ui.bind.note_mouse_button", "{key} presses it while the mouse camera has the cursor (otherwise it touches the screen).",
+                { { "key", key_name(mouse_button_code(sdl_button)) } });
     }
     refresh();
 }
@@ -988,13 +1058,16 @@ done:
 
     result.add(rect(0, 0, virtual_width, virtual_height, { 0.f, 0.f, 0.f, 0.55f }, 0).get_compiled());
     result.add(rect(PANEL_X, PANEL_Y, PANEL_W, PANEL_H, PANEL, 10).get_compiled());
-    result.add(text("Settings", PANEL_X + 24, PANEL_Y + 12, 300, 30, 22, TEXT, overlay_element::left, true).get_compiled());
+    result.add(text(tr("ui.settings", "Settings"), PANEL_X + 24, PANEL_Y + 12, 300, 30, 22, TEXT, overlay_element::left, true).get_compiled());
     result.add(text(m_game_name, PANEL_X + 324, PANEL_Y + 18, PANEL_W - 348, 24, 14, TEXT_DIM, overlay_element::right).get_compiled());
 
     // the pages, L1/R1: each tab as wide as its name (bold, as the current one is drawn) plus an even
     // share of the room left; a smaller font when seven or more names don't fit at 15
     if (!m_pages.empty()) {
         constexpr uint16_t TABS_W = PANEL_W - 48, MIN_GAP = 10;
+        std::vector<std::string> tab_titles(m_pages.size());
+        for (size_t i = 0; i < m_pages.size(); i++)
+            tab_titles[i] = tr("page." + m_pages[i].section, m_pages[i].title);
         std::vector<uint16_t> widths(m_pages.size());
         uint16_t size = 15;
         uint32_t sum = 0;
@@ -1002,7 +1075,7 @@ done:
             sum = 0;
             for (size_t i = 0; i < m_pages.size(); i++) {
                 uint16_t w = 0, h = 0;
-                text(m_pages[i].title, 0, 0, TABS_W, 26, size, TEXT, overlay_element::left, true).measure_text(w, h, true);
+                text(tab_titles[i], 0, 0, TABS_W, 26, size, TEXT, overlay_element::left, true).measure_text(w, h, true);
                 widths[i] = w;
                 sum += w;
             }
@@ -1015,7 +1088,7 @@ done:
             const uint16_t tab_w = static_cast<uint16_t>(widths[i] + gap);
             if (i == m_page)
                 result.add(rect(x + 4, TABS_Y + 28, tab_w - 8, 3, ACCENT, 1).get_compiled());
-            result.add(text(m_pages[i].title, x, TABS_Y, tab_w, 26, size, i == m_page ? TEXT : TEXT_DIM, overlay_element::center, i == m_page).get_compiled());
+            result.add(text(tab_titles[i], x, TABS_Y, tab_w, 26, size, i == m_page ? TEXT : TEXT_DIM, overlay_element::center, i == m_page).get_compiled());
             x = static_cast<int16_t>(x + tab_w);
         }
     }
@@ -1031,8 +1104,13 @@ done:
             const bool selected = i == m_row;
             if (row.header) {
                 // the Controls page's column names
-                result.add(text("Vita button", PANEL_X + 34, y + 12, 200, 20, 13, TEXT_DIM).get_compiled());
-                static const char *const names[] = { "Key", "Second key", "Gamepad", "Second button" };
+                result.add(text(tr("ui.col.vita_button", "Vita button"), PANEL_X + 34, y + 12, 200, 20, 13, TEXT_DIM).get_compiled());
+                const std::string names[] = {
+                    tr("ui.col.key", "Key"),
+                    tr("ui.col.second_key", "Second key"),
+                    tr("ui.col.gamepad", "Gamepad"),
+                    tr("ui.col.second_button", "Second button"),
+                };
                 for (size_t c = FIRST_COLUMN; c < COLUMNS; c++)
                     result.add(text(names[c], cell_x(c), y + 12, CELL_W, 20, 13, TEXT_DIM, overlay_element::center).get_compiled());
                 continue;
@@ -1041,20 +1119,20 @@ done:
                 result.add(rect(PANEL_X + 16, y, PANEL_W - 32, ROW_H - 4, SELECTED, 6).get_compiled());
             if (row.binding != Binding::None) {
                 // a binding: its name, its two keys and its two gamepad buttons, the selected one framed
-                result.add(text(row.spec.title, PANEL_X + 34, y + 6, 210, 24, 16, TEXT).get_compiled());
+                result.add(text(display_row_title(row), PANEL_X + 34, y + 6, 210, 24, 16, TEXT).get_compiled());
                 for (size_t c = FIRST_COLUMN; c < COLUMNS; c++) {
                     const bool cell_selected = selected && c == m_column;
                     const bool waiting = cell_selected && listening;
                     std::string value;
                     bool dim = false;
                     if (waiting)
-                        value = c < PAD_COLUMN ? "Press a key" : "Press it";
+                        value = c < PAD_COLUMN ? tr("ui.bind.press_key", "Press a key") : tr("ui.bind.press_it", "Press it");
                     else if (c < PAD_COLUMN) {
                         dim = c >= row.keys.size();
                         value = dim ? "-" : row.keys[c];
                     } else if (!row.fixed_gamepad.empty()) {
                         // a stick or a trigger, in the first gamepad cell
-                        value = c == PAD_COLUMN ? row.fixed_gamepad : std::string();
+                        value = c == PAD_COLUMN ? display_fixed_gamepad(row.fixed_gamepad) : std::string();
                         dim = true;
                     } else {
                         const size_t slot = c - PAD_COLUMN;
@@ -1066,8 +1144,8 @@ done:
                     label cell = text(value, cell_x(c) + 4, y + 7, CELL_W - 8, 24, 15, dim ? TEXT_DIM : TEXT, overlay_element::center);
                     uint16_t cell_w = 0, cell_h = 0;
                     cell.measure_text(cell_w, cell_h, true);
-                    while (cell_w > CELL_W - 8 && value.size() > 1) {
-                        value.pop_back();
+                    while (cell_w > CELL_W - 8 && !value.empty()) {
+                        pop_utf8_codepoint(value);
                         cell.set_text(value + "...");
                         cell.measure_text(cell_w, cell_h, true);
                     }
@@ -1075,17 +1153,25 @@ done:
                 }
                 continue;
             }
-            result.add(text(row.spec.title.empty() ? row_title(row.spec.key) : row.spec.title, PANEL_X + 34, y + 6, 330, 24, 16, TEXT).get_compiled());
+            const std::string title = display_row_title(row);
+            label title_label = text(title, PANEL_X + 34, y + 6, 360, 24, 16, TEXT);
+            uint16_t title_w = 0, title_h = 0;
+            title_label.measure_text(title_w, title_h, true);
+            result.add(title_label.get_compiled());
             // the value, shortened with "..." to fit its column (a network adapter's long name)
             const bool confirmed = row.exit || row.reset; // Cross twice
             const bool armed = (row.exit && m_exit_armed) || (row.reset && m_reset_armed);
             const std::string arrows_l = row.editable && !confirmed && row.android_action.empty() && selected && row.spec.kind != Kind::Bool ? "<  " : "";
             const std::string arrows_r = (arrows_l.empty() ? "" : "  >") + std::string(row.needs_restart ? "  *" : "");
-            constexpr uint16_t VALUE_W = PANEL_W - 284;
+            const int16_t value_right = PANEL_X + PANEL_W - 34;
+            const int16_t value_x = std::min<int16_t>(value_right - 140,
+                std::max<int16_t>(PANEL_X + 250, static_cast<int16_t>(PANEL_X + 34 + std::min<uint16_t>(title_w, 360) + 12)));
+            const uint16_t value_w_max = static_cast<uint16_t>(value_right - value_x);
             std::string value = !confirmed ? shown_value(row)
                 : !selected                ? ""
-                : armed                    ? std::string(row.exit ? "Cross again to exit" : "Cross again to reset")
-                                           : fmt::format("Cross ({})", bound("cross", "X"));
+                : armed                    ? (row.exit ? tr("ui.exit.confirm", "Cross again to exit")
+                                                       : tr("ui.bind.confirm_reset", "Cross again to reset"))
+                                           : tr_fmt("ui.bind.confirm_prompt", "Cross ({key})", { { "key", bound("cross", "X") } });
             const bool editing = selected && m_text_editing.load();
             if (editing) {
                 // the text being edited, the cursor's character in brackets ([ ] at the end: a new one)
@@ -1093,17 +1179,17 @@ done:
                     + (m_edit_cursor < m_edit_text.size() ? m_edit_text.substr(m_edit_cursor, 1) : std::string(" ")) + "]"
                     + (m_edit_cursor < m_edit_text.size() ? m_edit_text.substr(m_edit_cursor + 1) : std::string());
             }
-            label value_label = text(editing ? value : arrows_l + value + arrows_r, PANEL_X + 250, y + 6, VALUE_W, 24, 16,
+            label value_label = text(editing ? value : arrows_l + value + arrows_r, value_x, y + 6, value_w_max, 24, 16,
                 armed ? ACCENT : row.editable ? TEXT : TEXT_DIM, overlay_element::right);
             uint16_t value_w = 0, value_h = 0;
             value_label.measure_text(value_w, value_h, true);
-            while (value_w > VALUE_W && !value.empty()) {
+            while (value_w > value_w_max && !value.empty()) {
                 // an edited text loses its start (the cursor is usually at the end), any other its end
                 if (editing) {
                     value.erase(0, 1);
                     value_label.set_text("..." + value);
                 } else {
-                    value.pop_back();
+                    pop_utf8_codepoint(value);
                     value_label.set_text(arrows_l + value + "..." + arrows_r);
                 }
                 value_label.measure_text(value_w, value_h, true);
@@ -1118,41 +1204,69 @@ done:
     }
 
     // the selected setting's help, and what needs a restart
+#ifdef __ANDROID__
+    const std::string cancel_key = tr("ui.bind.cancel_back", "Back");
+#else
+    const std::string cancel_key = tr("ui.bind.cancel_esc", "Esc");
+#endif
     std::string help;
     if (page && m_row < page->rows.size()) {
         const Row &row = page->rows[m_row];
-        help = row.spec.help;
+        if (row.exit)
+            help = tr("ui.exit.help", row.spec.help);
+        else if (row.reset)
+            help = tr("ui.bind.reset_help", row.spec.help);
+        else if (!row.android_action.empty())
+            help = tr("android." + row.android_action + ".help", row.spec.help);
+        else if (row.binding == Binding::Button) {
+            if (row.name == "l2" || row.name == "r2")
+                help = tr_fmt("ui.bind.help_l2r2",
+                    "A PS TV's {btn}: only with PS TV controls (the Game page). On a gamepad: {pad} (always; a Vita button can take it as well).",
+                    { { "btn", string_utils::toupper(row.name) }, { "pad", display_fixed_gamepad(row.fixed_gamepad) } });
+            else if (!row.fixed_gamepad.empty())
+                help = tr_fmt("ui.bind.help_fixed", "On a gamepad: the {pad}.",
+                    { { "pad", display_fixed_gamepad(row.fixed_gamepad, true) } });
+        } else if (row.binding == Binding::Touch) {
+            help = tr("ui.bind.help_touch", row.spec.help);
+        } else {
+            help = tr("setting." + row.section + "." + row.spec.key + ".help", row.spec.help);
+        }
         std::replace(help.begin(), help.end(), '\n', ' ');
         if (row.binding != Binding::None && listening) {
             if (m_column < PAD_COLUMN)
-                help = "Press the new key, or a mouse button: a side button, or the left or right button (those press it only "
-                       "while the mouse camera has the cursor). Esc or a gamepad button: cancel.";
+                help = tr("ui.bind.help_listen_key",
+                    "Press the new key, or a mouse button: a side button, or the left or right button (those press it only "
+                    "while the mouse camera has the cursor). Esc or a gamepad button: cancel.");
             else
-                help = "Press the new gamepad button, or LT or RT. " CANCEL_KEY ": cancel.";
+                help = tr_fmt("ui.bind.help_listen_pad", "Press the new gamepad button, or LT or RT. {cancel}: cancel.",
+                    { { "cancel", cancel_key } });
         } else if (row.binding != Binding::None) {
+            const std::string none_word = tr("ui.value.none_word", "none");
 #ifdef __ANDROID__
-            const std::string defaults = row.default_gamepads.empty() ? "none" : join_gamepad_names(row.default_gamepads);
-            help += (help.empty() ? "" : " ") + fmt::format("Left/Right: the first or second button. Cross: change it, then press the new button "
-                                                            "(LT and RT too). Square: clear it. Triangle: its defaults ({}). "
-                                                            "A button another control has changes places with it.",
-                                                    defaults);
+            const std::string defaults = row.default_gamepads.empty() ? none_word : join_gamepad_names(row.default_gamepads);
+            help += (help.empty() ? "" : " ") + tr_fmt("ui.bind.help_android",
+                "Left/Right: the first or second button. Cross: change it, then press the new button "
+                "(LT and RT too). Square: clear it. Triangle: its defaults ({defaults}). "
+                "A button another control has changes places with it.",
+                { { "defaults", defaults } });
 #else
             std::string defaults = join_keys(row.default_keys);
             if (row.fixed_gamepad.empty() && !row.default_gamepads.empty())
                 defaults += (defaults.empty() ? "" : ", ") + join_gamepad_names(row.default_gamepads);
-            help += (help.empty() ? "" : " ") + fmt::format("Cross: change the selected one, then press the new key or button. Square: clear it. "
-                                                            "Triangle: this control's defaults ({}). A key or button another control has changes places with it.",
-                                                    defaults.empty() ? "none" : defaults);
+            help += (help.empty() ? "" : " ") + tr_fmt("ui.bind.help_desktop",
+                "Cross: change the selected one, then press the new key or button. Square: clear it. "
+                "Triangle: this control's defaults ({defaults}). A key or button another control has changes places with it.",
+                { { "defaults", defaults.empty() ? none_word : defaults } });
 #endif
         } else if (!row.editable)
-            help += (help.empty() ? "" : " ") + std::string("Change it in the settings file.");
+            help += (help.empty() ? "" : " ") + tr("ui.help.in_file", "Change it in the settings file.");
         else if (row.spec.text_entry && !m_text_editing.load())
-            help += (help.empty() ? "" : " ") + std::string("Cross: edit.");
+            help += (help.empty() ? "" : " ") + tr("ui.help.cross_edit", "Cross: edit.");
         else if (!row.android_action.empty())
-            help += (help.empty() ? "" : " ") + std::string("Cross: open.");
+            help += (help.empty() ? "" : " ") + tr("ui.help.cross_open", "Cross: open.");
     }
     // the help gets the space down to the note (what a binding did, or what needs a restart) or the
-    // hints; a longer one is cut at a word
+    // hints; a longer one is cut at a word (or codepoint for spaceless CJK text)
     const int16_t note_y = FOOTER_Y - 24;
     const bool any_note = any_restart || !m_note.empty();
     const uint16_t help_h = static_cast<uint16_t>((any_note ? note_y - 4 : FOOTER_Y - 6) - HELP_Y);
@@ -1160,39 +1274,57 @@ done:
     help_label.set_wrap_text(true);
     uint16_t text_w = 0, text_h = 0;
     help_label.measure_text(text_w, text_h);
+    const bool cjk_help = m_lang == "chinese_t" || m_lang == "chinese_s";
     for (std::string cut = help; text_h > help_h;) {
-        const auto space = cut.rfind(' ');
-        if (space == std::string::npos) {
+        if (cut.empty()) {
             help_label.set_text("");
             break;
         }
-        cut.resize(space);
-        help_label.set_text(cut + " ...");
+        const auto space = cjk_help ? std::string::npos : cut.rfind(' ');
+        if (space != std::string::npos)
+            cut.resize(space);
+        else
+            pop_utf8_codepoint(cut);
+        help_label.set_text(cut + (cjk_help ? "..." : " ..."));
         help_label.measure_text(text_w, text_h);
     }
     result.add(help_label.get_compiled());
     if (!m_note.empty())
         result.add(text(m_note, PANEL_X + 30, note_y, PANEL_W - 60, 18, 13, ACCENT).get_compiled());
     else if (any_restart)
-        result.add(text("* takes effect the next time the game starts", PANEL_X + 30, note_y, PANEL_W - 60, 18, 13, ACCENT).get_compiled());
+        result.add(text(tr("ui.note.restart", "* takes effect the next time the game starts"), PANEL_X + 30, note_y, PANEL_W - 60, 18, 13, ACCENT).get_compiled());
 
     // the controls: a gamepad's, and on a PC the keyboard's too (as the Controls page binds them)
     const bool on_binding = page && m_row < page->rows.size() && page->rows[m_row].binding != Binding::None;
 #ifdef __ANDROID__
-    const std::string menu_hints = on_binding ? "Left/Right: column    Cross: change    Square: clear    Triangle: default    L1/R1: page    Circle: close"
-                                              : "Up/Down: choose    Left/Right, Cross: change    L1/R1: page    Circle: close";
-#else
     const std::string menu_hints = on_binding
-        ? fmt::format("Left/Right: column    Cross/Enter: change    Square: clear    Triangle: default    L1/R1 ({}/{}): page    Circle ({}), F1: close",
-              bound("l", "Q"), bound("r", "E"), bound("circle", "C"))
-        : fmt::format("Up/Down: choose    Left/Right, Cross/Enter: change    L1/R1 ({}/{}): page    Circle ({}), Esc, F1: close",
-              bound("l", "Q"), bound("r", "E"), bound("circle", "C"));
+        ? tr("ui.hint.android_binding", "Left/Right: column    Cross: change    Square: clear    Triangle: default    L1/R1: page    Circle: close")
+        : tr("ui.hint.android_menu", "Up/Down: choose    Left/Right, Cross: change    L1/R1: page    Circle: close");
+#else
+    const std::string l_key = bound("l", "Q"), r_key = bound("r", "E"), c_key = bound("circle", "C");
+    const std::string menu_hints = on_binding
+        ? tr_fmt("ui.hint.desktop_binding",
+              "Left/Right: column    Cross/Enter: change    Square: clear    Triangle: default    L1/R1 ({l}/{r}): page    Circle ({c}), F1: close",
+              { { "l", l_key }, { "r", r_key }, { "c", c_key } })
+        : tr_fmt("ui.hint.desktop_menu",
+              "Up/Down: choose    Left/Right, Cross/Enter: change    L1/R1 ({l}/{r}): page    Circle ({c}), Esc, F1: close",
+              { { "l", l_key }, { "r", r_key }, { "c", c_key } });
 #endif
     const std::string hints = m_text_editing.load()
-        ? "Type, or Up/Down: character    Left/Right: move    Square: delete    Cross, Enter: done    Circle, Esc: cancel"
-        : on_binding && listening ? std::string(m_column < PAD_COLUMN ? "Press the new key or mouse button    Esc: cancel" : "Press the new gamepad button, LT or RT    " CANCEL_KEY ": cancel")
-                                  : menu_hints;
-    result.add(text(hints, PANEL_X + 24, FOOTER_Y, PANEL_W - 48, 20, 12, TEXT_DIM, overlay_element::center).get_compiled());
+        ? tr("ui.hint.text_edit", "Type, or Up/Down: character    Left/Right: move    Square: delete    Cross, Enter: done    Circle, Esc: cancel")
+        : on_binding && listening
+            ? (m_column < PAD_COLUMN ? tr("ui.hint.listen_key", "Press the new key or mouse button    Esc: cancel")
+                                     : tr_fmt("ui.hint.listen_pad", "Press the new gamepad button, LT or RT    {cancel}: cancel", { { "cancel", cancel_key } }))
+            : menu_hints;
+    constexpr uint16_t FOOTER_W = PANEL_W - 48;
+    uint16_t footer_size = 12;
+    for (; footer_size > 10; footer_size--) {
+        uint16_t fw = 0, fh = 0;
+        text(hints, 0, 0, FOOTER_W, 20, footer_size, TEXT_DIM, overlay_element::center).measure_text(fw, fh, true);
+        if (fw <= FOOTER_W)
+            break;
+    }
+    result.add(text(hints, PANEL_X + 24, FOOTER_Y, FOOTER_W, 20, footer_size, TEXT_DIM, overlay_element::center).get_compiled());
     return result;
 }
 
