@@ -407,7 +407,9 @@ void apply_fps_counter(Config &cfg, const std::string &value) {
 // [game] language (packaged_mods.h): the language packs of profile.title_id whose base language its
 // game has, added after the game's own languages (and so to the settings menu, which reads
 // profile.ini). The game's own choices stay first; a pack with the key of one of them isn't offered.
-bool add_language_packs(Profile &profile, const fs::path &vita_fs) {
+// Returns the packs offered: the only ones startup may pick.
+std::vector<LanguagePack> add_language_packs(Profile &profile, const fs::path &vita_fs) {
+    std::vector<LanguagePack> offered;
     SettingSpec *spec = nullptr;
     for (auto &section : profile.ini.sections)
         if (section.name == "game")
@@ -415,13 +417,12 @@ bool add_language_packs(Profile &profile, const fs::path &vita_fs) {
                 if (s.key == "language" && s.kind == SettingSpec::Kind::Choice)
                     spec = &s;
     if (!spec)
-        return false;
+        return offered;
     const std::vector<std::string> own = spec->choices;
     const auto region = profile.title_languages.find(profile.title_id);
     const auto has = [](const std::vector<std::string> &list, const std::string &key) {
         return std::find(list.begin(), list.end(), key) != list.end();
     };
-    bool added = false;
     for (const auto &pack : language_packs(vita_fs, profile.title_id)) {
         if (has(own, pack.language)) {
             LOG_WARN("Language pack {}: \"{}\" is one of the game's own languages; not offered", pack.name, pack.language);
@@ -438,9 +439,9 @@ bool add_language_packs(Profile &profile, const fs::path &vita_fs) {
             spec->choice_labels.insert(spec->choice_labels.end(), spec->choices.begin() + spec->choice_labels.size(), spec->choices.end());
         spec->choices.push_back(pack.language);
         spec->choice_labels.push_back(pack.label);
-        added = true;
+        offered.push_back(pack);
     }
-    return added;
+    return offered;
 }
 
 } // namespace
@@ -781,15 +782,16 @@ int run(Profile &profile, int argc, char *argv[]) {
     }
 
     // [game] language may name a language pack of this title: offered, and the settings read again
-    if (add_language_packs(profile, settings.vita_fs))
+    const auto offered_packs = add_language_packs(profile, settings.vita_fs);
+    if (!offered_packs.empty())
         settings = read_settings();
     for (const auto &line : settings.warnings)
         LOG_WARN("{}.ini: ignored \"{}\"", profile.id, line);
     for (const auto &arg : unknown_args)
         LOG_WARN("Command line: ignored \"{}\"", arg);
     ctx.base_language = settings.values.get("game.language");
-    for (const auto &pack : language_packs(settings.vita_fs, profile.title_id))
-        if (pack.language == ctx.base_language && !pack.base.empty()) {
+    for (const auto &pack : offered_packs)
+        if (pack.language == ctx.base_language) {
             LOG_INFO("Language: {} ({} {}, a language pack running on {})", pack.label, pack.name, pack.version, pack.base);
             ctx.language_pack = pack.language;
             ctx.base_language = pack.base;

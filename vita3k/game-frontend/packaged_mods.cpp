@@ -526,6 +526,43 @@ std::string merged_language(const std::map<std::string, Merged> &state, const st
     return {};
 }
 
+// --- ss-delta-mods/.underlay/<archive>/<member hash>: what a member was in an archive that isn't the
+// game's own (a rePatch mod's, an undub's) before a package replaced it, put back when that package
+// is taken out (the game's own member otherwise)
+
+fs::path underlay_dir(const fs::path &vita_fs, const std::string &title, const std::string &archive) {
+    std::string flat = archive;
+    std::replace(flat.begin(), flat.end(), '/', '_');
+    return mods_dir(vita_fs, title) / ".underlay" / fs_utils::utf8_to_path(flat);
+}
+
+fs::path underlay_file(const fs::path &dir, uint32_t hash) {
+    return dir / fmt::format("{:08X}", hash);
+}
+
+// the members of `base` that are a package's (not the archive's underneath): those of the mods
+// .merged records in it when it is still the archive .merged describes; with no record yet
+// (merged before .merged existed), those of the plain mods; none in an archive a rePatch mod
+// replaced since
+std::set<uint32_t> packaged_members(const fs::path &vita_fs, const std::string &title, const std::string &archive) {
+    std::set<uint32_t> out;
+    const auto state = read_state(vita_fs, title);
+    const auto recorded = state.find(archive);
+    const bool ours = recorded != state.end() && unchanged(target_of(vita_fs, title, archive), recorded->second);
+    if (recorded != state.end() && !ours)
+        return out;
+    for (const auto &m : installed_mods(vita_fs, title)) {
+        if (m.archive != archive)
+            continue;
+        const bool in = ours ? std::find(recorded->second.mods.begin(), recorded->second.mods.end(), stamp(m)) != recorded->second.mods.end()
+                             : m.language.empty();
+        if (in)
+            for (const auto &[path, _] : m.files)
+                out.insert(path_hash(path));
+    }
+    return out;
+}
+
 // what archive should hold: its plain mods (but `except`), then the language pack of key `language`
 std::vector<const Mod *> wanted(const std::vector<Mod> &mods, const std::string &archive, const std::string &language,
     const std::string &except = {}) {
@@ -572,13 +609,47 @@ bool rebuild(const fs::path &vita_fs, const std::string &title, const std::strin
     std::vector<const Mod *> all = keep;
     all.insert(all.end(), strip.begin(), strip.end());
 
-    // files: a mod's earlier copy taken out (the game's own put back), then the kept mods' added
+    // the underlay: kept while the packages are merged over a rePatch mod's archive; stale when the
+    // archive is the game's own again or was replaced
+    boost::system::error_code uec;
+    const fs::path under = underlay_dir(vita_fs, title, archive);
+    if (base == own)
+        fs::remove_all(under, uec);
+    else {
+        const auto state = read_state(vita_fs, title);
+        if (const auto recorded = state.find(archive); recorded != state.end() && !unchanged(target, recorded->second))
+            fs::remove_all(under, uec); // a rePatch mod replaced it since .merged was written
+        const auto ours = packaged_members(vita_fs, title, archive);
+        // a member of the rePatch mod's that a kept package replaces now: saved first
+        for (const Mod *mod : keep)
+            for (const auto &[path, _] : mod->files) {
+                const uint32_t h = path_hash(path);
+                if (!index->contains(h) || ours.contains(h) || fs::exists(underlay_file(under, h)))
+                    continue;
+                const auto data = read_member(base, *index, path);
+                const auto stock = own_index->contains(h) ? read_member(own, *own_index, path) : std::nullopt;
+                if (!data || (stock && *stock == *data))
+                    continue;
+                fs::create_directories(under, uec);
+                fs::ofstream out(underlay_file(under, h), std::ios::binary | std::ios::trunc);
+                out.write(reinterpret_cast<const char *>(data->data()), static_cast<std::streamsize>(data->size()));
+                if (!out) {
+                    LOG_ERROR("Mods: {} could not be kept in {}", path, under);
+                    return false;
+                }
+            }
+    }
+
+    // files: a mod's earlier copy taken out (what was underneath put back: the rePatch mod's member,
+    // or the game's own), then the kept mods' added
     for (const Mod *mod : all)
         for (const auto &[path, _] : mod->files) {
             const uint32_t h = path_hash(path);
             if (!index->contains(h))
                 continue;
-            if (own_index->contains(h) && base != own) {
+            if (const auto saved = base != own ? read_file(underlay_file(under, h)) : std::nullopt)
+                put[h] = *saved;
+            else if (own_index->contains(h) && base != own) {
                 if (const auto data = read_member(own, *own_index, path))
                     put[h] = *data;
             } else if (!own_index->contains(h))
@@ -682,6 +753,7 @@ bool rebuild(const fs::path &vita_fs, const std::string &title, const std::strin
         }
         LOG_INFO("Mods: {} is the game's own again: rePatch's copy deleted", archive);
         write_state(vita_fs, title, archive, nullptr);
+        fs::remove_all(under, ec);
         remove_empty_dirs(target.parent_path(), vita_fs / "ux0" / "rePatch");
         return true;
     }
