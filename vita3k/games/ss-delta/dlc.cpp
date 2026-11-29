@@ -536,11 +536,11 @@ constexpr std::array<Gift, 43> GIFTS{ {
     { -1, "Spirits' Gravelshield", GiftKind::Offering, 601900, 1 },
 } };
 
-constexpr Address SAVE_BLOCK_HOLDER = 0x81c98618, SAVE_IMAGE_HOLDER = 0x81c9a160;
+constexpr Address SAVE_BLOCK_HOLDER = 0x81c98618;
 constexpr Address COSTUME_TABLE_HOLDER = 0x81c9a28c, COSTUME_COUNT = 0x81d301d0;
 constexpr Address STAMP_TABLE_HOLDER = 0x81c9a3e4, STAMP_COUNT = 0x81d329b0;
 constexpr uint32_t IMAGE_SIZE = 0xef0e0; // the save file's size, also in the image's header (+0x8)
-constexpr uint32_t IMAGE_CHECKSUM_KIND = 0x18, CHECKSUM_KIND = 0x22, IMAGE_CHECKSUM = 0x1c;
+constexpr uint32_t IMAGE_CHECKSUM_KIND = 0x18, CHECKSUM_KIND = 0x22;
 constexpr uint32_t RECEIVED = 0xc2ec8;
 constexpr uint32_t IMAGE_DATA = 0x84; // what 0x8177e9da returns
 constexpr uint32_t IMAGE_COSTUMES = 0x522dc, IMAGE_COSTUME_ROWS = 0x300;
@@ -729,14 +729,14 @@ public:
     // save data.", the story-complete test save with gifts not yet in it, 2026-11-23).
     enum class Checksum { None, Valid, Other };
     Checksum checksum() const {
-        const uint32_t stored = read<uint32_t>(image + IMAGE_CHECKSUM);
+        const uint32_t stored = read<uint32_t>(image + SAVE_IMAGE_CHECKSUM);
         if (stored == 0)
             return Checksum::None;
         if (read<uint32_t>(image + IMAGE_CHECKSUM_KIND) != CHECKSUM_KIND)
             return Checksum::Other;
         return image_crc() == stored ? Checksum::Valid : Checksum::Other;
     }
-    void refresh_checksum() { write<uint32_t>(image + IMAGE_CHECKSUM, image_crc()); }
+    void refresh_checksum() { write<uint32_t>(image + SAVE_IMAGE_CHECKSUM, image_crc()); }
 
     bool offering_obtained(Address entry) const { return read<uint32_t>(entry + OFFERING_RANK0_FLAGS) & OFFERING_OBTAINED; }
     // 0x812f3c30 with one of rank 0, marked new
@@ -778,7 +778,7 @@ private:
         const uint8_t *p = Ptr<uint8_t>(image).get(mem);
         uint32_t crc = 0xffffffffu;
         for (uint32_t i = 0; i < IMAGE_SIZE; i++) {
-            const uint8_t byte = i - IMAGE_CHECKSUM < 4 ? 0 : p[i];
+            const uint8_t byte = i - SAVE_IMAGE_CHECKSUM < 4 ? 0 : p[i];
             crc = (crc << 8) ^ table[(crc >> 24) ^ byte];
         }
         return ~crc;

@@ -29,6 +29,7 @@
 
 #include <config/state.h>
 #include <cpu/aot.h>
+#include <dialog/state.h>
 #include <ctrl/state.h>
 #include <display/state.h>
 #include <emuenv/state.h>
@@ -871,11 +872,21 @@ void apply_cheats(EmuEnvState &emuenv, const game_frontend::Values &values, Chea
     const bool lacrima = values.get_bool("cheats.max_lacrima");
     const bool levels = values.get_bool("cheats.max_levels");
     if (lacrima || levels) {
+        constexpr uint32_t AS_LEVEL_OFFSET = 0x17cf10;
         if (!state.level_offset) {
             // The frontend has loaded the eboot before its first tick.
             const std::lock_guard lock(emuenv.kernel.export_nids_mutex);
-            state.level_offset = emuenv.kernel.module_uid_by_nid.contains(AS_EBOOT_NID) ? 0x17cf10 : 0x17ced8;
+            state.level_offset = emuenv.kernel.module_uid_by_nid.contains(AS_EBOOT_NID) ? AS_LEVEL_OFFSET : 0x17ced8;
         }
+        const auto &dialog = emuenv.common_dialog;
+        const std::lock_guard dialog_lock(dialog.mutex);
+        if (dialog.type == SAVEDATA_DIALOG)
+            return;
+        // The AS level fields overlap the on-disk image. The game clears the
+        // checksum when it has accepted the image, which can be after the dialog closes.
+        const Address image = word_at(mem, ss_delta::SAVE_IMAGE_HOLDER);
+        const uint32_t *const checksum = image ? u32(image + ss_delta::SAVE_IMAGE_CHECKSUM) : nullptr;
+        const bool set_levels = levels && (state.level_offset != AS_LEVEL_OFFSET || (checksum && *checksum == 0));
         const uint32_t *const save_holder = u32(SAVE_HOLDER);
         const Address save = save_holder ? *save_holder : 0;
         if (save && is_valid_addr_range(mem, save, save + state.level_offset + 4)) {
@@ -899,9 +910,9 @@ void apply_cheats(EmuEnvState &emuenv, const game_frontend::Values &values, Chea
                 }
                 // Early in the story (the journal's own chapters) these are 0 and the levels in play are in
                 // another record, at a place that depends on the save (+0x139fa8 in one); left alone then
-                if (levels && (!life || !magic) && state.logged.insert(fmt::format("no levels {:#x}", save)).second)
+                if (set_levels && (!life || !magic) && state.logged.insert(fmt::format("no levels {:#x}", save)).second)
                     LOG_INFO("cheats: max levels: this save's levels aren't at the known place yet (early in the story); left alone");
-                if (levels && life && magic && (life != LEVEL_MAX || magic != LEVEL_MAX)) {
+                if (set_levels && life && magic && (life != LEVEL_MAX || magic != LEVEL_MAX)) {
                     const uint16_t max = LEVEL_MAX;
                     std::memcpy(s + state.level_offset, &max, 2);
                     std::memcpy(s + state.level_offset + 2, &max, 2);
