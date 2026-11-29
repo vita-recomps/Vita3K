@@ -36,6 +36,7 @@
 #include <gxm/types.h>
 #include <io/functions.h>
 #include <io/state.h>
+#include <kernel/state.h>
 #include <mem/functions.h>
 #include <mem/ptr.h>
 #include <modules/module_parent.h>
@@ -55,6 +56,7 @@
 #include <cstring>
 #include <iterator>
 #include <map>
+#include <mutex>
 #include <set>
 #include <string>
 
@@ -79,6 +81,7 @@ constexpr Region REGIONS[] = {
     { "PCSD00079", "AS" },
 };
 constexpr const char *TITLE_ID = REGIONS[0].title_id;
+constexpr uint32_t AS_EBOOT_NID = 0xae2ccd8c;
 
 const char *region_name(const std::string &title_id) {
     for (const auto &r : REGIONS)
@@ -515,7 +518,8 @@ Address skip_intro_logos(EmuEnvState &emuenv, Address done) {
 //     int at +0xf8. Offering slots 0-5: uses left at +0x200 + 4 * slot (-1: empty slot, 9999: no
 //     limit), the uses each started the quest with at +0x218 + 4 * slot.
 //   * the save data: *0x81c98618 (the game's own pointer, set from boot). Lacrima at +0x8c, the
-//     Life and Magic levels (u16, 1-99, boot/lowchaos_growth_param.csv) at +0x17ced8 and +0x17ceda.
+//     Life and Magic levels (u16, 1-99, boot/lowchaos_growth_param.csv) at +0x17ced8 and +0x17ceda
+//     on US/EU, or +0x17cf10 and +0x17cf12 on AS.
 //   * how long an offering's effect lasts is data in the game's tables, as it holds them from boot,
 //     read at each cast (so a changed duration counts from the next cast):
 //     - boot/arms_param.csv for the arms and weapons an offering puts on the right arm: records of
@@ -552,6 +556,7 @@ struct CheatState {
     int apply_wait = 0; // ticks until the tables are gone over again (once a second)
     Address lasting_text = 0; // "9999" in guest memory, for the buffs' durations (kept for the session)
     std::map<Address, uint32_t> saved_durations; // durations as the game had them, while changed
+    uint32_t level_offset = 0; // the loaded eboot's live save layout
     bool no_damage_set = false; // the debug menu's NoDamage switch is on through the cheat
 };
 
@@ -866,15 +871,20 @@ void apply_cheats(EmuEnvState &emuenv, const game_frontend::Values &values, Chea
     const bool lacrima = values.get_bool("cheats.max_lacrima");
     const bool levels = values.get_bool("cheats.max_levels");
     if (lacrima || levels) {
+        if (!state.level_offset) {
+            // The frontend has loaded the eboot before its first tick.
+            const std::lock_guard lock(emuenv.kernel.export_nids_mutex);
+            state.level_offset = emuenv.kernel.module_uid_by_nid.contains(AS_EBOOT_NID) ? 0x17cf10 : 0x17ced8;
+        }
         const uint32_t *const save_holder = u32(SAVE_HOLDER);
         const Address save = save_holder ? *save_holder : 0;
-        if (save && is_valid_addr_range(mem, save, save + 0x17cedc)) {
+        if (save && is_valid_addr_range(mem, save, save + state.level_offset + 4)) {
             uint8_t *const s = Ptr<uint8_t>(save).get(mem);
             uint32_t count;
             uint16_t life, magic;
             std::memcpy(&count, s + 0x8c, 4);
-            std::memcpy(&life, s + 0x17ced8, 2);
-            std::memcpy(&magic, s + 0x17ceda, 2);
+            std::memcpy(&life, s + state.level_offset, 2);
+            std::memcpy(&magic, s + state.level_offset + 2, 2);
             // values the game itself could hold, so a wrong pointer is not written through (at boot,
             // before a save is loaded, the block holds anything). Levels are 0 until the Right Arm's
             // levels open, early in the story.
@@ -893,8 +903,8 @@ void apply_cheats(EmuEnvState &emuenv, const game_frontend::Values &values, Chea
                     LOG_INFO("cheats: max levels: this save's levels aren't at the known place yet (early in the story); left alone");
                 if (levels && life && magic && (life != LEVEL_MAX || magic != LEVEL_MAX)) {
                     const uint16_t max = LEVEL_MAX;
-                    std::memcpy(s + 0x17ced8, &max, 2);
-                    std::memcpy(s + 0x17ceda, &max, 2);
+                    std::memcpy(s + state.level_offset, &max, 2);
+                    std::memcpy(s + state.level_offset + 2, &max, 2);
                     once("max levels", save);
                 }
             }
