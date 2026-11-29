@@ -15,7 +15,7 @@
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
-// ss-delta.exe: Soul Sacrifice Delta (PCSA00152 US, PCSF00532 EU) on the shared single-game frontend
+// ss-delta.exe: Soul Sacrifice Delta (PCSA00152 US, PCSF00532 EU, PCSD00079 AS) on the shared single-game frontend
 // (game-frontend/profile.h). This file holds what is particular to the game: its settings, save
 // import and export, the add-on unlock, Ad Hoc Play, its engine settings and its frame rate.
 
@@ -64,10 +64,10 @@ using game_frontend::SettingSpec;
 using Kind = SettingSpec::Kind;
 namespace layout = game_frontend::layout;
 
-// The regions the port runs, at update 1.30 (the frontend runs the one installed). Their eboots are
-// one build, the EU one linked 31 s before the US one: the code is byte for byte the same, and the
-// data differs only in build stamps (ss-delta docs/01-research.md, "EU version"). So every guest
-// address below holds for both, and the recompiled modules are the same.
+// The regions the port runs, at update 1.30 (the frontend runs the one installed). Their eboots
+// share the same 1.30 code and guest addresses (the EU one linked 31 s before US, and AS
+// PCSD00079 matches the same layout; ss-delta docs/01-research.md), so the recompiled modules and
+// guest addresses below hold across all three regions.
 struct Region {
     const char *title_id;
     const char *name;
@@ -75,6 +75,7 @@ struct Region {
 constexpr Region REGIONS[] = {
     { "PCSA00152", "US" },
     { "PCSF00532", "EU" },
+    { "PCSD00079", "AS" },
 };
 constexpr const char *TITLE_ID = REGIONS[0].title_id;
 
@@ -134,7 +135,8 @@ SettingSpec peers_setting() {
 // [game] language: the Vita's system language, which the game reads once at boot. It has no
 // language option of its own: the US region shows French, Spanish or Portuguese (Brazil) for those
 // system languages and English for any other; the EU region French, Spanish, German or Italian,
-// and English (UK) otherwise (ss-delta docs/01-research.md, "Text language").
+// and English (UK) otherwise; the AS region Chinese (Simplified) or Korean for those system
+// languages and Chinese (Traditional) otherwise (ss-delta docs/01-research.md, "Text language").
 const std::map<std::string, SceSystemParamLang> LANGUAGES{
     { "english", SCE_SYSTEM_PARAM_LANG_ENGLISH_US },
     { "french", SCE_SYSTEM_PARAM_LANG_FRENCH },
@@ -142,15 +144,20 @@ const std::map<std::string, SceSystemParamLang> LANGUAGES{
     { "german", SCE_SYSTEM_PARAM_LANG_GERMAN },
     { "italian", SCE_SYSTEM_PARAM_LANG_ITALIAN },
     { "portuguese", SCE_SYSTEM_PARAM_LANG_PORTUGUESE_BR },
+    { "chinese_t", SCE_SYSTEM_PARAM_LANG_CHINESE_T },
+    { "chinese_s", SCE_SYSTEM_PARAM_LANG_CHINESE_S },
+    { "korean", SCE_SYSTEM_PARAM_LANG_KOREAN },
 };
 
 SettingSpec language_setting() {
-    SettingSpec s{ "language", Kind::Choice, "english", 0, 0, { "english", "french", "spanish", "german", "italian", "portuguese" },
+    SettingSpec s{ "language", Kind::Choice, "english", 0, 0, { "english", "french", "spanish", "german", "italian", "portuguese", "chinese_t", "chinese_s", "korean" },
         "The game's language, also in the system dialogs: english, french, spanish, german, italian,\n"
-        "portuguese. The US game has English, French, Spanish and Portuguese (Brazil), the EU game\n"
-        "English, French, Spanish, German and Italian; one the installed game lacks gives English." };
+        "portuguese, chinese_t, chinese_s, korean. The US game has English, French, Spanish and\n"
+        "Portuguese (Brazil), the EU game English, French, Spanish, German and Italian, and the AS\n"
+        "game Chinese (Traditional/Simplified) and Korean; other choices fall back to English (US/EU)\n"
+        "or Chinese (Traditional, AS)." };
     s.title = "Language";
-    s.choice_labels = { "English", "French", "Spanish", "German (EU game)", "Italian (EU game)", "Portuguese (US game)" };
+    s.choice_labels = { "English (US/EU)", "French (US/EU)", "Spanish (US/EU)", "German (EU game)", "Italian (EU game)", "Portuguese (US game)", "Chinese (Traditional, AS)", "Chinese (Simplified, AS)", "Korean (AS)" };
     return s;
 }
 
@@ -309,7 +316,7 @@ game_frontend::IniLayout ini_layout() {
     return {
         "ss-delta settings. Lines starting with ; are comments; delete the ; to use a line.",
         {
-            layout::paths("PCSA00152 for the US game, PCSF00532 for the EU one", id, exe),
+            layout::paths("PCSA00152 for the US game, PCSF00532 for the EU one, PCSD00079 for the AS one", id, exe),
             display,
             layout::audio(),
             game,
@@ -1056,7 +1063,8 @@ int main(int argc, char *argv[]) {
         // without the clamp; grey, as on the Vita, with it)
         cfg.clamp_color_varyings = true;
         // [game] language: the system language the game asks SceAppUtil for at boot
-        cfg.sys_lang = LANGUAGES.at(values.get("game.language"));
+        const auto lang_it = LANGUAGES.find(values.get("game.language"));
+        cfg.sys_lang = lang_it != LANGUAGES.end() ? lang_it->second : SCE_SYSTEM_PARAM_LANG_ENGLISH_US;
         // [game] pstv_mode: the PS TV model (SceSysmem) and its pads on the external ports (SceCtrl;
         // the game reads port 0, which still takes the keyboard and the first gamepad)
         cfg.pstv_mode = values.get_bool("game.pstv_mode");

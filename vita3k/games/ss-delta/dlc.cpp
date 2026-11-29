@@ -373,7 +373,7 @@ bool make_spirits_package(const fs::path &app_dir, const fs::path &dir, std::str
     }
     const std::string manifest = fmt::format(
         "{{\n \"ss-delta-mod\": 1,\n \"id\": \"{}\",\n \"name\": \"The original Soul Sacrifice's Spirits' offerings\",\n"
-        " \"version\": \"{}\",\n \"titles\": [\"PCSA00152\", \"PCSF00532\"],\n \"archive\": \"{}\",\n"
+        " \"version\": \"{}\",\n \"titles\": [\"PCSA00152\", \"PCSF00532\", \"PCSD00079\"],\n \"archive\": \"{}\",\n"
         " \"tables_from\": [\"resource/data/pack/mount/retail/archive\"],\n \"append\": [{}\n ],\n"
         " \"remove_note\": \"Without the mod the game doesn't show the Spirits' offerings, and drops them from the save when it next saves.\"\n}}\n",
         SPIRITS_ID, SPIRITS_VERSION, SPIRITS_ARCHIVE, appends);
