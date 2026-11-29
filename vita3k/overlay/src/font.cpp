@@ -35,6 +35,28 @@
 
 namespace overlay {
 
+namespace {
+
+constexpr int k_lang_japanese = 0;
+constexpr int k_lang_korean = 9;
+constexpr int k_lang_chinese_s = 10;
+constexpr int k_lang_chinese_t = 11;
+
+bool is_cjk_breakable_before(char32_t c) {
+    return (c >= 0x4E00 && c <= 0x9FFF) // CJK Unified Ideographs
+        || (c >= 0x3400 && c <= 0x4DBF) // CJK Extension A
+        || (c >= 0xF900 && c <= 0xFAFF) // CJK Compatibility Ideographs
+        || (c >= 0x3040 && c <= 0x30FF) // Hiragana & Katakana
+        || c == 0x300A || c == 0x300C || c == 0x300E || c == 0x3010 || c == 0xFF08; // 《 「 『 【 （
+}
+
+bool is_cjk_breakable_after(char32_t c) {
+    return c == 0x3001 || c == 0x3002 || c == 0x300B || c == 0x300D || c == 0x300F || c == 0x3011
+        || c == 0xFF01 || c == 0xFF09 || c == 0xFF0C || c == 0xFF1A || c == 0xFF1B || c == 0xFF1F; // 、 。 》 」 』 】 ！ ） ， ： ； ？
+}
+
+} // namespace
+
 fontmgr *fontmgr::m_instance = nullptr;
 std::vector<std::string> fontmgr::s_system_font_dirs;
 std::string fontmgr::s_firmware_font_dir;
@@ -155,6 +177,10 @@ glyph_load_setup font::get_glyph_files(language_class class_) const {
         result.lookup_font_dirs.push_back("/usr/share/fonts/truetype/dejavu/");
         result.lookup_font_dirs.push_back("/usr/share/fonts/truetype/liberation/");
         result.lookup_font_dirs.push_back("/usr/share/fonts/noto/");
+        result.lookup_font_dirs.push_back("/usr/share/fonts/noto-cjk/");
+        result.lookup_font_dirs.push_back("/usr/share/fonts/opentype/noto/");
+        result.lookup_font_dirs.push_back("/usr/share/fonts/google-noto-cjk/");
+        result.lookup_font_dirs.push_back("/usr/share/fonts/truetype/noto/");
         {
             const char *home = std::getenv("HOME");
             if (home) {
@@ -168,11 +194,19 @@ glyph_load_setup font::get_glyph_files(language_class class_) const {
     case language_class::default_: {
         result.font_names.clear();
 
+#ifdef _WIN32
+        if (bold && (font_name == "Arial" || font_name == "arial")) {
+            result.font_names.emplace_back("arialbd.ttf");
+        }
+#endif
         if (!font_name.empty()) {
             result.font_names.push_back(font_name);
         }
         result.font_names.emplace_back(bold ? "ltn4.pvf" : "ltn0.pvf");
         // System fonts
+        if (bold) {
+            result.font_names.emplace_back("arialbd.ttf");
+        }
         result.font_names.emplace_back("Arial.ttf");
         result.font_names.emplace_back("arial.ttf");
 #ifdef __APPLE__
@@ -182,10 +216,17 @@ glyph_load_setup font::get_glyph_files(language_class class_) const {
         result.font_names.emplace_back("OpenSans-Regular.ttf");
         result.font_names.emplace_back("FreeSans.ttf");
 #elif defined(__ANDROID__)
+        if (bold) {
+            result.font_names.emplace_back("Roboto-Bold.ttf");
+        }
         result.font_names.emplace_back("Roboto-Regular.ttf");
         result.font_names.emplace_back("DroidSans.ttf");
         result.font_names.emplace_back("NotoSans-Regular.ttf");
 #elif !defined(_WIN32)
+        if (bold) {
+            result.font_names.emplace_back("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf");
+            result.font_names.emplace_back("/usr/share/fonts/TTF/DejaVuSans-Bold.ttf");
+        }
         result.font_names.emplace_back("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf");
         result.font_names.emplace_back("/usr/share/fonts/TTF/DejaVuSans.ttf");
 #endif
@@ -194,32 +235,81 @@ glyph_load_setup font::get_glyph_files(language_class class_) const {
     case language_class::cjk_base: {
         result.font_names.clear();
 
-        // Vita firmware fonts first
-        if (bold) {
-            result.font_names.emplace_back("jpn4.pvf");
-            result.font_names.emplace_back("cn4.pvf");
+        const int lang = fontmgr::get_system_lang();
+        // Vita firmware fonts first: prefer cn0.pvf (full TC+SC coverage) unless system language is Japanese,
+        // otherwise jpn0.pvf is picked for shared codepages and misses Chinese-only glyphs (e.g. 啟).
+        if (lang != k_lang_japanese) {
+            if (bold) {
+                result.font_names.emplace_back("cn4.pvf");
+            }
+            result.font_names.emplace_back("cn0.pvf");
+            result.font_names.emplace_back("cn1.pvf");
+            result.font_names.emplace_back("jpn0.pvf");
+        } else {
+            if (bold) {
+                result.font_names.emplace_back("jpn4.pvf");
+                result.font_names.emplace_back("cn4.pvf");
+            }
+            result.font_names.emplace_back("jpn0.pvf");
+            result.font_names.emplace_back("cn0.pvf");
         }
-        result.font_names.emplace_back("jpn0.pvf");
-        result.font_names.emplace_back("cn0.pvf");
-
-        // Known system fonts
-        result.font_names.emplace_back("Yu Gothic.ttf");
-        result.font_names.emplace_back("YuGothR.ttc");
 #ifdef _WIN32
-        result.font_names.emplace_back("msyh.ttc");
+        if (lang == k_lang_chinese_t) {
+            if (bold)
+                result.font_names.emplace_back("msjhbd.ttc");
+            result.font_names.emplace_back("msjh.ttc");
+            result.font_names.emplace_back("mingliu.ttc");
+            result.font_names.emplace_back("msyh.ttc");
+            result.font_names.emplace_back("simsun.ttc");
+        } else if (lang == k_lang_chinese_s) {
+            if (bold)
+                result.font_names.emplace_back("msyhbd.ttc");
+            result.font_names.emplace_back("msyh.ttc");
+            result.font_names.emplace_back("simsun.ttc");
+            result.font_names.emplace_back("msjh.ttc");
+        } else {
+            if (bold)
+                result.font_names.emplace_back("YuGothB.ttc");
+            result.font_names.emplace_back("Yu Gothic.ttf");
+            result.font_names.emplace_back("YuGothR.ttc");
+            result.font_names.emplace_back("msyh.ttc");
+            result.font_names.emplace_back("msjh.ttc");
+            result.font_names.emplace_back("simsun.ttc");
+        }
         result.font_names.emplace_back("simsunb.ttc");
-        result.font_names.emplace_back("simsun.ttc");
         result.font_names.emplace_back("SimsunExtG.ttf");
 #elif defined(__APPLE__)
-        result.font_names.emplace_back("Hiragino Sans GB.ttc");
-        result.font_names.emplace_back("PingFang.ttc");
+        if (lang == k_lang_chinese_t || lang == k_lang_chinese_s) {
+            result.font_names.emplace_back("PingFang.ttc");
+            result.font_names.emplace_back("Hiragino Sans GB.ttc");
+            result.font_names.emplace_back("STHeiti Medium.ttc");
+            result.font_names.emplace_back("STHeiti Light.ttc");
+        } else {
+            result.font_names.emplace_back("Hiragino Sans GB.ttc");
+            result.font_names.emplace_back("PingFang.ttc");
+        }
 #elif defined(__ANDROID__)
         result.font_names.emplace_back("NotoSansCJK-Regular.ttc");
+        if (lang == k_lang_chinese_t) {
+            result.font_names.emplace_back("NotoSansTC-Regular.otf");
+            result.font_names.emplace_back("NotoSansSC-Regular.otf");
+        } else if (lang == k_lang_chinese_s) {
+            result.font_names.emplace_back("NotoSansSC-Regular.otf");
+            result.font_names.emplace_back("NotoSansTC-Regular.otf");
+        }
         result.font_names.emplace_back("NotoSansJP-Regular.otf");
         result.font_names.emplace_back("NotoSansSC-Regular.otf");
 #else
+        if (bold)
+            result.font_names.emplace_back("NotoSansCJK-Bold.ttc");
         result.font_names.emplace_back("NotoSansCJK-Regular.ttc");
-        result.font_names.emplace_back("NotoSansSC-Regular.otf");
+        if (lang == k_lang_chinese_t) {
+            result.font_names.emplace_back("NotoSansTC-Regular.otf");
+            result.font_names.emplace_back("NotoSansSC-Regular.otf");
+        } else {
+            result.font_names.emplace_back("NotoSansSC-Regular.otf");
+            result.font_names.emplace_back("NotoSansTC-Regular.otf");
+        }
         result.font_names.emplace_back("wqy-microhei.ttc");
 #endif
         break;
@@ -234,14 +324,20 @@ glyph_load_setup font::get_glyph_files(language_class class_) const {
         result.font_names.emplace_back("kr0.pvf");
 
         // Known system fonts
+#ifdef _WIN32
+        if (bold) {
+            result.font_names.emplace_back("malgunbd.ttf");
+        }
         result.font_names.emplace_back("Malgun Gothic.ttf");
         result.font_names.emplace_back("malgun.ttf");
-#ifdef __APPLE__
+#elif defined(__APPLE__)
         result.font_names.emplace_back("AppleSDGothicNeo.ttc");
 #elif defined(__ANDROID__)
-        result.font_names.emplace_back("NotoSansKR-Regular.otf");
         result.font_names.emplace_back("NotoSansCJK-Regular.ttc");
-#elif !defined(_WIN32)
+        result.font_names.emplace_back("NotoSansKR-Regular.otf");
+#else
+        if (bold)
+            result.font_names.emplace_back("NotoSansCJK-Bold.ttc");
         result.font_names.emplace_back("NotoSansKR-Regular.otf");
         result.font_names.emplace_back("NotoSansCJK-Regular.ttc");
 #endif
@@ -271,12 +367,18 @@ codepage *font::initialize_codepage(char32_t c) {
         // Try all font indices in the file
         const int num_fonts = stbtt_GetNumberOfFonts(bytes.data());
         const int max_indices = (num_fonts > 0) ? num_fonts : 1;
+        bool valid_ttf = false;
+        int valid_index = 0;
         for (int fi = 0; fi < max_indices; fi++) {
             stbtt_fontinfo info;
             const int offset = stbtt_GetFontOffsetForIndex(bytes.data(), fi);
             if (offset < 0)
                 break;
             if (stbtt_InitFont(&info, bytes.data(), offset) != 0) {
+                if (!valid_ttf) {
+                    valid_ttf = true;
+                    valid_index = fi;
+                }
                 if (stbtt_FindGlyphIndex(&info, c) != 0) {
                     font_found = true;
                     found_font_index = fi;
@@ -286,10 +388,10 @@ codepage *font::initialize_codepage(char32_t c) {
         }
 
         if (!font_found) {
-            if (fallback_bytes.empty()) {
+            if (valid_ttf && fallback_bytes.empty()) {
                 fallback_bytes = std::move(bytes);
                 fallback_file = file_path;
-                fallback_font_index = 0;
+                fallback_font_index = valid_index;
             }
             bytes.clear();
         } else {
@@ -410,7 +512,7 @@ std::vector<vertex> font::render_text_ex(float &x_advance, float &y_advance, con
         return result;
     }
 
-    for (size_t i = 0, begin_of_word = 0; i < char_limit; i++) {
+    for (size_t i = 0, begin_of_word = 0, line_start = 0; i < char_limit; i++) {
         switch (const auto &c = text[i]) {
         case '\0': {
             return result;
@@ -418,16 +520,21 @@ std::vector<vertex> font::render_text_ex(float &x_advance, float &y_advance, con
         case '\n': {
             x_advance = 0.f;
             y_advance += size_px + 2.f;
-            begin_of_word = result.size();
+            line_start = begin_of_word = result.size();
             continue;
         }
         case '\r': {
             x_advance = 0.f;
-            begin_of_word = result.size();
+            line_start = begin_of_word = result.size();
             continue;
         }
         default: {
             const bool is_whitespace = c == ' ';
+            const size_t char_start = result.size();
+            if (is_cjk_breakable_before(c) && char_start > line_start) {
+                begin_of_word = char_start;
+            }
+
             stbtt_aligned_quad quad{};
 
             if (is_whitespace) {
@@ -454,27 +561,33 @@ std::vector<vertex> font::render_text_ex(float &x_advance, float &y_advance, con
             result.emplace_back(quad.x0, quad.y1, quad.s0, quad.t1);
             result.emplace_back(quad.x1, quad.y1, quad.s1, quad.t1);
 
-            if (is_whitespace) {
+            if (is_whitespace || is_cjk_breakable_after(c)) {
                 begin_of_word = result.size();
             }
 
             if (x_advance > max_width) {
                 if (wrap) {
-                    y_advance += size_px + 2.f;
-
                     if (is_whitespace) {
+                        y_advance += size_px + 2.f;
                         x_advance = 0.f;
+                        line_start = begin_of_word = result.size();
                         break;
                     }
 
-                    const float base_x = result[begin_of_word].x();
+                    const size_t wrap_at = (begin_of_word > line_start && begin_of_word < result.size()) ? begin_of_word : char_start;
+                    if (wrap_at > line_start) {
+                        y_advance += size_px + 2.f;
+                        const float base_x = result[wrap_at].x();
 
-                    for (size_t n = begin_of_word; n < result.size(); ++n) {
-                        result[n].x() -= base_x;
-                        result[n].y() += size_px + 2.f;
+                        for (size_t n = wrap_at; n < result.size(); ++n) {
+                            result[n].x() -= base_x;
+                            result[n].y() += size_px + 2.f;
+                        }
+
+                        x_advance = result.back().x();
+                        line_start = wrap_at;
+                        begin_of_word = wrap_at;
                     }
-
-                    x_advance = result.back().x();
                 } else {
                     // TODO: Ellipsize
                 }

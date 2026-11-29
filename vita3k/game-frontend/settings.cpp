@@ -17,6 +17,7 @@
 
 #include "settings.h"
 #include "input.h"
+#include "menu_i18n.h"
 
 #include <util/fs.h>
 #include <util/string_utils.h>
@@ -561,6 +562,23 @@ SettingSpec repatch() {
         "--install-content <its folder or .zip>; the game's own files stay as they are. false: the game as\n"
         "installed. Read when the game starts." };
     s.title = "Mods (rePatch)";
+    return s;
+}
+
+SettingSpec menu_language() {
+    std::vector<std::string> choices{ "auto" };
+    std::vector<std::string> labels{ "Auto" };
+    const auto &langs = menu_languages();
+    const auto &native = menu_language_native_labels();
+    choices.insert(choices.end(), langs.begin(), langs.end());
+    labels.insert(labels.end(), native.begin(), native.end());
+    SettingSpec s{ "menu_language", Kind::Choice, "auto", 0, 0, std::move(choices),
+        "Language of this settings menu: auto (follows the game's language, or English when unsupported),\n"
+        "english, french, spanish, german, italian, portuguese, chinese_t, chinese_s, korean.\n"
+        "Takes effect immediately." };
+    s.live = true;
+    s.title = "Menu language";
+    s.choice_labels = std::move(labels);
     return s;
 }
 
