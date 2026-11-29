@@ -74,6 +74,9 @@ public:
 
     // the changes since the last call, in order (main thread)
     std::vector<Change> take_changes();
+    // update a choice row's offered values/labels while the menu is open (e.g. newly imported Android drivers)
+    void set_choices(const std::string &section, const std::string &key,
+        std::vector<std::string> choices, std::vector<std::string> labels);
     // Circle (or the front end's F1 / Esc): the menu wants to close
     bool close_requested() const { return m_close_requested.load(); }
     void request_close();

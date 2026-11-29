@@ -616,7 +616,8 @@ IniSection debug(const std::string &id) {
             { "gpu_driver", Kind::Text, "auto", 0, 0, {},
                 "The Vulkan driver: auto (the driver package installed last from drivers/, such as the Turnip\n"
                 "the game offers to download on Adreno GPUs; else the system's), system, or the name of a\n"
-                "package (<name> for drivers/<name>.adpkg.zip). One that fails to load falls back to the system's." },
+                "package (<name> for drivers/<name>.adpkg.zip). One that fails to load or crashes on startup\n"
+                "falls back to the device's own driver." },
 #endif
         } };
     for (auto &spec : s.settings) {

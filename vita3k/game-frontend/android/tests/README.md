@@ -41,3 +41,14 @@ java -cp "$classes:$json" io.github.vitarecomps.frontend.TouchLayoutTest
 ```
 
 On Windows, use `;` between entries on the Java classpath. The checks cover 22,500 stick response samples, idle scheduling, target coordinates at three aspect ratios, activation bounds, simultaneous input sources, touch cancellation, tool placement and layout persistence.
+
+## Driver package host checks
+
+`DriverPackageTest` compiles `DriverPackage` directly with a regular JDK, without Android stubs. From the Vita3K repository root:
+
+```sh
+javac --release 17 -encoding UTF-8 -d out/driver-test vita3k/game-frontend/android/src/main/java/io/github/vitarecomps/frontend/DriverPackage.java vita3k/game-frontend/android/tests/DriverPackageTest.java
+java -ea -cp out/driver-test io.github.vitarecomps.frontend.DriverPackageTest
+```
+
+It checks entry path safety, ELF64/little-endian/`ET_DYN`/`EM_AARCH64` validation, `meta.json` and `driver_name.txt` resolution, single-library normalization, cumulative uncompressed size / compressed size / entry-count limits, duplicate-entry rejection, and atomic placement without leftover `.part` or cache files.

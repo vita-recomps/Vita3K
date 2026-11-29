@@ -212,6 +212,47 @@ std::string android_gpu_driver(const std::string &setting) {
     return newest;
 }
 
+// Startup crash guard for custom Vulkan drivers: before renderer init, record the custom driver
+// being attempted in files/driver/.pending, and clear it once the renderer reaches the main loop.
+// If the previous launch crashed inside the driver during startup, .pending still names it: remove
+// the marker and report the driver name so the frontend falls back to the device's own driver.
+std::string android_driver_check_and_arm_startup(const std::string &driver_name) {
+    const char *internal = SDL_GetAndroidInternalStoragePath();
+    if (!internal)
+        return {};
+    boost::system::error_code ec;
+    const fs::path driver_root = fs::path(internal) / "driver";
+    const fs::path pending = driver_root / ".pending";
+    if (driver_name.empty()) {
+        fs::remove(pending, ec);
+        return {};
+    }
+    if (std::ifstream in{ fs_utils::path_to_utf8(pending) }; in) {
+        std::string previous;
+        std::getline(in, previous);
+        while (!previous.empty() && (previous.back() == '\r' || previous.back() == '\n'))
+            previous.pop_back();
+        if (previous == driver_name) {
+            fs::remove(pending, ec);
+            return driver_name;
+        }
+    }
+    fs::create_directories(driver_root, ec);
+    if (std::ofstream out{ fs_utils::path_to_utf8(pending), std::ios::trunc }; out) {
+        out << driver_name << '\n';
+        out.flush();
+    }
+    return {};
+}
+
+void android_driver_clear_startup_guard() {
+    const char *internal = SDL_GetAndroidInternalStoragePath();
+    if (!internal)
+        return;
+    boost::system::error_code ec;
+    fs::remove(fs::path(internal) / "driver" / ".pending", ec);
+}
+
 // the frontend's window exists: the soft keyboard's window, the log flush on pause
 void android_window_created(SDL_Window *window) {
     ime::set_sdl_window(window);

@@ -95,7 +95,10 @@ namespace game_frontend {
 #ifdef __ANDROID__
 void android_window_created(SDL_Window *window); // android.cpp
 void android_install_driver_packages(const fs::path &game_dir); // android.cpp
+std::vector<std::string> android_driver_names(); // android.cpp
 std::string android_gpu_driver(const std::string &setting); // android.cpp
+std::string android_driver_check_and_arm_startup(const std::string &driver_name); // android.cpp
+void android_driver_clear_startup_guard(); // android.cpp
 void android_set_emuenv(EmuEnvState *emuenv); // android.cpp
 void android_set_session(app::AppSessionController *session); // android.cpp
 void android_configure_screen_controls(bool enabled, int size, int opacity, const std::vector<std::pair<float, float>> &spots,
@@ -808,6 +811,15 @@ int run(Profile &profile, int argc, char *argv[]) {
 #ifdef __ANDROID__
     // a Turnip build or another libadrenotools package in the app's files/driver/ (ss-delta 09-android)
     cfg.custom_driver_name = android_gpu_driver(settings.gpu_driver);
+    if (const std::string crashed = android_driver_check_and_arm_startup(cfg.custom_driver_name); !crashed.empty()) {
+        LOG_WARN("Vulkan driver '{}' crashed during the previous startup; falling back to the device's own driver and resetting [debug] gpu_driver = system", crashed);
+        cfg.custom_driver_name.clear();
+        settings.gpu_driver = "system";
+        settings.values.values["debug.gpu_driver"] = "system";
+        std::string error;
+        if (!save_setting(settings_file(ctx.exe_dir, profile.id, ctx.player), "debug", "gpu_driver", "system", error))
+            LOG_ERROR("Settings: {}", error);
+    }
     LOG_INFO("Vulkan driver: {} ([debug] gpu_driver = {})", cfg.custom_driver_name.empty() ? "the system's" : cfg.custom_driver_name, settings.gpu_driver);
 #endif
     // a pipeline seen for the first time is compiled in the background (its draws are skipped
@@ -1221,10 +1233,35 @@ int run(Profile &profile, int argc, char *argv[]) {
             configure_screen_controls();
 #endif
     };
+#ifdef __ANDROID__
+    // Refresh the [debug] gpu_driver choices from disk so packages imported via the document picker
+    // appear immediately in the settings menu without needing an extra restart.
+    const auto refresh_android_drivers = [&] {
+        std::vector<std::string> choices = { "auto", "system" };
+        std::vector<std::string> labels = { "Auto (newest package)", "Device's own" };
+        for (const auto &name : android_driver_names()) {
+            choices.push_back(name);
+            labels.push_back(name);
+        }
+        for (auto &section : profile.ini.sections) {
+            if (section.name != "debug")
+                continue;
+            for (auto &spec : section.settings) {
+                if (spec.key == "gpu_driver") {
+                    spec.choices = choices;
+                    spec.choice_labels = labels;
+                }
+            }
+        }
+        if (menu)
+            menu->set_choices("debug", "gpu_driver", std::move(choices), std::move(labels));
+    };
+#endif
     const auto open_menu = [&] {
 #ifdef __ANDROID__
         if (touch_editor_open || touch_editor_requested)
             return;
+        refresh_android_drivers();
 #endif
         if (menu || !session_ptr || !emuenv.overlay_manager || !emuenv.renderer)
             return;
@@ -1493,6 +1530,10 @@ int run(Profile &profile, int argc, char *argv[]) {
             break;
         case SDL_EVENT_WINDOW_FOCUS_GAINED:
             touch.renderer_focused = true;
+#ifdef __ANDROID__
+            if (menu)
+                refresh_android_drivers();
+#endif
             break;
         case SDL_EVENT_WINDOW_FOCUS_LOST:
             keyboard.release_all(emuenv);
@@ -1616,6 +1657,9 @@ int run(Profile &profile, int argc, char *argv[]) {
         // the first ticks, before the game creates its textures
         if (!mipmaps_set && emuenv.renderer) {
             mipmaps_set = true;
+#ifdef __ANDROID__
+            android_driver_clear_startup_guard();
+#endif
             const bool mipmaps = settings.values.get_bool("display.mipmaps");
             emuenv.renderer->generate_mips = mipmaps;
             emuenv.renderer->smooth_mip_sampling = mipmaps && profile.smooth_mip_sampling;

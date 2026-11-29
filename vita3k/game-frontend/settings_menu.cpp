@@ -316,7 +316,7 @@ SettingsMenu::SettingsMenu(const IniLayout &layout, const Values &values, const 
         if (section.name == "controls")
             action("controls", "Edit touch layout", "Move, resize, and configure on-screen controls over the game.");
         if (section.name == "debug") {
-            action("driver", "Import driver ZIP", "Store a driver package; select it and restart to apply.");
+            action("driver", "Import driver ZIP", "Import a custom Vulkan driver ZIP (e.g. Turnip); select it under GPU driver and restart to apply.");
             action("diagnostic", "Share diagnostic report", "Share existing setup/runtime logs with device and application details.");
         }
 #endif
@@ -358,6 +358,20 @@ std::vector<SettingsMenu::Change> SettingsMenu::take_changes() {
     std::vector<Change> out;
     out.swap(m_changes);
     return out;
+}
+
+void SettingsMenu::set_choices(const std::string &section, const std::string &key,
+    std::vector<std::string> choices, std::vector<std::string> labels) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    for (auto &page : m_pages) {
+        for (auto &row : page.rows) {
+            if (row.section == section && row.spec.key == key) {
+                row.spec.choices = std::move(choices);
+                row.spec.choice_labels = std::move(labels);
+                return;
+            }
+        }
+    }
 }
 
 void SettingsMenu::request_close() {
