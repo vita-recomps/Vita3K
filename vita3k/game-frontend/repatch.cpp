@@ -247,13 +247,13 @@ bool holds_game_content(const fs::path &path) {
     return found;
 }
 
-int apply_repatch(EmuEnvState &emuenv, const std::string &title_id) {
+int apply_repatch(EmuEnvState &emuenv, const std::string &title_id, const std::string &language, bool may_write) {
     const fs::path root = emuenv.vita_fs_path / "ux0" / "rePatch" / title_id;
     const fs::path app = emuenv.vita_fs_path / "ux0" / "app" / title_id;
     if (!fs::is_directory(root))
         return 0;
     // packaged mods (packaged_mods.h) merged again where another mod replaced their archive
-    refresh_packaged_mods(emuenv.vita_fs_path, title_id);
+    refresh_packaged_mods(emuenv.vita_fs_path, title_id, language, may_write);
     int served = 0, skipped = 0;
     boost::system::error_code ec;
     for (fs::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {

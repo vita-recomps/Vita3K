@@ -154,13 +154,22 @@ const std::map<std::string, SceSystemParamLang> LANGUAGES{
     { "korean", SCE_SYSTEM_PARAM_LANG_KOREAN },
 };
 
+// the languages each region's game has: a language pack (a packaged mod with "language") is offered
+// in [game] language when its base language is one of them (Profile::title_languages)
+const std::map<std::string, std::vector<std::string>> REGION_LANGUAGES{
+    { "PCSA00152", { "english", "french", "spanish", "portuguese" } },
+    { "PCSF00532", { "english", "french", "spanish", "german", "italian" } },
+    { "PCSD00079", { "chinese_t", "chinese_s", "korean" } },
+};
+
 SettingSpec language_setting() {
     SettingSpec s{ "language", Kind::Choice, "english", 0, 0, { "english", "french", "spanish", "german", "italian", "portuguese", "chinese_t", "chinese_s", "korean" },
         "The game's language, also in the system dialogs: english, french, spanish, german, italian,\n"
         "portuguese, chinese_t, chinese_s, korean. The US game has English, French, Spanish and\n"
         "Portuguese (Brazil), the EU game English, French, Spanish, German and Italian, and the AS\n"
         "game Chinese (Traditional/Simplified) and Korean; other choices fall back to English (US/EU)\n"
-        "or Chinese (Traditional, AS)." };
+        "or Chinese (Traditional, AS). Installed language packs (docs/MODS.md) are listed after these\n"
+        "and run on the game's language they name. Read when the game starts." };
     s.title = "Language";
     s.choice_labels = { "English (US/EU)", "French (US/EU)", "Spanish (US/EU)", "German (EU)", "Italian (EU)", "Portuguese (US)", "Chinese (Traditional, AS)", "Chinese (Simplified, AS)", "Korean (AS)" };
     return s;
@@ -1002,6 +1011,7 @@ int main(int argc, char *argv[]) {
     for (const auto &r : REGIONS)
         if (r.title_id != profile.title_id)
             profile.other_title_ids.push_back(r.title_id);
+    profile.title_languages.insert(REGION_LANGUAGES.begin(), REGION_LANGUAGES.end());
     profile.name = "Soul Sacrifice Delta";
     profile.id = "ss-delta";
     profile.ini = ini_layout();
@@ -1084,8 +1094,9 @@ int main(int argc, char *argv[]) {
         // the fog colour leaves the vertex shaders as COLOR0/COLOR1 and goes above 1 (blue haze in ST02A
         // without the clamp; grey, as on the Vita, with it)
         cfg.clamp_color_varyings = true;
-        // [game] language: the system language the game asks SceAppUtil for at boot
-        const auto lang_it = LANGUAGES.find(values.get("game.language"));
+        // [game] language: the system language the game asks SceAppUtil for at boot (a language
+        // pack's base language when it names one, ctx.base_language)
+        const auto lang_it = LANGUAGES.find(ctx.base_language.empty() ? values.get("game.language") : ctx.base_language);
         cfg.sys_lang = lang_it != LANGUAGES.end() ? lang_it->second : SCE_SYSTEM_PARAM_LANG_ENGLISH_US;
         // [game] pstv_mode: the PS TV model (SceSysmem) and its pads on the external ports (SceCtrl;
         // the game reads port 0, which still takes the keyboard and the first gamepad)
