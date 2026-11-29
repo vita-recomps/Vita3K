@@ -539,7 +539,7 @@ constexpr std::array<Gift, 43> GIFTS{ {
 constexpr Address SAVE_BLOCK_HOLDER = 0x81c98618;
 constexpr Address COSTUME_TABLE_HOLDER = 0x81c9a28c, COSTUME_COUNT = 0x81d301d0;
 constexpr Address STAMP_TABLE_HOLDER = 0x81c9a3e4, STAMP_COUNT = 0x81d329b0;
-constexpr uint32_t IMAGE_SIZE = 0xef0e0; // the save file's size, also in the image's header (+0x8)
+constexpr uint32_t IMAGE_SIZE = SAVE_IMAGE_SIZE; // the save file's size, also in the image's header (+0x8)
 constexpr uint32_t IMAGE_CHECKSUM_KIND = 0x18, CHECKSUM_KIND = 0x22;
 constexpr uint32_t RECEIVED = 0xc2ec8;
 constexpr uint32_t IMAGE_DATA = 0x84; // what 0x8177e9da returns

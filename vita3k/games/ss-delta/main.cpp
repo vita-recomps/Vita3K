@@ -520,7 +520,7 @@ Address skip_intro_logos(EmuEnvState &emuenv, Address done) {
 //     limit), the uses each started the quest with at +0x218 + 4 * slot.
 //   * the save data: *0x81c98618 (the game's own pointer, set from boot). Lacrima at +0x8c, the
 //     Life and Magic levels (u16, 1-99, boot/lowchaos_growth_param.csv) at +0x17ced8 and +0x17ceda
-//     on US/EU, or +0x17cf10 and +0x17cf12 on AS.
+//     on US/EU. AS keeps the active pair at +0xeeae8 and +0xeeaea from its live save image.
 //   * how long an offering's effect lasts is data in the game's tables, as it holds them from boot,
 //     read at each cast (so a changed duration counts from the next cast):
 //     - boot/arms_param.csv for the arms and weapons an offering puts on the right arm: records of
@@ -557,7 +557,7 @@ struct CheatState {
     int apply_wait = 0; // ticks until the tables are gone over again (once a second)
     Address lasting_text = 0; // "9999" in guest memory, for the buffs' durations (kept for the session)
     std::map<Address, uint32_t> saved_durations; // durations as the game had them, while changed
-    uint32_t level_offset = 0; // the loaded eboot's live save layout
+    uint32_t level_offset = 0; // relative to the live image on AS, to the save block on US/EU
     bool no_damage_set = false; // the debug menu's NoDamage switch is on through the cheat
 };
 
@@ -872,7 +872,7 @@ void apply_cheats(EmuEnvState &emuenv, const game_frontend::Values &values, Chea
     const bool lacrima = values.get_bool("cheats.max_lacrima");
     const bool levels = values.get_bool("cheats.max_levels");
     if (lacrima || levels) {
-        constexpr uint32_t AS_LEVEL_OFFSET = 0x17cf10;
+        constexpr uint32_t AS_LEVEL_OFFSET = 0xeeae8;
         if (!state.level_offset) {
             // The frontend has loaded the eboot before its first tick.
             const std::lock_guard lock(emuenv.kernel.export_nids_mutex);
@@ -882,40 +882,40 @@ void apply_cheats(EmuEnvState &emuenv, const game_frontend::Values &values, Chea
         const std::lock_guard dialog_lock(dialog.mutex);
         if (dialog.type == SAVEDATA_DIALOG)
             return;
-        // The AS level fields overlap the on-disk image. The game clears the
+        // On AS the image's position relative to the save block can change. The game clears its
         // checksum when it has accepted the image, which can be after the dialog closes.
-        const Address image = word_at(mem, ss_delta::SAVE_IMAGE_HOLDER);
+        const bool asia = state.level_offset == AS_LEVEL_OFFSET;
+        const Address image = asia ? word_at(mem, ss_delta::SAVE_IMAGE_HOLDER) : 0;
         const uint32_t *const checksum = image ? u32(image + ss_delta::SAVE_IMAGE_CHECKSUM) : nullptr;
-        const bool set_levels = levels && (state.level_offset != AS_LEVEL_OFFSET || (checksum && *checksum == 0));
-        const uint32_t *const save_holder = u32(SAVE_HOLDER);
-        const Address save = save_holder ? *save_holder : 0;
-        if (save && is_valid_addr_range(mem, save, save + state.level_offset + 4)) {
-            uint8_t *const s = Ptr<uint8_t>(save).get(mem);
-            uint32_t count;
-            uint16_t life, magic;
-            std::memcpy(&count, s + 0x8c, 4);
-            std::memcpy(&life, s + state.level_offset, 2);
-            std::memcpy(&magic, s + state.level_offset + 2, 2);
+        const bool image_ready = checksum && *checksum == 0 && word_at(mem, image + 8) == ss_delta::SAVE_IMAGE_SIZE;
+        const Address save = word_at(mem, SAVE_HOLDER);
+        const Address level_base = asia ? (image_ready ? image : 0) : save;
+        uint32_t *const pair = level_base ? u32(level_base + state.level_offset) : nullptr;
+        if (uint32_t *const count = save ? u32(save + 0x8c) : nullptr) {
+            uint16_t life = 0, magic = 0;
+            if (pair) {
+                life = *pair & 0xffff;
+                magic = *pair >> 16;
+            }
             // values the game itself could hold, so a wrong pointer is not written through (at boot,
             // before a save is loaded, the block holds anything). Levels are 0 until the Right Arm's
             // levels open, early in the story.
-            const bool plausible = count <= LACRIMA_MAX && life <= LEVEL_MAX && magic <= LEVEL_MAX;
+            const bool plausible = *count <= LACRIMA_MAX && life <= LEVEL_MAX && magic <= LEVEL_MAX;
             if (!plausible) {
                 if (state.logged.insert(fmt::format("implausible {:#x}", save)).second)
-                    LOG_WARN("cheats: unexpected save data at {:#x} (Lacrima {}, levels {} / {}); left alone", save, count, life, magic);
+                    LOG_WARN("cheats: unexpected save data at {:#x} (Lacrima {}, levels {} / {}); left alone", save, *count, life, magic);
             } else {
-                if (lacrima && count != LACRIMA_MAX) {
-                    std::memcpy(s + 0x8c, &LACRIMA_MAX, 4);
+                if (lacrima && *count != LACRIMA_MAX) {
+                    *count = LACRIMA_MAX;
                     once("max Lacrima", save);
                 }
+                const bool set_levels = levels && pair;
                 // Early in the story (the journal's own chapters) these are 0 and the levels in play are in
                 // another record, at a place that depends on the save (+0x139fa8 in one); left alone then
                 if (set_levels && (!life || !magic) && state.logged.insert(fmt::format("no levels {:#x}", save)).second)
                     LOG_INFO("cheats: max levels: this save's levels aren't at the known place yet (early in the story); left alone");
                 if (set_levels && life && magic && (life != LEVEL_MAX || magic != LEVEL_MAX)) {
-                    const uint16_t max = LEVEL_MAX;
-                    std::memcpy(s + state.level_offset, &max, 2);
-                    std::memcpy(s + state.level_offset + 2, &max, 2);
+                    *pair = (uint32_t{LEVEL_MAX} << 16) | LEVEL_MAX;
                     once("max levels", save);
                 }
             }
