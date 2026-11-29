@@ -246,6 +246,7 @@ struct State {
 
     virtual void precompile_shader(const ShadersHash &hash) = 0;
     virtual void preclose_action() = 0;
+    virtual void wait_for_gpu_idle() {}
 
     virtual ~State() = default;
 

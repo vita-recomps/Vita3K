@@ -1072,13 +1072,17 @@ void VKState::late_init(const Config &cfg, const std::string_view game_id, MemSt
     texture_cache.init(true, texture_folder(), texture_game_id(game_id));
 }
 
+void VKState::wait_for_gpu_idle() {
+    device.waitIdle();
+}
+
 void VKState::cleanup() {
     const auto release_descriptor_sets = [](FrameDescriptor &descriptor) {
         std::vector<vk::DescriptorSet>().swap(descriptor.sets);
         descriptor.descriptors_idx = 0;
     };
 
-    device.waitIdle();
+    wait_for_gpu_idle();
 
     request_queue.abort();
 
