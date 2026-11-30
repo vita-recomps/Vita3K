@@ -30,6 +30,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.OpenableColumns;
 import android.util.Log;
 import android.util.TypedValue;
@@ -38,14 +39,17 @@ import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.FileReader;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -99,7 +103,8 @@ public class BuildActivity extends Activity {
     static volatile boolean visible = false;
 
     private final Handler main = new Handler(Looper.getMainLooper());
-    private TextView partsView, firmwareView, stepView, errorView, logView;
+    private TextView partsView, firmwareView, stepView, hintView, errorView, logView;
+    private ProgressBar progressBar;
     private final List<View> formViews = new ArrayList<>(); // the intro and the file picking: hidden while setting up
     private Button addButton, licenseButton, clearButton, firmwareButton, buildButton, retryButton, playButton, startOverButton, addonButton;
     private volatile String importing; // the firmware file being read and checked (null: none)
@@ -165,6 +170,18 @@ public class BuildActivity extends Activity {
         } catch (Exception e) {
             return true;
         }
+    }
+
+    /** Advances the persisted step when BuildService finishes a step (even if BuildActivity was destroyed). */
+    static void advanceStepFromService(Context context, int completedStep) {
+        SharedPreferences prefs = context.getSharedPreferences(PREFS, MODE_PRIVATE);
+        if (prefs.getInt(KEY_STEP, PICK) != completedStep)
+            return;
+        int next = completedStep == BUILD ? PICK : completedStep + 1;
+        SharedPreferences.Editor edit = prefs.edit().putInt(KEY_STEP, next);
+        if (next == PICK)
+            edit.putString(KEY_PARTS, "[]");
+        edit.apply();
     }
 
     // --- the screen ---------------------------------------------------------------------------
@@ -273,6 +290,18 @@ public class BuildActivity extends Activity {
         stepView = text("", 18, true);
         stepView.setPadding(0, dp(12), 0, dp(4));
         column.addView(stepView);
+        progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        progressBar.setIndeterminate(true);
+        progressBar.setVisibility(View.GONE);
+        LinearLayout.LayoutParams progressLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        progressLp.topMargin = dp(4);
+        progressLp.bottomMargin = dp(4);
+        column.addView(progressBar, progressLp);
+        hintView = text("", 14, false);
+        hintView.setTextColor(0xffc8c8c8);
+        hintView.setPadding(0, dp(2), 0, dp(6));
+        hintView.setVisibility(View.GONE);
+        column.addView(hintView);
         errorView = text("", 15, false);
         errorView.setTextColor(0xffff6b6b);
         column.addView(errorView);
@@ -290,6 +319,13 @@ public class BuildActivity extends Activity {
         page.setFocusable(false);
         page.addView(column);
         setContentView(page);
+        // if BuildActivity was recreated while BuildService is still running, re-attach to it so completion advances step
+        synchronized (BuildService.state) {
+            if (BuildService.state.running)
+                serviceGeneration = BuildService.state.generation;
+            if (step != PICK && BuildService.state.lines.isEmpty())
+                loadLogTail(BuildService.state.lines);
+        }
         // the app was closed during one of the front end's steps: the player goes on with Try again
         if (step == INSTALL_FIRMWARE || step == INSTALL_GAME || step == DUMP || step == INSTALL_ADDON) {
             synchronized (BuildService.state) {
@@ -363,11 +399,16 @@ public class BuildActivity extends Activity {
         boolean busy = step != PICK;
         boolean running;
         String error, serviceStep;
+        int progressDone, progressTotal;
+        long startedAtMs;
         List<String> lines;
         synchronized (BuildService.state) {
             running = BuildService.state.running;
             error = BuildService.state.error;
             serviceStep = BuildService.state.step;
+            progressDone = BuildService.state.progressDone;
+            progressTotal = BuildService.state.progressTotal;
+            startedAtMs = BuildService.state.startedAtMs;
             lines = new ArrayList<>(BuildService.state.lines);
         }
         StringBuilder list = new StringBuilder();
@@ -407,9 +448,31 @@ public class BuildActivity extends Activity {
         if (!busy)
             stepView.setText(needsSetup(this) ? "" : notice != null ? notice : "The game is built.");
         else if (running && step == BUILD)
-            stepView.setText(serviceStep);
+            stepView.setText(serviceStep + (startedAtMs > 0 ? "  (" + formatElapsed(SystemClock.elapsedRealtime() - startedAtMs) + ")" : ""));
         else
             stepView.setText(STEP_NAMES[step] + (stopped ? ": stopped" : "…"));
+        boolean activeProgress = busy && (running || waitingForStep) && !stopped;
+        progressBar.setVisibility(activeProgress ? View.VISIBLE : View.GONE);
+        if (activeProgress) {
+            if (running && progressTotal > 0) {
+                progressBar.setIndeterminate(false);
+                progressBar.setMax(progressTotal);
+                progressBar.setProgress(Math.min(progressDone, progressTotal));
+            } else {
+                progressBar.setIndeterminate(true);
+            }
+        }
+        hintView.setVisibility(busy && !stopped ? View.VISIBLE : View.GONE);
+        if (busy && !stopped) {
+            if (step == BUILD)
+                hintView.setText("Building the native code takes about " + buildMinutes()
+                    + " minutes on a fast device (recompiling eboot alone takes a few minutes). Keep the device charging; "
+                    + "you can leave this screen and a notification will tell you when it finishes.");
+            else if (step == DUMP)
+                hintView.setText("The game opens briefly without sound to scan its code, then setup continues automatically to build the native code.");
+            else
+                hintView.setText("Setup is running. Please wait…");
+        }
         if (!busy && !needsSetup(this))
             playButton.setVisibility(View.VISIBLE);
         errorView.setText(busy && error != null ? error : "");
@@ -807,7 +870,8 @@ public class BuildActivity extends Activity {
             serviceGeneration = BuildService.state.generation + 1;
         }
         Intent intent = new Intent(this, BuildService.class).putExtra(BuildService.EXTRA_ARGS, args)
-            .putExtra(BuildService.EXTRA_TITLE, STEP_NAMES[step]);
+            .putExtra(BuildService.EXTRA_TITLE, STEP_NAMES[step])
+            .putExtra(BuildService.EXTRA_STEP, step);
         startForegroundService(intent);
     }
 
@@ -817,16 +881,33 @@ public class BuildActivity extends Activity {
             Log.w(TAG, "can't clear " + error);
         BuildService.append(this, "$ front end " + String.join(" ", args));
         waitingForStep = true;
-        startActivityForResult(new Intent(this, FrontendStepActivity.class).putExtra("args", args), REQUEST_STEP);
+        startActivityForResult(new Intent(this, FrontendStepActivity.class)
+            .putExtra("args", args)
+            .putExtra(FrontendStepActivity.EXTRA_STEP_LABEL, STEP_NAMES[step]), REQUEST_STEP);
     }
 
     /** A BuildService command this screen started has ended: the next step, or the error. */
     private void onServiceProgress() {
-        boolean ended;
+        boolean ended, running;
         int code;
         synchronized (BuildService.state) {
-            ended = serviceGeneration >= 0 && BuildService.state.generation >= serviceGeneration && !BuildService.state.running;
+            running = BuildService.state.running;
+            if (serviceGeneration < 0 && running)
+                serviceGeneration = BuildService.state.generation;
+            ended = serviceGeneration >= 0 && BuildService.state.generation >= serviceGeneration && !running;
             code = BuildService.state.exitCode;
+        }
+        // sync if BuildService advanced step in SharedPreferences while this screen was away
+        int persistedStep = getSharedPreferences(PREFS, MODE_PRIVATE).getInt(KEY_STEP, PICK);
+        if (!running && persistedStep != step) {
+            step = persistedStep;
+            if (step == PICK)
+                parts = new JSONArray();
+            serviceGeneration = -1;
+            if (step != PICK && !waitingForStep)
+                run();
+            refresh();
+            return;
         }
         if (ended) {
             serviceGeneration = -1;
@@ -838,12 +919,34 @@ public class BuildActivity extends Activity {
                 if (step != PICK)
                     run();
             }
-        } else if (serviceGeneration < 0 && step != PICK && !waitingForStep && !BuildService.state.running
+        } else if (serviceGeneration < 0 && step != PICK && !waitingForStep && !running
             && BuildService.state.error == null && (step == FIRMWARE || step == CHECK || step == BUILD)) {
             // reopened while a service step had been under way (the app was closed): start it again
             run();
         }
         refresh();
+    }
+
+    private static String formatElapsed(long elapsedMs) {
+        long seconds = Math.max(0, elapsedMs / 1000L);
+        long minutes = seconds / 60L;
+        long rem = seconds % 60L;
+        return minutes > 0 ? minutes + "m " + rem + "s" : rem + "s";
+    }
+
+    private void loadLogTail(List<String> target) {
+        File file = BuildService.logFile(this);
+        if (!file.isFile())
+            return;
+        try (BufferedReader in = new BufferedReader(new FileReader(file))) {
+            for (String line; (line = in.readLine()) != null;) {
+                target.add(line);
+                if (target.size() > 400)
+                    target.remove(0);
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "setup.log", e);
+        }
     }
 
     private void play() {

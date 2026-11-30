@@ -1340,6 +1340,8 @@ int run(Profile &profile, int argc, char *argv[]) {
     };
 #endif
     const auto open_menu = [&] {
+        if (dump_elfs_seconds > 0)
+            return;
 #ifdef __ANDROID__
         if (touch_editor_open || touch_editor_requested)
             return;

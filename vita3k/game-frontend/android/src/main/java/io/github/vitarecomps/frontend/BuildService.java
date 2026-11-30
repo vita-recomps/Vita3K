@@ -28,6 +28,7 @@ import android.content.pm.ServiceInfo;
 import android.os.Build;
 import android.os.IBinder;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import android.util.Log;
 
 import java.io.File;
@@ -47,6 +48,7 @@ public class BuildService extends Service {
     private static final String TAG = "BuildService";
     static final String EXTRA_ARGS = "args";
     static final String EXTRA_TITLE = "title";
+    static final String EXTRA_STEP = "step";
     private static final String CHANNEL = "setup";
     private static final int NOTIFICATION_RUNNING = 1, NOTIFICATION_DONE = 2;
 
@@ -57,6 +59,9 @@ public class BuildService extends Service {
         String error = null;
         boolean running = false;
         int exitCode = 0;
+        int progressDone = 0;
+        int progressTotal = 0;
+        long startedAtMs = 0;
         long generation = 0; // counts commands, so the screen knows a result is for the one it started
     }
     static final State state = new State();
@@ -92,11 +97,22 @@ public class BuildService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         String[] args = intent != null ? intent.getStringArrayExtra(EXTRA_ARGS) : null;
         String title = intent != null ? intent.getStringExtra(EXTRA_TITLE) : null;
-        if (args == null || worker != null) {
-            if (worker == null)
-                stopSelf();
-            return START_NOT_STICKY;
+        final int stepId = intent != null ? intent.getIntExtra(EXTRA_STEP, -1) : -1;
+        synchronized (state) {
+            if (args == null || state.running) {
+                if (!state.running)
+                    stopSelf();
+                return START_NOT_STICKY;
+            }
+            state.running = true;
+            state.error = null;
+            state.step = title != null ? title : "";
+            state.progressDone = 0;
+            state.progressTotal = 0;
+            state.startedAtMs = SystemClock.elapsedRealtime();
+            state.generation++;
         }
+        stepBase = title != null ? title : "";
         NotificationManager notifications = getSystemService(NotificationManager.class);
         notifications.createNotificationChannel(new NotificationChannel(CHANNEL, "Game setup", NotificationManager.IMPORTANCE_LOW));
         notifications.cancel(NOTIFICATION_DONE);
@@ -108,12 +124,6 @@ public class BuildService extends Service {
         wakeLock = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, getPackageName() + ":setup");
         wakeLock.acquire(3 * 60 * 60 * 1000L);
 
-        synchronized (state) {
-            state.running = true;
-            state.error = null;
-            state.step = title != null ? title : "";
-            state.generation++;
-        }
         worker = new Thread(() -> {
             int code;
             try {
@@ -127,14 +137,37 @@ public class BuildService extends Service {
                     if (line.startsWith("@ step ")) {
                         synchronized (state) {
                             state.step = line.substring(7);
+                            state.progressDone = 0;
+                            state.progressTotal = 0;
                             stepBase = state.step;
                         }
                         notifications.notify(NOTIFICATION_RUNNING, notification(line.substring(7), "", true));
+                    } else if (line.startsWith("@ progress ")) {
+                        // structured progress (e.g. "@ progress 4000 33961 functions")
+                        String[] parts = line.substring(11).trim().split("\\s+", 3);
+                        if (parts.length >= 2) {
+                            try {
+                                int done = Integer.parseInt(parts[0]), total = Integer.parseInt(parts[1]);
+                                String unit = parts.length >= 3 ? parts[2] : "items";
+                                synchronized (state) {
+                                    state.progressDone = done;
+                                    state.progressTotal = total;
+                                    state.step = stepBase + ": " + done + " of " + total + " " + unit;
+                                }
+                                Notification progress = new Notification.Builder(this, CHANNEL)
+                                    .setSmallIcon(android.R.drawable.stat_sys_download).setContentTitle(stepBase)
+                                    .setProgress(total, done, false).setOngoing(true).build();
+                                notifications.notify(NOTIFICATION_RUNNING, progress);
+                            } catch (NumberFormatException ignored) {
+                            }
+                        }
                     } else if (line.trim().matches("\\d+/\\d+")) {
                         // the compiler's progress (toolchain.py: files done / files)
                         String[] n = line.trim().split("/");
                         int done = Integer.parseInt(n[0]), total = Integer.parseInt(n[1]);
                         synchronized (state) {
+                            state.progressDone = done;
+                            state.progressTotal = total;
                             state.step = stepBase + ": " + done + " of " + total + " files";
                         }
                         Notification progress = new Notification.Builder(this, CHANNEL)
@@ -157,12 +190,15 @@ public class BuildService extends Service {
                 code = -1;
             }
             final int exit = code;
+            if (exit == 0 && stepId >= 0)
+                BuildActivity.advanceStepFromService(this, stepId);
             synchronized (state) {
                 state.exitCode = exit;
                 if (exit != 0 && state.error == null)
                     state.error = "the setup stopped (exit " + exit + "): see setup.log";
                 state.running = false;
             }
+            worker = null;
             // a note for a player who left the app; the screen takes over when it is open
             if (!BuildActivity.visible) {
                 String text = exit == 0 ? "Done: open the game to go on" : "Stopped: open the game to see why";
