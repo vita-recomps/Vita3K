@@ -146,7 +146,10 @@ std::optional<std::vector<std::string>> read_lines(const fs::path &app_dir, cons
 namespace {
 
 constexpr const char *SPIRITS_ID = "spirits-offerings";
-constexpr const char *SPIRITS_VERSION = "3";
+// Version 4: triggers a clean re-merge so installs damaged by v3's flat-set line stripping
+// (GitHub issue #49: missing ",投擲準備,..." continuation rows in magic_eff_pack_param_ply.csv)
+// automatically restore the stripped stock rows on next launch.
+constexpr const char *SPIRITS_VERSION = "4";
 constexpr const char *SPIRITS_ARCHIVE = "resource/data/pack/mount/retail/archive_patch3";
 
 struct SpiritTable {

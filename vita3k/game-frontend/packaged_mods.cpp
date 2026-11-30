@@ -216,21 +216,84 @@ std::string line_of(const std::string &l) {
     return !l.empty() && l.back() == '\r' ? l.substr(0, l.size() - 1) : l;
 }
 
-// data without the lines in `lines`
-std::string strip_lines(const std::string &data, const std::set<std::string> &lines) {
-    std::string out;
+struct RawLine {
+    std::string raw; // exact bytes including line ending
+    std::string key; // normalized line without \r or \n
+};
+
+std::vector<RawLine> split_raw_lines(const std::string &data) {
+    std::vector<RawLine> out;
     size_t pos = 0;
     while (pos < data.size()) {
         size_t end = data.find('\n', pos);
         end = end == std::string::npos ? data.size() : end + 1;
-        const std::string whole = data.substr(pos, end - pos);
+        std::string whole = data.substr(pos, end - pos);
         std::string l = whole;
         if (!l.empty() && l.back() == '\n')
             l.pop_back();
-        if (!lines.contains(line_of(l)))
-            out += whole;
+        out.push_back({ std::move(whole), line_of(l) });
         pos = end;
     }
+    return out;
+}
+
+std::string join_raw_lines(const std::vector<RawLine> &lines) {
+    std::string out;
+    for (const auto &l : lines)
+        out += l.raw;
+    return out;
+}
+
+// Removes the last contiguous occurrence of `block` from `lines` (packaged mods append their
+// rows contiguously at the end of a table). Never removes unrelated matching rows elsewhere in
+// the table (such as CSV continuation rows shared with stock entries).
+bool strip_block(std::vector<RawLine> &lines, const std::vector<std::string> &block) {
+    if (block.empty() || lines.size() < block.size())
+        return false;
+    for (size_t i = lines.size() - block.size() + 1; i-- > 0;) {
+        bool match = true;
+        for (size_t k = 0; k < block.size(); k++) {
+            if (lines[i + k].key != block[k]) {
+                match = false;
+                break;
+            }
+        }
+        if (match) {
+            lines.erase(lines.begin() + static_cast<std::ptrdiff_t>(i),
+                lines.begin() + static_cast<std::ptrdiff_t>(i + block.size()));
+            return true;
+        }
+    }
+    return false;
+}
+
+bool has_block(const std::string &data, const std::vector<std::string> &block) {
+    if (block.empty())
+        return true;
+    const auto lines = split_raw_lines(data);
+    if (lines.size() < block.size())
+        return false;
+    for (size_t i = lines.size() - block.size() + 1; i-- > 0;) {
+        bool match = true;
+        for (size_t k = 0; k < block.size(); k++) {
+            if (lines[i + k].key != block[k]) {
+                match = false;
+                break;
+            }
+        }
+        if (match)
+            return true;
+    }
+    return false;
+}
+
+// Legacy flat-set line stripping, kept only to recognize and repair tables damaged by older builds
+// that stripped every individual line matching an appended block anywhere in the table.
+std::string strip_lines_legacy(const std::string &data, const std::set<std::string> &lines) {
+    std::string out;
+    for (const auto &l : split_raw_lines(data))
+        if (!lines.contains(l.key))
+            out += l.raw;
     return out;
 }
 
@@ -601,11 +664,29 @@ void remove_empty_dirs(fs::path dir, const fs::path &top) {
     }
 }
 
+// The unmodified table from the game's own archive, or from the first tables_from archive that holds it.
+std::optional<std::string> read_stock_table(const fs::path &app, const fs::path &own, const Index &own_index,
+    const std::vector<const Mod *> &mods, const std::string &member) {
+    if (own_index.contains(path_hash(member))) {
+        if (const auto data = read_member(own, own_index, member))
+            return std::string(data->begin(), data->end());
+    }
+    for (const Mod *mod : mods) {
+        for (const auto &from : mod->tables_from) {
+            const fs::path other = app / fs_utils::utf8_to_path(from);
+            if (const auto other_index = read_index(other))
+                if (const auto data = read_member(other, *other_index, member))
+                    return std::string(data->begin(), data->end());
+        }
+    }
+    return std::nullopt;
+}
+
 // The archive `archive` of title, made from the one the game reads now (rePatch's or its own):
 // the contributions of `strip` and `keep` taken out, then those of `keep` put in. Deleted from
 // rePatch when what is left is the game's own.
 bool rebuild(const fs::path &vita_fs, const std::string &title, const std::string &archive,
-    const std::vector<const Mod *> &keep, const std::vector<const Mod *> &strip) {
+    const std::vector<const Mod *> &keep, const std::vector<const Mod *> &strip, const Mod *incoming = nullptr) {
     const fs::path app = vita_fs / "ux0" / "app" / title;
     const fs::path own = app / fs_utils::utf8_to_path(archive);
     const fs::path target = vita_fs / "ux0" / "rePatch" / title / fs_utils::utf8_to_path(archive);
@@ -621,6 +702,18 @@ bool rebuild(const fs::path &vita_fs, const std::string &title, const std::strin
     std::vector<const Mod *> all = keep;
     all.insert(all.end(), strip.begin(), strip.end());
 
+    const auto state = read_state(vita_fs, title);
+    const auto recorded = state.find(archive);
+    const bool target_ours = base != own && recorded != state.end() && unchanged(target, recorded->second);
+    const bool target_replaced = base != own && recorded != state.end() && !unchanged(target, recorded->second);
+    const auto in_base_mod = [&](const Mod *m) {
+        if (base == own || target_replaced || m == incoming)
+            return false;
+        if (target_ours)
+            return std::find(recorded->second.mods.begin(), recorded->second.mods.end(), stamp(*m)) != recorded->second.mods.end();
+        return true; // legacy pre-.merged archive in rePatch
+    };
+
     // the underlay: kept while the packages are merged over a rePatch mod's archive; stale when the
     // archive is the game's own again or was replaced
     boost::system::error_code uec;
@@ -628,8 +721,7 @@ bool rebuild(const fs::path &vita_fs, const std::string &title, const std::strin
     if (base == own)
         fs::remove_all(under, uec);
     else {
-        const auto state = read_state(vita_fs, title);
-        if (const auto recorded = state.find(archive); recorded != state.end() && !unchanged(target, recorded->second))
+        if (target_replaced)
             fs::remove_all(under, uec); // a rePatch mod replaced it since .merged was written
         const auto ours = packaged_members(vita_fs, title, archive);
         // a member of the rePatch mod's that a kept package replaces now: saved first
@@ -668,7 +760,7 @@ bool rebuild(const fs::path &vita_fs, const std::string &title, const std::strin
                 drop.insert(h);
         }
 
-    // tables: every mod's lines taken out, the kept mods' appended
+    // tables: previously merged mods' contiguous blocks taken out, the kept mods' appended
     std::set<std::string> members;
     for (const Mod *mod : all)
         for (const auto &a : mod->appends)
@@ -690,12 +782,42 @@ bool rebuild(const fs::path &vita_fs, const std::string &title, const std::strin
                 continue;
             return false;
         }
-        std::set<std::string> ours;
-        for (const Mod *mod : all)
-            for (const auto &a : mod->appends)
-                if (a.member == member)
-                    ours.insert(a.lines.begin(), a.lines.end());
-        std::string text = strip_lines(std::string(data->begin(), data->end()), ours);
+        std::string text(data->begin(), data->end());
+        if (in_base && base != own) {
+            auto raw_lines = split_raw_lines(text);
+            bool stripped_any = false;
+            for (const Mod *mod : all) {
+                if (!in_base_mod(mod))
+                    continue;
+                for (auto it = mod->appends.rbegin(); it != mod->appends.rend(); ++it)
+                    if (it->member == member && strip_block(raw_lines, it->lines))
+                        stripped_any = true;
+            }
+            if (stripped_any)
+                text = join_raw_lines(raw_lines);
+
+            // Repair tables damaged by older builds whose flat-set strip_lines removed stock lines
+            // (e.g. continuation rows shared with Spirits' offerings in magic_eff_pack_param_ply.csv):
+            // when what remains matches the game's unmodified table minus those individual lines,
+            // no other mod edited this table and restoring the stock table recovers the lost rows.
+            if (const auto stock = read_stock_table(app, own, *own_index, all, member); stock && text != *stock) {
+                std::set<std::string> legacy;
+                for (const Mod *mod : all)
+                    if (in_base_mod(mod))
+                        for (const auto &a : mod->appends)
+                            if (a.member == member)
+                                legacy.insert(a.lines.begin(), a.lines.end());
+                if (!legacy.empty()) {
+                    const std::string damaged = strip_lines_legacy(*stock, legacy);
+                    const bool matches_damaged = text == damaged
+                        || (!damaged.empty() && damaged.back() != '\n' && text == damaged + "\r\n");
+                    if (matches_damaged) {
+                        LOG_INFO("Mods: restored lines of {} that an older merge stripped", member);
+                        text = *stock;
+                    }
+                }
+            }
+        }
         bool appended = false;
         for (const Mod *mod : keep)
             for (const auto &a : mod->appends) {
@@ -714,18 +836,8 @@ bool rebuild(const fs::path &vita_fs, const std::string &title, const std::strin
         // kept mod left: dropped again when it is the source's (the game then reads that)
         bool from_source = false;
         if (!appended && in_base && !own_index->contains(h))
-            for (const Mod *mod : all) {
-                for (const auto &from : mod->tables_from) {
-                    const fs::path other = app / fs_utils::utf8_to_path(from);
-                    const auto other_index = read_index(other);
-                    if (const auto source = other_index ? read_member(other, *other_index, member) : std::nullopt) {
-                        from_source = std::string(source->begin(), source->end()) == text;
-                        break;
-                    }
-                }
-                if (from_source)
-                    break;
-            }
+            if (const auto stock = read_stock_table(app, own, *own_index, all, member))
+                from_source = (*stock == text);
         if ((appended || in_base) && !from_source)
             put[h] = Bytes(text.begin(), text.end());
         else
@@ -802,7 +914,7 @@ bool merged(const fs::path &vita_fs, const std::string &title, const Mod &mod) {
         const auto data = read_member(target, *index, a.member);
         if (!data || a.lines.empty())
             return a.lines.empty();
-        if (!has_line_starting(std::string(data->begin(), data->end()), a.lines.front()))
+        if (!has_block(std::string(data->begin(), data->end()), a.lines))
             return false;
     }
     return true;
@@ -1008,7 +1120,7 @@ std::optional<bool> install_packaged_mod(const fs::path &vita_fs, const fs::path
     std::vector<const Mod *> strip;
     if (old && old->archive == fresh->archive && !replaced)
         strip.push_back(old);
-    if (!rebuild(vita_fs, title, fresh->archive, keep, strip)) {
+    if (!rebuild(vita_fs, title, fresh->archive, keep, strip, &*fresh)) {
         fs::remove_all(incoming, ec);
         return false;
     }
