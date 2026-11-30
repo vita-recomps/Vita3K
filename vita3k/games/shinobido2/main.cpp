@@ -15,7 +15,7 @@
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
-// shinobido2.exe: Shinobido 2: Revenge of Zen (US, PCSE00015) on the shared single-game frontend
+// shinobido2.exe: Shinobido 2: Revenge of Zen on the shared single-game frontend
 // (game-frontend/profile.h). The utakata project's docs describe the port.
 
 #include "../../game-frontend/button_labels.h"
@@ -64,6 +64,18 @@ namespace layout = game_frontend::layout;
 using Kind = game_frontend::SettingSpec::Kind;
 
 constexpr const char *TITLE_ID = "PCSE00015";
+constexpr const char *ASIA_TITLE_ID = "PCSH00001";
+
+struct GuestLayout {
+    Address application;
+    Address hud;
+};
+
+const GuestLayout &guest_layout(bool asia) {
+    static constexpr GuestLayout US{ 0x8146c2b0, 0x8146c308 };
+    static constexpr GuestLayout ASIA{ 0x8146c2a4, 0x8146c2fc };
+    return asia ? ASIA : US;
+}
 
 // [audio]: the shared volume, and the sound effects Vita3K long left out (ngs::State::Effects),
 // on for this game: its reverb buss (filled from the reverb's preset 0) and the fade-outs its
@@ -343,12 +355,12 @@ int64_t read_guest(EmuEnvState &emuenv, Address address, int size) {
     return v;
 }
 
-void update_frame_rate(EmuEnvState &emuenv, FrameRate &state) {
+void update_frame_rate(EmuEnvState &emuenv, const GuestLayout &guest, FrameRate &state) {
     auto &mem = emuenv.mem;
     const auto ptr = [&](Address a, uint32_t size) -> uint8_t * { return is_valid_addr(mem, a) && is_valid_addr(mem, a + size - 1) ? Ptr<uint8_t>(a).get(mem) : nullptr; };
     const auto read32 = [](const uint8_t *p) { uint32_t v; std::memcpy(&v, p, 4); return v; };
     if (state.boot == FrameRate::Boot::Waiting) {
-        const uint8_t *const holder = ptr(0x8146c2b0, 4);
+        const uint8_t *const holder = ptr(guest.application, 4);
         const uint32_t app_addr = holder ? read32(holder) : 0;
         uint8_t *const app = app_addr ? ptr(app_addr, 0x1e0) : nullptr;
         if (!app || read32(app + 8) != 30)
@@ -370,7 +382,7 @@ void update_frame_rate(EmuEnvState &emuenv, FrameRate &state) {
     if (!fixed_flag || !step)
         return;
     const int64_t controller = read_guest(emuenv, 0x8146ac74, 4);
-    const int64_t hud = read_guest(emuenv, 0x8146c308, 4);
+    const int64_t hud = read_guest(emuenv, guest.hud, 4);
     const std::array<int64_t, 4> signals = {
         controller > 0 ? (read_guest(emuenv, static_cast<Address>(controller) + 0x10, 4) > 0 ? 1 : 0) : -1, // event scene
         controller > 0 ? read_guest(emuenv, static_cast<Address>(controller) + 0x58, 4) : -1, // controller state
@@ -411,9 +423,6 @@ void update_frame_rate(EmuEnvState &emuenv, FrameRate &state) {
 // scene waits on a black screen forever (seen at 60 fps, where the scene runs twice as often). So the
 // skip checks its result: in state 8 with the entry taken and the player still idle (status 0), it
 // asks for the entry again.
-constexpr Address OPENING_SCENE_VTABLE = 0x81441534;
-constexpr Address MOVIE_PLAYER = 0x81512598;
-
 struct IntroSkip {
     bool done = false;
     int writes = 0;
@@ -421,10 +430,24 @@ struct IntroSkip {
     int reentries = 0;
 };
 
-void skip_intro_logos(EmuEnvState &emuenv, IntroSkip &state) {
+void skip_intro_logos(EmuEnvState &emuenv, const GuestLayout &guest, bool asia, IntroSkip &state) {
     if (state.done)
         return;
-    const int64_t app = read_guest(emuenv, 0x8146c2b0, 4);
+    if (asia) {
+        // Asia starts with a movie. Its native scene constructor reads this request in the eboot's
+        // spare page (overrides/eboot.json), before any movie player is running.
+        constexpr Address REQUEST = 0x819f6f10;
+        constexpr uint32_t MAGIC = 0x49535455; // UTSI
+        if (aot_module_has_feature("eboot", "asia_skip_intro") && is_valid_addr(emuenv.mem, REQUEST + 3)) {
+            std::memcpy(Ptr<uint8_t>(REQUEST).get(emuenv.mem), &MAGIC, 4);
+            state.done = true;
+            LOG_INFO("skip_intro: requested the Asia opening movie");
+        }
+        return;
+    }
+    constexpr Address OPENING_SCENE_VTABLE = 0x81441534;
+    constexpr Address MOVIE_PLAYER = 0x81512598;
+    const int64_t app = read_guest(emuenv, guest.application, 4);
     const int64_t manager = app > 0 ? read_guest(emuenv, static_cast<Address>(app) + 0x1e4, 4) : -1;
     const int64_t scene = manager > 0 ? read_guest(emuenv, static_cast<Address>(manager) + 4, 4) : -1;
     if (scene <= 0 || read_guest(emuenv, static_cast<Address>(scene), 4) != OPENING_SCENE_VTABLE) {
@@ -604,8 +627,8 @@ void apply_cheats(EmuEnvState &emuenv, const game_frontend::Values &values, Chea
 // The camera's angles, for the mouse camera (utakata docs/01-research.md, "Mouse camera"): its world
 // matrix is at +0xc0 of the application, row 0 the right vector (sin yaw, 0, -cos yaw), row 2 the
 // forward vector, whose y is sin pitch. Both grow with the right stick pushed right and down.
-std::optional<std::array<float, 2>> camera_angles(EmuEnvState &emuenv) {
-    const int64_t app = read_guest(emuenv, 0x8146c2b0, 4);
+std::optional<std::array<float, 2>> camera_angles(EmuEnvState &emuenv, const GuestLayout &guest) {
+    const int64_t app = read_guest(emuenv, guest.application, 4);
     if (app <= 0)
         return std::nullopt;
     const Address m = static_cast<Address>(app) + 0xc0;
@@ -786,6 +809,7 @@ int main(int argc, char *argv[]) {
     SaveCommand save;
     game_frontend::Profile profile;
     profile.title_id = TITLE_ID;
+    profile.other_title_ids = { ASIA_TITLE_ID };
     profile.name = "Shinobido 2: Revenge of Zen";
     profile.id = "shinobido2";
     profile.ini = ini_layout();
@@ -801,7 +825,9 @@ int main(int argc, char *argv[]) {
     profile.stick_response_y = game_frontend::StickResponse{ { { 76.0f / 127.0f, 0.0f }, { 77.0f / 127.0f, 60.0f }, { 1.0f, 60.0f } } };
     // it also speeds up while the stick is held (0.27 degrees a frame more each frame, at 30 fps), so the
     // mouse camera counts what it really turned
-    profile.camera_angles = camera_angles;
+    profile.camera_angles = [&](EmuEnvState &emuenv) {
+        return camera_angles(emuenv, guest_layout(profile.title_id == ASIA_TITLE_ID));
+    };
     // with the eboot's overrides the camera takes the mouse's motion itself, with no speed limit
     profile.mouse_turn = mouse_turn;
     profile.usage = "Saves (then quit):\n"
@@ -828,11 +854,11 @@ int main(int argc, char *argv[]) {
     profile.hooks.before_init = [&](game_frontend::Context &ctx) -> std::optional<int> {
         if (save.import_from.empty() && save.export_to.empty())
             return std::nullopt;
-        const auto &vita_fs = ctx.settings->vita_fs;
+        const auto save_dir = ctx.settings->vita_fs / "ux0" / "user" / "00" / "savedata" / profile.title_id;
         std::string message;
         const bool ok = !save.import_from.empty()
-            ? shinobido2::import_save(vita_fs, fs_utils::utf8_to_path(save.import_from), save.slot, ctx.data_dir / "save-backups", message)
-            : shinobido2::export_save(vita_fs, fs_utils::utf8_to_path(save.export_to), save.slot, message);
+            ? shinobido2::import_save(save_dir, fs_utils::utf8_to_path(save.import_from), save.slot, ctx.data_dir / "save-backups", message)
+            : shinobido2::export_save(save_dir, fs_utils::utf8_to_path(save.export_to), save.slot, message);
         if (ok)
             LOG_INFO("Save: {}", message);
         else
@@ -842,12 +868,17 @@ int main(int argc, char *argv[]) {
                 ("Save: " + message).c_str(), nullptr);
         return ok ? 0 : 1;
     };
-    profile.hooks.configure = [](game_frontend::Context &ctx, Config &cfg) {
+    profile.hooks.configure = [&](game_frontend::Context &ctx, Config &cfg) {
         // COLOR0/COLOR1 clamped to [0, 1]: without it the first mission's walls are near black and the
         // scene is tinted blue; with it the colours match the Vita's (as ss-delta's fog)
         cfg.clamp_color_varyings = true;
         // [game] language: the system language the game asks SceAppUtil for at boot
-        cfg.sys_lang = LANGUAGES.at(ctx.settings->values.get("game.language"));
+        if (profile.title_id == ASIA_TITLE_ID) {
+            cfg.sys_lang = SCE_SYSTEM_PARAM_LANG_ENGLISH_US;
+            // The Asia game's menus confirm with Circle. Use it in Vita system dialogs too.
+            cfg.sys_button = SCE_SYSTEM_PARAM_ENTER_BUTTON_CIRCLE;
+        } else
+            cfg.sys_lang = LANGUAGES.at(ctx.settings->values.get("game.language"));
     };
     profile.hooks.before_run = [](game_frontend::Context &ctx) {
         const bool effects = ctx.settings->values.get_bool("audio.effects");
@@ -885,11 +916,13 @@ int main(int argc, char *argv[]) {
                     cache->refresh_texture_override();
             }
         }
+        const bool asia = profile.title_id == ASIA_TITLE_ID;
+        const auto &guest = guest_layout(asia);
         apply_cheats(*ctx.emuenv, ctx.settings->values, cheats);
         if (ctx.settings->values.get_int("display.frame_rate") == 60)
-            update_frame_rate(*ctx.emuenv, frame_rate);
+            update_frame_rate(*ctx.emuenv, guest, frame_rate);
         if (ctx.settings->values.get_bool("game.skip_intro"))
-            skip_intro_logos(*ctx.emuenv, intro_skip);
+            skip_intro_logos(*ctx.emuenv, guest, asia, intro_skip);
     };
     return game_frontend::run(profile, argc, argv);
 }
