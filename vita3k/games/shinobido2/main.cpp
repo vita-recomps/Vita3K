@@ -109,7 +109,15 @@ game_frontend::IniSection game_layout() {
         "Skip the company logos at start: the opening movie follows the loading screen at once (Start\n"
         "skips that, as on the Vita)." };
     skip_intro.title = "Skip intro logos";
-    return { "game", "", { language, skip_intro, game_frontend::button_labels_setting(), layout::repatch() } };
+    game_frontend::SettingSpec left_stick{ "left_stick_sensitivity", Kind::Float, "1", 0.7, 2.0, {},
+        "Scale the left gamepad stick (movement). Takes effect immediately." };
+    left_stick.title = "Left stick sensitivity";
+    left_stick.live = true;
+    game_frontend::SettingSpec right_stick{ "right_stick_sensitivity", Kind::Float, "1", 0.7, 2.0, {},
+        "Scale the right gamepad stick (camera). Takes effect immediately." };
+    right_stick.title = "Right stick sensitivity";
+    right_stick.live = true;
+    return { "game", "", { language, skip_intro, game_frontend::button_labels_setting(), left_stick, right_stick, layout::repatch() } };
 }
 
 // [cheats]: switched in the settings menu while the game runs (apply_cheats)
@@ -150,10 +158,9 @@ game_frontend::IniLayout ini_layout() {
             layout::paths(TITLE_ID, id, exe),
             { "display", "",
                 { layout::scale(), layout::window_scale(), layout::fullscreen(id, exe), layout::vsync(),
-                    { "frame_rate", Kind::Choice, "30", 0, 0, { "30", "60" },
-                        "The game's frame rate: 30 as on the Vita, or 60 in missions (the title, menus, hub and\n"
-                        "the scenes after a loading screen stay at 30; the pause menu and HUD animate twice as\n"
-                        "fast). Read when the game starts." },
+                    { "frame_rate", Kind::Choice, "30", 0, 0, { "30", "40", "45", "60", "90", "120" },
+                        "The mission frame rate. Menus, the hub and scenes after a load stay at 30 fps.\n"
+                        "The mission HUD and pause menu animate faster at higher rates. Restart to apply." },
                     layout::filter(),
                     layout::fps_counter(),
                     layout::mipmaps(true), layout::custom_textures() } },
@@ -311,20 +318,17 @@ std::optional<std::pair<float, float>> caution_eye(EmuEnvState &emuenv) {
 // The frame rate (docs/03-plan.md, 60 fps). main (0x81000016) creates the application (its
 // pointer at 0x8146c2b0) and sets its frame rate [app+8] to 30; the run loop (0x8114d024) reads
 // it once, on entry, for both the frame period and the minimum vblanks between frames, and keeps
-// them in registers. So 60 is written before the run loop starts, while the game initialises
+// them in registers. The higher timer rate is written before the run loop starts, while the game initialises
 // (init takes far longer than a front-end tick: GXM setup and the first loads); the loop stores
 // the vcount at [app+0x1d8] on entry, which the constructor zeroed, so a non-zero value there
 // means it is too late and the rate is left at 30.
 // The game's time module (0x81054b6e, every frame) measures the frame time (an average over 8
 // frames, at most [0x81468998]) and stores the step every update uses at 0x81468978, unless it is
 // in fixed-step mode ([0x81538370] != 0), where the step is [0x81468998] itself, 1/30 s.
-// Application init and scripted scenes select fixed mode, and play can stay in it, so a fixed
-// 1/30 step becomes 1/60 at 60 fps. But some scripted scenes step per frame elsewhere too: two
-// mid-mission story scenes ran twice as fast at 60 with the step made 1/60 (owner, 2026-10-14).
-// So scripted scenes run at 30 fps as on the Vita, with the 1/30 step: the run loop waits for one
-// vblank per frame (sceDisplayWaitVblankStartCB), which then waits for two
-// (DisplayState::vblank_start_count). Which state is a scene came from the owner's tests of the
-// last missions' boss fights (2026-10-14), with these signals logged:
+// Application init and scripted scenes select fixed mode, and play can stay in it. In missions,
+// use the configured FPS for both vblank and the fixed step. Scenes that also step per frame
+// elsewhere need the Vita's 1/30 step and two vblanks at 60 Hz. The owner's tests of the last
+// missions' boss fights (2026-10-14) identified these signals:
 // - the script controller (*0x8146ac74) holds an event scene at +0x10 (0x8112e4fc builds one):
 //   0 in play, 1 in a scene, but also through a boss fight, which is part of its event;
 // - the scene flag [0x815399f8]: set when the controller's scene start freezes the player (2),
@@ -338,11 +342,11 @@ std::optional<std::pair<float, float>> caution_eye(EmuEnvState &emuenv) {
 // (the owner's suggestion, checked on the second-to-last mission); that is also the second or two
 // while any scene loads, before its flag is set. Outside missions there is no script controller
 // (the title, its menus and the hub): those run at 30 too, where menu animations step by a literal
-// 1/30 (the owner's request). In play, boss fights and other scenes, 60 fps.
+// 1/30 (the owner's request). Play, boss fights and other scenes use the mission preset.
 struct FrameRate {
     enum class Boot { Waiting, Set, TooLate };
     Boot boot = Boot::Waiting;
-    int scene = -1; // a scripted scene at 30 fps, as last set (-1: not yet)
+    int applied_fps = 0;
     std::array<int64_t, 4> signals{ -9, -9, -9, -9 }; // as last logged
     int logged = 0; // logged signal changes
 };
@@ -356,7 +360,7 @@ int64_t read_guest(EmuEnvState &emuenv, Address address, int size) {
     return v;
 }
 
-void update_frame_rate(EmuEnvState &emuenv, const GuestLayout &guest, FrameRate &state) {
+void update_frame_rate(EmuEnvState &emuenv, const GuestLayout &guest, FrameRate &state, int target_fps) {
     auto &mem = emuenv.mem;
     const auto ptr = [&](Address a, uint32_t size) -> uint8_t * { return is_valid_addr(mem, a) && is_valid_addr(mem, a + size - 1) ? Ptr<uint8_t>(a).get(mem) : nullptr; };
     const auto read32 = [](const uint8_t *p) { uint32_t v; std::memcpy(&v, p, 4); return v; };
@@ -371,10 +375,11 @@ void update_frame_rate(EmuEnvState &emuenv, const GuestLayout &guest, FrameRate 
             LOG_WARN("frame_rate: the game's run loop had already started; it stays at 30 fps");
             return;
         }
-        const uint32_t sixty = 60;
-        std::memcpy(app + 8, &sixty, 4);
+        // The wait loop paces 40 and 45 fps with vblank. Its timer must expire before that vblank.
+        const uint32_t timer_rate = std::max(60, target_fps);
+        std::memcpy(app + 8, &timer_rate, 4);
         state.boot = FrameRate::Boot::Set;
-        LOG_INFO("frame_rate: 60 fps (application at {:#x})", app_addr);
+        LOG_INFO("frame_rate: {} fps target (application at {:#x})", target_fps, app_addr);
     }
     if (state.boot != FrameRate::Boot::Set)
         return;
@@ -394,21 +399,22 @@ void update_frame_rate(EmuEnvState &emuenv, const GuestLayout &guest, FrameRate 
         LOG_INFO("frame_rate: event scene {}, controller state {}, scene flag {}, HUD shown {}", signals[0], signals[1], signals[2], signals[3]);
     state.signals = signals;
     const bool menus = controller <= 0;
-    const int scene = (signals[0] == 1 && signals[2] == 0) || menus ? 1 : 0;
+    const int fps = (signals[0] == 1 && signals[2] == 0) || menus ? 30 : target_fps;
     if (*fixed_flag) {
-        // the fixed step: 1/60 in play at 60 fps, 1/30 in a scene at 30 (only values we know)
-        const double from = static_cast<double>(scene ? 1.0f / 60.0f : 1.0f / 30.0f);
-        const double to = static_cast<double>(scene ? 1.0f / 30.0f : 1.0f / 60.0f);
+        // Only change the two values we expect: the game's stock step or the configured mission step.
+        const double from = static_cast<double>(1.0f / (fps == 30 ? target_fps : 30));
+        const double to = static_cast<double>(1.0f / fps);
         double value;
         std::memcpy(&value, step, 8);
         if (value == from)
             std::memcpy(step, &to, 8);
     }
-    if (scene == state.scene)
+    if (fps == state.applied_fps)
         return;
-    state.scene = scene;
-    emuenv.display.vblank_start_count = scene ? 2 : 1;
-    LOG_INFO("frame_rate: {}", !scene ? "60 fps" : menus ? "menus (no mission): 30 fps" : "an event scene after a load: 30 fps");
+    state.applied_fps = fps;
+    emuenv.display.vblank_rate.store(fps == 30 ? 60 : fps, std::memory_order_relaxed);
+    emuenv.display.vblank_start_count = fps == 30 ? 2 : 1;
+    LOG_INFO("frame_rate: {} fps ({})", fps, fps != 30 ? "mission" : menus ? "menus (no mission)" : "event scene after a load");
 }
 
 // [game] skip_intro (utakata docs/01-research.md, "Boot logos"): the opening scene (vtable 0x81441534,
@@ -869,7 +875,9 @@ int main(int argc, char *argv[]) {
                 ("Save: " + message).c_str(), nullptr);
         return ok ? 0 : 1;
     };
+    int target_fps = 30;
     profile.hooks.configure = [&](game_frontend::Context &ctx, Config &cfg) {
+        target_fps = ctx.settings->values.get_int("display.frame_rate");
         // COLOR0/COLOR1 clamped to [0, 1]: without it the first mission's walls are near black and the
         // scene is tinted blue; with it the colours match the Vita's (as ss-delta's fog)
         cfg.clamp_color_varyings = true;
@@ -906,8 +914,7 @@ int main(int argc, char *argv[]) {
                     cache->refresh_texture_override();
                 }
             } else {
-                // auto: the device used last, and the first connected gamepad's own labels (both may change
-            // while the game runs)
+                // Auto follows the last input device and the first connected gamepad's labels.
                 std::string style = ctx.settings->values.get("game.button_labels");
                 std::map<std::string, std::string> face;
                 if (style == "auto")
@@ -924,8 +931,8 @@ int main(int argc, char *argv[]) {
         const bool asia = profile.title_id == ASIA_TITLE_ID;
         const auto &guest = guest_layout(asia);
         apply_cheats(*ctx.emuenv, ctx.settings->values, cheats);
-        if (ctx.settings->values.get_int("display.frame_rate") == 60)
-            update_frame_rate(*ctx.emuenv, guest, frame_rate);
+        if (target_fps != 30)
+            update_frame_rate(*ctx.emuenv, guest, frame_rate, target_fps);
         if (ctx.settings->values.get_bool("game.skip_intro"))
             skip_intro_logos(*ctx.emuenv, guest, asia, intro_skip);
     };
