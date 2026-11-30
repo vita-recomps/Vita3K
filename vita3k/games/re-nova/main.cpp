@@ -23,11 +23,13 @@
 #include <config/state.h>
 #include <cpu/aot.h>
 #include <emuenv/state.h>
+#include <io/functions.h>
 #include <mem/ptr.h>
 #include <packages/sfo.h>
 #include <renderer/state.h>
 #include <util/log.h>
 
+#include <algorithm>
 #include <cstdlib>
 
 // provides WinMain for the windowed executable, which calls main below
@@ -102,28 +104,29 @@ bool apply_frame_rate(EmuEnvState &emuenv, int current, int requested) {
 // their SHA-1s.
 const char *patch_build(uintmax_t size) {
     switch (size) {
-    case 154735600: return "none (the update's own archive: the game is in Japanese)";
-    case 233072176: return "English patch 1.0 (\"v1.0.1\", 2026-11), the reference build";
-    case 232657896: return "English patch of 2024-08 (older than 1.0: it can crash, update it)";
-    default: return nullptr;
+    case 154735600: return "Japanese (no English patch)";
+    case 233072176: return "Arks-Layer 1.0 (v1.0.1 download)";
+    case 232657896: return "Arks-Layer August 2024 (update recommended)";
+    default: return "Unknown archive build";
     }
 }
 
-void log_patch(const EmuEnvState &emuenv, bool repatch) {
-    const fs::path ux0 = emuenv.vita_fs_path / "ux0";
-    // a rePatch mod is read in place of the installed file while [game] repatch is on
-    const fs::path mod = ux0 / "rePatch" / TITLE_ID / PATCH_CPK;
-    const fs::path installed = ux0 / "app" / TITLE_ID / PATCH_CPK;
+std::string patch_notice(const EmuEnvState &emuenv) {
+    const fs::path installed = emuenv.vita_fs_path / "ux0" / "app" / TITLE_ID / PATCH_CPK;
+    const auto &overrides = emuenv.io.read_overrides;
+    const auto mod = overrides.find(read_override_key(installed));
+    const bool from_repatch = mod != overrides.end();
+    const fs::path &file = from_repatch ? mod->second : installed;
     boost::system::error_code ec;
-    const fs::path &file = repatch && fs::exists(mod, ec) ? mod : installed;
     const uintmax_t size = fs::file_size(file, ec);
     if (ec) {
-        LOG_WARN("English patch: no {} found ({})", PATCH_CPK, file.string());
-        return;
+        LOG_WARN("English patch: could not read the size of {} ({})", file, ec.message());
+        return "The patch archive was unavailable at launch.";
     }
-    const char *build = patch_build(size);
-    LOG_INFO("English patch: {} ({}, {} bytes)", build ? build : "an unknown build (a newer release or a beta?)",
-        &file == &mod ? "read from rePatch" : "the installed file", size);
+    const char *source = from_repatch ? "rePatch" : "the installed game";
+    const std::string notice = fmt::format("{} from {} at launch.", patch_build(size), source);
+    LOG_INFO("English patch: {} ({} bytes)", notice, size);
+    return notice;
 }
 
 game_frontend::IniLayout ini_layout() {
@@ -154,8 +157,8 @@ game_frontend::IniLayout ini_layout() {
             layout::audio(),
             { "controls", "",
                 { { "pstv_mode", Kind::Bool, "false", 0, 0, {},
-                    "Run as a PS TV, where the game takes a DualShock's L2/R2 and L3/R3 and has no\n"
-                    "touchscreens. Being studied. Read when the game starts." } } },
+                    "Enable Nova's PS TV controls. L2 selects a sub-palette slot and R2 activates it.\n"
+                    "L3 cycles the map and R3 toggles free aim. Changes apply after restart." } } },
             { "game", "", { layout::repatch(), confirm_button } },
             layout::recompiled(id),
             layout::debug(id),
@@ -203,8 +206,10 @@ int main(int argc, char *argv[]) {
         // all (54 ms at most in a frame) and drew everything a warm cache draws
         cfg.pipeline_wait_ms = 250;
     };
-    profile.hooks.before_mods = [](game_frontend::Context &ctx, bool repatch) {
-        log_patch(*ctx.emuenv, repatch);
+    profile.hooks.before_run = [&profile](game_frontend::Context &ctx) {
+        const auto game = std::ranges::find(profile.ini.sections, "game", &game_frontend::IniSection::name);
+        const auto repatch = std::ranges::find(game->settings, "repatch", &game_frontend::SettingSpec::key);
+        repatch->help = patch_notice(*ctx.emuenv) + " Changes to mod loading apply after restart.";
     };
     profile.hooks.before_app_start = apply_confirm_button;
     profile.hooks.on_tick = [current = 30](game_frontend::Context &ctx) mutable {
