@@ -97,10 +97,12 @@ public class BuildService extends Service {
                 stopSelf();
             return START_NOT_STICKY;
         }
+        SetupLanguage language = new SetupLanguage(this);
         NotificationManager notifications = getSystemService(NotificationManager.class);
-        notifications.createNotificationChannel(new NotificationChannel(CHANNEL, "Game setup", NotificationManager.IMPORTANCE_LOW));
+        notifications.createNotificationChannel(new NotificationChannel(CHANNEL,
+            language.text("setup", "Setup"), NotificationManager.IMPORTANCE_LOW));
         notifications.cancel(NOTIFICATION_DONE);
-        Notification running = notification(title != null ? title : "Setting up", "", true);
+        Notification running = notification(title != null ? title : language.text("setup", "Setup"), "", true);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
             startForeground(NOTIFICATION_RUNNING, running, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
         else
@@ -125,17 +127,18 @@ public class BuildService extends Service {
                 code = BuildTools.run(BuildTools.python(this, command), line -> {
                     append(this, line);
                     if (line.startsWith("@ step ")) {
+                        String label = stepLabel(language, line.substring(7));
                         synchronized (state) {
-                            state.step = line.substring(7);
+                            state.step = label;
                             stepBase = state.step;
                         }
-                        notifications.notify(NOTIFICATION_RUNNING, notification(line.substring(7), "", true));
+                        notifications.notify(NOTIFICATION_RUNNING, notification(label, "", true));
                     } else if (line.trim().matches("\\d+/\\d+")) {
                         // the compiler's progress (toolchain.py: files done / files)
                         String[] n = line.trim().split("/");
                         int done = Integer.parseInt(n[0]), total = Integer.parseInt(n[1]);
                         synchronized (state) {
-                            state.step = stepBase + ": " + done + " of " + total + " files";
+                            state.step = stepBase + " (" + done + "/" + total + ")";
                         }
                         Notification progress = new Notification.Builder(this, CHANNEL)
                             .setSmallIcon(android.R.drawable.stat_sys_download).setContentTitle(stepBase)
@@ -165,7 +168,8 @@ public class BuildService extends Service {
             }
             // a note for a player who left the app; the screen takes over when it is open
             if (!BuildActivity.visible) {
-                String text = exit == 0 ? "Done: open the game to go on" : "Stopped: open the game to see why";
+                String text = exit == 0 ? language.text("notification_done", "Step finished. Open the game to continue.")
+                    : language.text("notification_stopped", "Setup stopped. Open the game for details.");
                 notifications.notify(NOTIFICATION_DONE, notification(getString(getApplicationInfo().labelRes), text, false));
             }
             if (wakeLock.isHeld())
@@ -175,6 +179,19 @@ public class BuildService extends Service {
         }, "setup");
         worker.start();
         return START_NOT_STICKY;
+    }
+
+    private static String stepLabel(SetupLanguage language, String step) {
+        if (step.equals("Downloading the firmware from Sony"))
+            return language.text("download_firmware", step);
+        if (step.startsWith("Recompiling "))
+            return language.text("translate_code", "Translating the game’s code into C++") + ": "
+                + step.substring("Recompiling ".length());
+        if (step.startsWith("Compiling the native code"))
+            return language.text("compile_code", "Compiling the translated code");
+        if (step.equals("Putting the modules in place"))
+            return language.text("install_modules", step);
+        return step;
     }
 
     private Notification notification(String title, String text, boolean ongoing) {
