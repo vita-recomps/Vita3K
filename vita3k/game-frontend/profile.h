@@ -94,6 +94,7 @@ struct Profile {
     // [game] language's own choices each region's game has: a language pack (packaged_mods.h) is
     // offered there when its base language is one of them. A title not listed takes any of them.
     std::map<std::string, std::vector<std::string>> title_languages;
+    bool restrict_language_choices_to_title = false; // show only the selected title's built-in languages
     std::string name; // the game's name: window title, messages
     std::string id; // file names: <id>.ini, <id>/ (config, log), <id>_<date>.png screenshots
     // the settings file: its layout, from which the default file is written and the file is read

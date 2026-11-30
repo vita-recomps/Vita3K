@@ -89,22 +89,21 @@ game_frontend::IniSection audio_layout() {
     return section;
 }
 
-// [game] language: the Vita's system language, which the game reads once at boot (0x8114ce00): French
-// and Spanish give its languages 3 and 4, anything else English (1), kept at +0x1e0 of the
-// application object (utakata docs/01-research.md, "Text language"). It has no language option of
-// its own.
+// The game reads the Vita language once at boot. US supports French and Spanish as well as
+// English. Asia uses English or Traditional Chinese (guest language 6).
 const std::map<std::string, SceSystemParamLang> LANGUAGES{
     { "english", SCE_SYSTEM_PARAM_LANG_ENGLISH_US },
     { "french", SCE_SYSTEM_PARAM_LANG_FRENCH },
     { "spanish", SCE_SYSTEM_PARAM_LANG_SPANISH },
+    { "chinese_t", SCE_SYSTEM_PARAM_LANG_CHINESE_T },
 };
 
 game_frontend::IniSection game_layout() {
-    game_frontend::SettingSpec language{ "language", Kind::Choice, "english", 0, 0, { "english", "french", "spanish" },
-        "The game's language, also in the system dialogs: english, french or spanish. Read when the game\n"
-        "starts." };
+    game_frontend::SettingSpec language{ "language", Kind::Choice, "english", 0, 0, { "english", "french", "spanish", "chinese_t" },
+        "Language for game text and Vita dialogs. US supports English, French and Spanish.\n"
+        "Asia supports English and Traditional Chinese. Restart to apply." };
     language.title = "Language";
-    language.choice_labels = { "English", "French", "Spanish" };
+    language.choice_labels = { "English", "French", "Spanish", "Traditional Chinese" };
     game_frontend::SettingSpec skip_intro{ "skip_intro", Kind::Bool, "false", 0, 0, {},
         "Skip the company logos at start: the opening movie follows the loading screen at once (Start\n"
         "skips that, as on the Vita)." };
@@ -817,6 +816,8 @@ int main(int argc, char *argv[]) {
     game_frontend::Profile profile;
     profile.title_id = TITLE_ID;
     profile.other_title_ids = { ASIA_TITLE_ID };
+    profile.title_languages = { { TITLE_ID, { "english", "french", "spanish" } }, { ASIA_TITLE_ID, { "english", "chinese_t" } } };
+    profile.restrict_language_choices_to_title = true;
     profile.name = "Shinobido 2: Revenge of Zen";
     profile.id = "shinobido2";
     profile.ini = ini_layout();
@@ -882,14 +883,11 @@ int main(int argc, char *argv[]) {
         // scene is tinted blue; with it the colours match the Vita's (as ss-delta's fog)
         cfg.clamp_color_varyings = true;
         // [game] language: the system language the game asks SceAppUtil for at boot
-        if (profile.title_id == ASIA_TITLE_ID) {
-            cfg.sys_lang = SCE_SYSTEM_PARAM_LANG_ENGLISH_US;
-            // The Asia game's menus confirm with Circle. Use it in Vita system dialogs too.
+        const auto language = LANGUAGES.find(ctx.base_language);
+        cfg.sys_lang = language != LANGUAGES.end() ? language->second : SCE_SYSTEM_PARAM_LANG_ENGLISH_US;
+        // The Asia game's menus confirm with Circle. Use it in Vita system dialogs too.
+        if (profile.title_id == ASIA_TITLE_ID)
             cfg.sys_button = SCE_SYSTEM_PARAM_ENTER_BUTTON_CIRCLE;
-        } else {
-            const auto lang_it = LANGUAGES.find(ctx.base_language.empty() ? ctx.settings->values.get("game.language") : ctx.base_language);
-            cfg.sys_lang = lang_it != LANGUAGES.end() ? lang_it->second : SCE_SYSTEM_PARAM_LANG_ENGLISH_US;
-        }
     };
     profile.hooks.before_run = [](game_frontend::Context &ctx) {
         const bool effects = ctx.settings->values.get_bool("audio.effects");

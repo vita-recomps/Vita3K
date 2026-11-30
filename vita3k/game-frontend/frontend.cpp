@@ -448,6 +448,26 @@ std::vector<LanguagePack> add_language_packs(Profile &profile, const fs::path &v
     if (!spec)
         return offered;
     own_languages = spec->choices;
+    if (const auto region = profile.title_languages.find(profile.title_id);
+        profile.restrict_language_choices_to_title && region != profile.title_languages.end()) {
+        std::vector<std::string> choices, labels;
+        for (size_t i = 0; i < spec->choices.size(); ++i) {
+            const auto &choice = spec->choices[i];
+            if (std::find(region->second.begin(), region->second.end(), choice) == region->second.end())
+                continue;
+            choices.push_back(choice);
+            labels.push_back(i < spec->choice_labels.size() ? spec->choice_labels[i] : choice);
+        }
+        if (!choices.empty()) {
+            spec->choices = std::move(choices);
+            spec->choice_labels = std::move(labels);
+            std::erase_if(spec->choice_aliases, [&](const auto &alias) {
+                return std::find(spec->choices.begin(), spec->choices.end(), alias.second) == spec->choices.end();
+            });
+            if (std::find(spec->choices.begin(), spec->choices.end(), spec->value) == spec->choices.end())
+                spec->value = spec->choices.front();
+        }
+    }
     offered = valid_language_packs(profile, vita_fs, profile.title_id, own_languages, true);
     for (const auto &pack : offered) {
         if (spec->choice_labels.size() < spec->choices.size())
@@ -795,10 +815,10 @@ int run(Profile &profile, int argc, char *argv[]) {
         LOG_INFO("Title: {}", profile.title_id);
     }
 
-    // [game] language may name a language pack of this title: offered, and the settings read again
+    // The selected title can change the valid [game] language choices, including installed packs.
     std::vector<std::string> own_languages;
     const auto offered_packs = add_language_packs(profile, settings.vita_fs, own_languages);
-    if (!offered_packs.empty())
+    if (!offered_packs.empty() || (profile.restrict_language_choices_to_title && profile.title_languages.contains(profile.title_id)))
         settings = read_settings();
     for (const auto &line : settings.warnings)
         LOG_WARN("{}.ini: ignored \"{}\"", profile.id, line);
