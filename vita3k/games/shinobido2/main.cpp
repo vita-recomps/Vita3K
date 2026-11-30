@@ -155,7 +155,8 @@ game_frontend::IniLayout ini_layout() {
                         "the scenes after a loading screen stay at 30; the pause menu and HUD animate twice as\n"
                         "fast). Read when the game starts." },
                     layout::filter(),
-                    layout::mipmaps(true) } },
+                    layout::fps_counter(),
+                    layout::mipmaps(true), layout::custom_textures() } },
             audio_layout(),
             game_layout(),
             cheats_layout(),
@@ -813,7 +814,7 @@ int main(int argc, char *argv[]) {
     profile.name = "Shinobido 2: Revenge of Zen";
     profile.id = "shinobido2";
     profile.ini = ini_layout();
-    profile.default_touches = { { "caution", 896, 260, "F", "righttrigger" } };
+    profile.default_touches = { { "caution", 896, 260, "F", "righttrigger", "Caution (touch)" } };
     profile.touch_targets["caution"] = caution_eye;
     // crouching (sneaking, clinging to a wall) is R held: on a phone's on-screen controls, a toggle holds
     // it while the thumbs move and attack (utakata Phase 11d)
@@ -877,8 +878,10 @@ int main(int argc, char *argv[]) {
             cfg.sys_lang = SCE_SYSTEM_PARAM_LANG_ENGLISH_US;
             // The Asia game's menus confirm with Circle. Use it in Vita system dialogs too.
             cfg.sys_button = SCE_SYSTEM_PARAM_ENTER_BUTTON_CIRCLE;
-        } else
-            cfg.sys_lang = LANGUAGES.at(ctx.settings->values.get("game.language"));
+        } else {
+            const auto lang_it = LANGUAGES.find(ctx.base_language.empty() ? ctx.settings->values.get("game.language") : ctx.base_language);
+            cfg.sys_lang = lang_it != LANGUAGES.end() ? lang_it->second : SCE_SYSTEM_PARAM_LANG_ENGLISH_US;
+        }
     };
     profile.hooks.before_run = [](game_frontend::Context &ctx) {
         const bool effects = ctx.settings->values.get_bool("audio.effects");
@@ -903,12 +906,14 @@ int main(int argc, char *argv[]) {
                     cache->refresh_texture_override();
                 }
             } else {
-                // auto: from the first connected gamepad's own labels (it may change while the game runs)
+                // auto: the device used last, and the first connected gamepad's own labels (both may change
+            // while the game runs)
                 std::string style = ctx.settings->values.get("game.button_labels");
                 std::map<std::string, std::string> face;
                 if (style == "auto")
-                    style = game_frontend::auto_button_style(ctx.emuenv->ctrl, face);
-                const bool changed = button_labels.configure(style, ctx.settings->gamepad, static_cast<int>(std::lround(ctx.settings->scale)), face);
+                    style = game_frontend::auto_button_style(ctx.emuenv->ctrl, face, ctx.last_input);
+                const bool changed = button_labels.configure(style, ctx.settings->gamepad, static_cast<int>(std::lround(ctx.settings->scale)), face,
+                    ctx.settings->keyboard);
                 if (cache->texture_override.load() != &button_labels) {
                     cache->texture_override = &button_labels;
                     cache->refresh_texture_override();

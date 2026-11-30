@@ -59,6 +59,8 @@ struct SettingSpec {
     // gamepad, Up/Down changing the character at the cursor (text_chars, in that order)
     bool text_entry = false;
     std::string text_chars;
+    // Additional input spellings for a Choice, keyed in lower case, with canonical values.
+    std::map<std::string, std::string> choice_aliases;
 };
 
 struct IniSection {
@@ -83,6 +85,7 @@ struct TouchBinding {
     float x = 0, y = 0; // 960x544 screen pixels
     std::string keys; // up to two, as in [keyboard]
     std::string gamepad; // one button as in [gamepad], or lefttrigger / righttrigger
+    std::string title; // the settings menu's Controls page's name for it (a game's own); empty: from `name`
 };
 
 // Every declared setting with its checked value (the default where the file has none or an
@@ -113,6 +116,8 @@ struct Settings {
     bool fullscreen = false;
     bool vsync = true;
     std::string filter = "Bilinear";
+    std::string fps_counter = "off"; // off, fps, frametime, stats, graph
+    bool custom_textures = false; // Vita3K's texture import (TextureCache), off: hashing stays per texture
     // [audio]
     int volume = 100;
     // [recompiled]
@@ -127,6 +132,8 @@ struct Settings {
     std::string shader_blend = "auto"; // auto, on, off (renderer: VITA3K_SHADER_BLEND unset, 1, 0)
     bool net_trace = false; // every Ad Hoc packet in the log (net: VITA3K_NET_TRACE=1)
     int gpu = 0; // 0: Vita3K's choice (a discrete GPU first); N: the Nth Vulkan device the log lists
+    int hitch_log_ms = 100; // a slower game frame is logged (SceDisplay: VITA3K_HITCH_MS); 0 off
+    std::string export_textures = "off"; // off, png, dds: Vita3K's texture export (player 1 only)
     std::string gpu_driver = "auto"; // Android: auto, system, or a libadrenotools package in the app's files/driver/
     // [keyboard] and [gamepad]: Vita button -> keys / gamepad button, applied by input.cpp
     std::map<std::string, std::string> keyboard, gamepad;
@@ -169,8 +176,13 @@ SettingSpec window_scale();
 SettingSpec fullscreen(const std::string &id, const std::string &exe);
 SettingSpec vsync();
 SettingSpec filter();
+// [display] fps_counter: Vita3K's performance overlay (Settings::fps_counter, perf_overlay_level())
+SettingSpec fps_counter();
 // [display] mipmaps: renderer::State::generate_mips, which the front end sets once the renderer exists
 SettingSpec mipmaps(bool on_by_default);
+// [display] custom_textures: Vita3K's texture import from <id>/textures/import/<title ID>/ (F9 reads
+// it again); its export is [debug] export_textures
+SettingSpec custom_textures();
 // [game] repatch: the frontend serves ux0/rePatch/<title ID>/ in place of the game's files (repatch.h)
 SettingSpec repatch();
 IniSection audio();

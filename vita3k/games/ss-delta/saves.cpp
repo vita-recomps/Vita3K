@@ -130,7 +130,8 @@ SceAppUtilSaveDataSlotParam slot_param(int slot) {
     SceAppUtilSaveDataSlotParam param{};
     std::strncpy(param.title, fmt::format("Save data {}", slot).c_str(), sizeof(param.title) - 1);
     std::strncpy(param.subTitle, "Imported", sizeof(param.subTitle) - 1);
-    std::strncpy(param.iconPath, "app0:/resource/data/icon/us/icon_g_us.png", sizeof(param.iconPath) - 1);
+    const char *icon = save_title == "PCSD00079" ? "app0:/resource/data/icon/tw/icon_G_tw.png" : "app0:/resource/data/icon/us/icon_g_us.png";
+    std::strncpy(param.iconPath, icon, sizeof(param.iconPath) - 1);
     param.sizeKiB = static_cast<SceSize>((DATA_SIZE * 2 + SYSTEM_FILE_SIZE * 2 + 1023) / 1024);
     const auto t = std::time(nullptr);
     std::tm local{};

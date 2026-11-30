@@ -15,7 +15,7 @@
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
-// ss-delta.exe: Soul Sacrifice Delta (PCSA00152 US, PCSF00532 EU) on the shared single-game frontend
+// ss-delta.exe: Soul Sacrifice Delta (PCSA00152 US, PCSF00532 EU, PCSD00079 AS) on the shared single-game frontend
 // (game-frontend/profile.h). This file holds what is particular to the game: its settings, save
 // import and export, the add-on unlock, Ad Hoc Play, its engine settings and its frame rate.
 
@@ -23,16 +23,22 @@
 #include "../../game-frontend/profile.h"
 #include "allies.h"
 #include "dlc.h"
+#include "frame_pacing.h"
+#include "guest_layout.h"
+#include "native_resolution.h"
 #include "saves.h"
 
 #include <config/state.h>
 #include <cpu/aot.h>
+#include <dialog/state.h>
 #include <ctrl/state.h>
+#include <display/state.h>
 #include <emuenv/state.h>
 #include <gxm/state.h>
 #include <gxm/types.h>
 #include <io/functions.h>
 #include <io/state.h>
+#include <kernel/state.h>
 #include <mem/functions.h>
 #include <mem/ptr.h>
 #include <modules/module_parent.h>
@@ -48,10 +54,15 @@
 // provides WinMain for the windowed executable, which calls main below
 #include <SDL3/SDL_main.h>
 
+#include <charconv>
 #include <cmath>
+#include <cstddef>
+#include <cstdlib>
 #include <cstring>
 #include <iterator>
 #include <map>
+#include <mutex>
+#include <optional>
 #include <set>
 #include <string>
 
@@ -62,10 +73,10 @@ using game_frontend::SettingSpec;
 using Kind = SettingSpec::Kind;
 namespace layout = game_frontend::layout;
 
-// The regions the port runs, at update 1.30 (the frontend runs the one installed). Their eboots are
-// one build, the EU one linked 31 s before the US one: the code is byte for byte the same, and the
-// data differs only in build stamps (ss-delta docs/01-research.md, "EU version"). So every guest
-// address below holds for both, and the recompiled modules are the same.
+// US/EU share the 1.30 code (NID 0xD66AEBF4). AS (NID 0xAE2CCD8C, Jul 28 2014)
+// shares the early code through 0x816b47b8, the instruction overrides and the data/BSS
+// addresses, and has its own recompiled eboot. The class markers in read-only data
+// moved by 0x80 bytes. See ss-delta docs/01-research.md.
 struct Region {
     const char *title_id;
     const char *name;
@@ -73,8 +84,10 @@ struct Region {
 constexpr Region REGIONS[] = {
     { "PCSA00152", "US" },
     { "PCSF00532", "EU" },
+    { "PCSD00079", "AS" },
 };
 constexpr const char *TITLE_ID = REGIONS[0].title_id;
+constexpr uint32_t AS_EBOOT_NID = 0xae2ccd8c;
 
 const char *region_name(const std::string &title_id) {
     for (const auto &r : REGIONS)
@@ -132,7 +145,8 @@ SettingSpec peers_setting() {
 // [game] language: the Vita's system language, which the game reads once at boot. It has no
 // language option of its own: the US region shows French, Spanish or Portuguese (Brazil) for those
 // system languages and English for any other; the EU region French, Spanish, German or Italian,
-// and English (UK) otherwise (ss-delta docs/01-research.md, "Text language").
+// and English (UK) otherwise; the AS region Chinese (Simplified) or Korean for those system
+// languages and Chinese (Traditional) otherwise (ss-delta docs/01-research.md, "Text language").
 const std::map<std::string, SceSystemParamLang> LANGUAGES{
     { "english", SCE_SYSTEM_PARAM_LANG_ENGLISH_US },
     { "french", SCE_SYSTEM_PARAM_LANG_FRENCH },
@@ -140,43 +154,69 @@ const std::map<std::string, SceSystemParamLang> LANGUAGES{
     { "german", SCE_SYSTEM_PARAM_LANG_GERMAN },
     { "italian", SCE_SYSTEM_PARAM_LANG_ITALIAN },
     { "portuguese", SCE_SYSTEM_PARAM_LANG_PORTUGUESE_BR },
+    { "chinese_t", SCE_SYSTEM_PARAM_LANG_CHINESE_T },
+    { "chinese_s", SCE_SYSTEM_PARAM_LANG_CHINESE_S },
+    { "korean", SCE_SYSTEM_PARAM_LANG_KOREAN },
+};
+
+// the languages each region's game has: a language pack (a packaged mod with "language") is offered
+// in [game] language when its base language is one of them (Profile::title_languages)
+const std::map<std::string, std::vector<std::string>> REGION_LANGUAGES{
+    { "PCSA00152", { "english", "french", "spanish", "portuguese" } },
+    { "PCSF00532", { "english", "french", "spanish", "german", "italian" } },
+    { "PCSD00079", { "chinese_t", "chinese_s", "korean" } },
 };
 
 SettingSpec language_setting() {
-    SettingSpec s{ "language", Kind::Choice, "english", 0, 0, { "english", "french", "spanish", "german", "italian", "portuguese" },
+    SettingSpec s{ "language", Kind::Choice, "english", 0, 0, { "english", "french", "spanish", "german", "italian", "portuguese", "chinese_t", "chinese_s", "korean" },
         "The game's language, also in the system dialogs: english, french, spanish, german, italian,\n"
-        "portuguese. The US game has English, French, Spanish and Portuguese (Brazil), the EU game\n"
-        "English, French, Spanish, German and Italian; one the installed game lacks gives English." };
+        "portuguese, chinese_t, chinese_s, korean. The US game has English, French, Spanish and\n"
+        "Portuguese (Brazil), the EU game English, French, Spanish, German and Italian, and the AS\n"
+        "game Chinese (Traditional/Simplified) and Korean; other choices fall back to English (US/EU)\n"
+        "or Chinese (Traditional, AS). Installed language packs (docs/MODS.md) are listed after these\n"
+        "and run on the game's language they name. Read when the game starts." };
     s.title = "Language";
-    s.choice_labels = { "English", "French", "Spanish", "German (EU game)", "Italian (EU game)", "Portuguese (US game)" };
+    s.choice_labels = { "English (US/EU)", "French (US/EU)", "Spanish (US/EU)", "German (EU)", "Italian (EU)", "Portuguese (US)", "Chinese (Traditional, AS)", "Chinese (Simplified, AS)", "Korean (AS)" };
     return s;
+}
+
+SettingSpec native_resolution_setting() {
+    SettingSpec spec{ "full_3d", Kind::Choice, "true", 0, 0, { "half", "false", "true" },
+        "Internal 3D resolution: half (480x272), false (720x408, as on the Vita), or true (960x544).\n"
+        "HUD and menus follow the general resolution scale. Restart the game to apply." };
+    spec.title = "Native 3D resolution";
+    spec.choice_labels = { "0.5x (480x272)", "0.75x (720x408)", "1x (960x544)" };
+    spec.choice_aliases = {
+        { "0", "false" }, { "no", "false" }, { "off", "false" },
+        { "1", "true" }, { "yes", "true" }, { "on", "true" },
+    };
+    return spec;
 }
 
 game_frontend::IniLayout ini_layout() {
     const std::string id = "ss-delta", exe = id + game_frontend::executable_suffix;
     IniSection display{ "display", "",
         {
-            { "full_3d", Kind::Bool, "true", 0, 0, {},
-                "Draw the 3D at 960x544 like the menus and HUD (the game's own ResoDown 0). Off: 720x408,\n"
-                "upscaled, as on the Vita." },
+            native_resolution_setting(),
             layout::scale(),
             layout::window_scale(),
             layout::fullscreen(id, exe),
             layout::vsync(),
-            { "frame_rate", Kind::Choice, "60", 0, 0, { "30", "60" },
-                "The game's frame rate: 60, or 30 as on the Vita. The game keeps its speed at 60. Loading\n"
-                "screens run at 30 only with a game built before ss-delta 0.5.0 (build it again)." },
+            { "frame_rate", Kind::Choice, "60", 0, 0, { "30", "40", "45", "60", "90", "120" },
+                "60 fps by default, 30 as on the Vita. Use 40 for 40/80/120 Hz, 45 for 90 Hz, or either\n"
+                "with VRR. Fixed 60 Hz VSync gives uneven cadence at 40/45. Use 90 or 120 with a matching\n"
+                "screen or VSync off. Loading runs at 30 with eboots built before ss-delta 0.5.0." },
             layout::filter(),
+            layout::fps_counter(),
             // off: no visible change on the shimmering ST17 ground (the owner, 2026-10-14), so its cause
             // there is something else (**hypothesis**: explicit-LOD sampling or geometry)
             layout::mipmaps(false),
+            layout::custom_textures(),
         } };
     // the settings menu changes the frame rate while the game runs: on_tick reads it every tick
     for (auto &spec : display.settings) {
         if (spec.key == "frame_rate")
             spec.live = true;
-        if (spec.key == "full_3d")
-            spec.title = "Full-resolution 3D";
     }
     IniSection game{ "game", "",
         { { "dlc", Kind::Bool, "true", 0, 0, {},
@@ -220,6 +260,14 @@ game_frontend::IniLayout ini_layout() {
     game.settings.back().title = "PS TV controls";
     game.settings.push_back(language_setting());
     game.settings.push_back(game_frontend::button_labels_setting());
+    game.settings.push_back({ "left_stick_sensitivity", Kind::Float, "1", 0.7, 2.0, {},
+        "How strongly the game responds to the gamepad's left stick. Lower values make movement less responsive.\n"
+        "1 is the default response." });
+    game.settings.back().live = true;
+    game.settings.push_back({ "right_stick_sensitivity", Kind::Float, "1", 0.7, 2.0, {},
+        "How strongly the game responds to the gamepad's right stick. Lower values slow camera turns.\n"
+        "1 is the default response." });
+    game.settings.back().live = true;
     // the Undub patch (Japanese voices, ss-delta docs/01-research.md, "Undub patch") is a rePatch mod
     game.settings.push_back(game_frontend::layout::repatch());
     // [cheats] (GitHub issue #7): switched in the settings menu while the game runs (apply_cheats)
@@ -241,6 +289,10 @@ game_frontend::IniLayout ini_layout() {
             { "one_hit_kills", Kind::Bool, "false", 0, 0, {},
                 "In quests, your attacks defeat ordinary enemies in one hit. Bosses take five: the game\n"
                 "limits a hit on a boss to a fifth of its health." },
+            { "invincible", Kind::Bool, "false", 0, 0, {},
+                "Enemies' attacks neither hurt you nor knock you down: hits pass without a stagger, so you\n"
+                "keep control. Attacks that cost health cost none either. The game's own debug switch\n"
+                "(NoDamage); switched off, hits count again at once." },
             { "max_lacrima", Kind::Bool, "false", 0, 0, {}, "Keep Lacrima at 9,999,999." },
             { "max_levels", Kind::Bool, "false", 0, 0, {},
                 "Raise the Life and Magic levels to 99, the highest. Not yet early in the story (the\n"
@@ -251,8 +303,9 @@ game_frontend::IniLayout ini_layout() {
     cheats.settings[1].title = "Unlimited offerings";
     cheats.settings[2].title = "Lasting offerings";
     cheats.settings[3].title = "One-hit kills";
-    cheats.settings[4].title = "Max Lacrima";
-    cheats.settings[5].title = "Max levels";
+    cheats.settings[4].title = "Invincible";
+    cheats.settings[5].title = "Max Lacrima";
+    cheats.settings[6].title = "Max levels";
     // Windows starts with local, so a first start doesn't raise a firewall prompt; a Steam Deck or a Mac is
     // rarely used for several copies on one machine, and with local its rooms never reached the network
 #ifdef _WIN32
@@ -290,7 +343,7 @@ game_frontend::IniLayout ini_layout() {
     return {
         "ss-delta settings. Lines starting with ; are comments; delete the ; to use a line.",
         {
-            layout::paths("PCSA00152 for the US game, PCSF00532 for the EU one", id, exe),
+            layout::paths("PCSA00152 for the US game, PCSF00532 for the EU one, PCSD00079 for the AS one", id, exe),
             display,
             layout::audio(),
             game,
@@ -314,69 +367,105 @@ game_frontend::IniLayout ini_layout() {
 // The game reads its engine settings from app0:resource/boot_config.ini, "Key<tab>Value" lines in
 // two blocks (development, then retail). Serves a copy, written to `dir`, in which each key of
 // `values` has the given value everywhere it is set; the installed file stays as it is.
-void override_boot_config(EmuEnvState &emuenv, const std::string &title_id, const fs::path &dir, const std::map<std::string, std::string> &values) {
+bool override_boot_config(EmuEnvState &emuenv, const std::string &title_id, const fs::path &dir, const std::map<std::string, std::string> &values) {
     const fs::path installed = emuenv.vita_fs_path / "ux0" / "app" / title_id / "resource" / "boot_config.ini";
     // a rePatch mod's copy, when it has one (game_frontend::apply_repatch ran before)
-    const auto modded = emuenv.io.read_overrides.find(read_override_key(installed));
-    fs::ifstream in(modded == emuenv.io.read_overrides.end() ? installed : modded->second, std::ios::binary);
+    const auto key = read_override_key(installed);
+    const auto modded = emuenv.io.read_overrides.find(key);
+    const fs::path &source = modded == emuenv.io.read_overrides.end() ? installed : modded->second;
+    fs::ifstream in(source, std::ios::binary);
     if (!in) {
-        LOG_WARN("boot_config.ini not found at {}; the game's own settings stay", installed);
-        return;
+        LOG_WARN("Cannot open boot configuration at {}", source);
+        return false;
     }
-    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     std::string out;
     std::set<std::string> found;
-    size_t pos = 0;
-    while (pos < text.size()) {
-        size_t end = text.find('\n', pos);
-        end = end == std::string::npos ? text.size() : end + 1;
-        std::string line = text.substr(pos, end - pos);
+    for (std::string line; std::getline(in, line);) {
         const auto tab = line.find('\t');
         if (tab != std::string::npos) {
             const auto it = values.find(line.substr(0, tab));
             if (it != values.end()) {
-                const bool crlf = line.ends_with("\r\n");
-                line = it->first + "\t" + it->second + (crlf ? "\r\n" : "\n");
+                const bool crlf = line.ends_with('\r');
+                line = it->first + "\t" + it->second + (crlf ? "\r" : "");
                 found.insert(it->first);
             }
         }
         out += line;
-        pos = end;
+        if (!in.eof())
+            out += '\n';
     }
-    for (const auto &[key, value] : values) {
-        if (!found.contains(key))
-            out += key + "\t" + value + "\r\n";
-        LOG_INFO("boot_config.ini: {} {}", key, value);
+    if (in.bad() || !in.eof()) {
+        LOG_WARN("Cannot read boot configuration at {}", source);
+        return false;
     }
-    fs::create_directories(dir);
+    for (const auto &[name, value] : values) {
+        if (found.contains(name))
+            continue;
+        if (!out.empty() && !out.ends_with('\n'))
+            out += "\r\n";
+        out += name + "\t" + value + "\r\n";
+    }
+
+    boost::system::error_code ec;
+    fs::create_directories(dir, ec);
+    if (ec) {
+        LOG_WARN("Cannot create boot configuration directory {}: {}", dir, ec.message());
+        return false;
+    }
     const fs::path copy = dir / "boot_config.ini";
-    fs::ofstream(copy, std::ios::binary) << out;
-    emuenv.io.read_overrides[read_override_key(installed)] = copy;
+    const fs::path pending = dir / fs::unique_path("boot_config-%%%%-%%%%.new", ec);
+    if (ec) {
+        LOG_WARN("Cannot stage boot configuration in {}: {}", dir, ec.message());
+        return false;
+    }
+    fs::ofstream file(pending, std::ios::binary | std::ios::trunc);
+    if (!file) {
+        LOG_WARN("Cannot open temporary boot configuration at {}", pending);
+        return false;
+    }
+    file << out;
+    file.close();
+    if (!file) {
+        LOG_WARN("Cannot write boot configuration to {}", pending);
+        fs::remove(pending, ec);
+        return false;
+    }
+    fs::rename(pending, copy, ec);
+    if (ec) {
+        LOG_WARN("Cannot replace boot configuration {}: {}", copy, ec.message());
+        fs::remove(pending, ec);
+        return false;
+    }
+    emuenv.io.read_overrides[key] = copy;
+    for (const auto &[name, value] : values)
+        LOG_INFO("boot_config.ini: {} {}", name, value);
+    return true;
 }
 
-// With the 3D at 960x544 (full_3d), the game samples its depth buffer through vertex shaders that
-// scale the coordinates by 720/736 and 408/416: right for the 720x408 mode, whose depth texture is
-// padded to whole 32-pixel tiles (1472x832 samples), 2% short at 960x544, which needs no padding.
-// Depth of field and haze then use the depth beside each pixel (bones in the hub blurred). Both
-// values are in the shaders' literal table, a list of {u32 register, f32 value}, as consecutive
-// entries; they are set to 1.0 there.
-void unscale_depth_uvs(SceGxmProgram &program) {
-    constexpr uint32_t x_scale = 0x3f7a6f4e; // 720 / 736
-    constexpr uint32_t y_scale = 0x3f7b13b2; // 408 / 416
-    constexpr uint32_t one = 0x3f800000;
-    uint8_t *const bytes = reinterpret_cast<uint8_t *>(&program);
-    int replaced = 0;
-    for (uint32_t i = 0; i + 12 <= program.size; i += 4) {
-        uint32_t x, y;
-        std::memcpy(&x, bytes + i, 4);
-        std::memcpy(&y, bytes + i + 8, 4);
-        if (x == x_scale && y == y_scale) {
-            std::memcpy(bytes + i, &one, 4);
-            std::memcpy(bytes + i + 8, &one, 4);
-            replaced++;
-        }
-    }
-    LOG_INFO_IF(replaced, "full_3d: depth UV scale set to 1.0 in a {} shader", program.is_vertex() ? "vertex" : "fragment");
+std::optional<int> parse_resolution_mode(std::string_view value) {
+    if (value.starts_with('+'))
+        value.remove_prefix(1);
+    if (value.empty())
+        return std::nullopt;
+    int mode = 0;
+    const auto end = value.data() + value.size();
+    const auto [ptr, ec] = std::from_chars(value.data(), end, mode);
+    if (ec != std::errc{} || ptr != end || mode < 0)
+        return std::nullopt;
+    return mode;
+}
+
+// The depth shaders scale UVs by 720/736 and 408/416 for the Vita's 32-pixel tile padding.
+// Update the two consecutive literals so effects sample the right pixel at other native sizes.
+void scale_depth_uvs(SceGxmProgram &program, ss_delta::native_resolution::Mode mode) {
+    constexpr size_t field = offsetof(SceGxmProgram, literals_offset);
+    if (program.size < field + sizeof(program.literals_offset) || program.literals_offset > program.size - field)
+        return;
+    const size_t table = field + program.literals_offset;
+    const size_t replaced = ss_delta::native_resolution::patch_literals(
+        reinterpret_cast<uint8_t *>(&program), program.size, table, program.literals_count, mode);
+    LOG_INFO_IF(replaced, "3D resolution: depth UVs set to {}/{} in a {} shader",
+        mode.uv_x(), mode.uv_y(), program.is_vertex() ? "vertex" : "fragment");
 }
 
 // The frame rate (docs/03-plan.md, 60 fps): the game paces its main loop with a frame timer
@@ -392,16 +481,8 @@ void unscale_depth_uvs(SceGxmProgram &program) {
 // loading screens at 30 fps, while the NowLoadingTask singleton (*0x81c9603c) is in state (+0xa4) 2,
 // 3 or 5 (opening, "roading_loop", "roading_end"; 0x812b58ec). After a quest it plays the loop
 // backwards (6) and rests in 4 until reset, so those stay at the set rate.
-// The frame timer's period for a rate. At 60 it is 16000 us, not 16666: the game waits out the
-// timer and then flips on the next vblank, and a host wait overshoots by up to about a millisecond,
-// so with 16666 a few frames a second just missed their vblank and took two (57-58 fps on every GPU).
-// The flip still waits for each vblank, so the game can't run faster than 60.
-static uint64_t frame_period_us(int fps) {
-    return fps == 60 ? 16000 : 1000000ull / fps;
-}
-
-// Called every frame; returns the rate it set (0: not yet).
-int update_frame_rate(EmuEnvState &emuenv, int fps, int current) {
+// Called every frame; returns the rate it set (0: not yet, -1: unexpected state, left alone).
+int update_frame_rate(EmuEnvState &emuenv, int fps) {
     auto &mem = emuenv.mem;
     const auto u32 = [&](Address a) -> uint32_t * { return is_valid_addr(mem, a) ? Ptr<uint32_t>(a).get(mem) : nullptr; };
     uint32_t *const holder = u32(0x81c957cc);
@@ -423,17 +504,23 @@ int update_frame_rate(EmuEnvState &emuenv, int fps, int current) {
         told = true;
         LOG_INFO("frame_rate: loading screens {}", loading_fixed ? "at the set rate (the recompiled eboot has the fix)" : "at 30 fps (an eboot without the loading-screen fix)");
     }
-    const int want = loading && !loading_fixed ? 30 : fps;
-    if (want == current && *period == frame_period_us(want))
-        return current;
-    if ((*period != frame_period_us(30) && *period != frame_period_us(fps)) || (*flip != 2 && *flip != 60u / fps)) {
-        LOG_WARN("frame_rate: unexpected frame timer {} us / flip threshold {}; left alone", *period, *flip);
+    const bool loading_fallback = loading && !loading_fixed;
+    int vblank_rate = emuenv.display.vblank_rate.load(std::memory_order_relaxed);
+    uint64_t current_period = *period;
+    uint32_t current_flip = *flip;
+    const auto update = ss_delta::apply_frame_pacing(fps, loading_fallback, current_period, current_flip, vblank_rate);
+    if (update.unexpected) {
+        LOG_WARN("frame_rate: unexpected frame timer {} us / flip threshold {} (target {} fps); left alone", *period, *flip, fps);
         return -1;
     }
-    *period = frame_period_us(want);
-    *flip = 60 / want;
-    LOG_INFO("frame_rate: {} fps{} (loading state {}, frame timer {} us, flip every {} vblank)", want, want != fps ? " for a loading screen" : "", state, *period, *flip);
-    return want;
+    if (!update.changed)
+        return update.rate;
+    *period = current_period;
+    *flip = current_flip;
+    emuenv.display.vblank_rate.store(vblank_rate, std::memory_order_relaxed);
+    LOG_INFO("frame_rate: {} fps{} (loading state {}, vblank {} Hz, frame timer {} us, flip every {} vblank)",
+        update.rate, update.rate != fps ? " for a loading screen" : "", state, vblank_rate, *period, *flip);
+    return update.rate;
 }
 
 // [game] skip_intro (ss-delta docs/01-research.md, "Boot logos"): the boot's health warning and
@@ -460,7 +547,7 @@ Address skip_intro_logos(EmuEnvState &emuenv, Address done) {
     const uint32_t *const state = u32(control + 0x44);
     const uint32_t *const count = u32(control + 0x48);
     const uint32_t *const list = u32(control + 0x50);
-    if (!vtable || *vtable != CONTROL_VTABLE || !state || !count || !list)
+    if (!vtable || !ss_delta::matches_class(*vtable, CONTROL_VTABLE) || !state || !count || !list)
         return done;
     if (*state != CONTROL_RUNNING)
         return *state > CONTROL_RUNNING ? control : done;
@@ -472,7 +559,7 @@ Address skip_intro_logos(EmuEnvState &emuenv, Address done) {
         if (!entry || !*entry || !is_valid_addr(mem, *entry + 0x63))
             continue;
         uint32_t *const logo = Ptr<uint32_t>(*entry).get(mem);
-        if (logo[0] != LOGO_VTABLE || logo[0x44 / 4] == LOGO_DONE)
+        if (!ss_delta::matches_class(logo[0], LOGO_VTABLE) || logo[0x44 / 4] == LOGO_DONE)
             continue;
         for (uint32_t field = 0x50; field <= 0x60; field += 4)
             logo[field / 4] = 0; // 0.0f
@@ -490,7 +577,8 @@ Address skip_intro_logos(EmuEnvState &emuenv, Address done) {
 //     int at +0xf8. Offering slots 0-5: uses left at +0x200 + 4 * slot (-1: empty slot, 9999: no
 //     limit), the uses each started the quest with at +0x218 + 4 * slot.
 //   * the save data: *0x81c98618 (the game's own pointer, set from boot). Lacrima at +0x8c, the
-//     Life and Magic levels (u16, 1-99, boot/lowchaos_growth_param.csv) at +0x17ced8 and +0x17ceda.
+//     Life and Magic levels (u16, 1-99, boot/lowchaos_growth_param.csv) at +0x17ced8 and +0x17ceda
+//     on US/EU. AS keeps the active pair at +0xeeae8 and +0xeeaea from its live save image.
 //   * how long an offering's effect lasts is data in the game's tables, as it holds them from boot,
 //     read at each cast (so a changed duration counts from the next cast):
 //     - boot/arms_param.csv for the arms and weapons an offering puts on the right arm: records of
@@ -527,6 +615,8 @@ struct CheatState {
     int apply_wait = 0; // ticks until the tables are gone over again (once a second)
     Address lasting_text = 0; // "9999" in guest memory, for the buffs' durations (kept for the session)
     std::map<Address, uint32_t> saved_durations; // durations as the game had them, while changed
+    uint32_t level_offset = 0; // relative to the live image on AS, to the save block on US/EU
+    bool no_damage_set = false; // the debug menu's NoDamage switch is on through the cheat
 };
 
 constexpr float LASTING_SECONDS = 9999.0f; // longer than any quest (the game's own limit is 60 minutes)
@@ -647,7 +737,7 @@ void apply_buff_durations(MemState &mem, CheatState &state, const std::map<uint3
     int changed = 0;
     for (Address a = first_record(mem, state, state.gimmicks); is_duration_record(mem, state, state.gimmicks, a); a += state.gimmicks.stride) {
         const auto skill = lasting_skills.find(word_at(mem, a));
-        if (skill == lasting_skills.end() || word_at(mem, a + 4) != BUFF_TYPE || word_at(mem, a + 0x1c) != STRING_CLASS)
+        if (skill == lasting_skills.end() || word_at(mem, a + 4) != BUFF_TYPE || !ss_delta::matches_class(word_at(mem, a + 0x1c), STRING_CLASS))
             continue;
         const Address field = a + 0x20, text = word_at(mem, field);
         if (!text || text == state.lasting_text || !is_valid_addr_range(mem, text, text + 16))
@@ -753,13 +843,49 @@ void apply_cheats(EmuEnvState &emuenv, const game_frontend::Values &values, Chea
     const bool offerings = values.get_bool("cheats.infinite_offerings");
     const bool one_hit = values.get_bool("cheats.one_hit_kills");
     apply_offering_durations(emuenv, values.get_bool("cheats.long_offerings"), state);
+
+    // Invincible: the game keeps its developers' debug menu, a block at *0x81c9a488 built at boot.
+    // Its Player group (from +0x68) has NoDamage at +0x8d, which the player's hit handler
+    // (0x81377452, through 0x817e78fa) checks: a hit then neither takes health nor plays the hit
+    // reaction (stagger, knock-down), and attacks that cost health cost none. Retail code never sets
+    // it, so the cheat sets it while on and clears it once when switched off.
+    const bool invincible = values.get_bool("cheats.invincible");
+    if (invincible || state.no_damage_set) {
+        constexpr Address DEBUG_HOLDER = 0x81c9a488;
+        const uint32_t *const holder = u32(DEBUG_HOLDER);
+        const Address block = holder ? *holder : 0;
+        // the block's own defaults, so a wrong pointer is not written through: the Player group's
+        // TurnLimit[Normal] (360.0 at +0x70) and MotionSpeed (1.0 at +0x88); the switch is a bool
+        const bool valid = block && is_valid_addr_range(mem, block, block + 0x100) && float_at(mem, block + 0x70) == 360.0f
+            && float_at(mem, block + 0x88) == 1.0f && Ptr<uint8_t>(block + 0x8d).get(mem)[0] <= 1;
+        if (!valid) {
+            // 0 early in the boot, before the game builds the block
+            if (invincible && block && state.logged.insert(fmt::format("no debug block {:#x}", block)).second)
+                LOG_WARN("cheats: invincible: the game's debug block isn't where expected ({:#x}); left alone", block);
+        } else {
+            uint8_t *const no_damage = Ptr<uint8_t>(block + 0x8d).get(mem);
+            if (invincible) {
+                if (*no_damage != 1) {
+                    *no_damage = 1;
+                    once("invincible", block);
+                }
+                state.no_damage_set = true;
+            } else {
+                *no_damage = 0;
+                state.no_damage_set = false;
+                state.logged.erase(fmt::format("invincible {:#x}", block));
+                LOG_INFO("cheats: invincible off ({:#x})", block);
+            }
+        }
+    }
+
     if (health || offerings || one_hit) {
         const uint32_t *const quest_holder = u32(QUEST_HOLDER);
         const uint32_t *const quest = quest_holder && *quest_holder ? u32(*quest_holder) : nullptr;
-        const uint32_t *const player_ref = quest && *quest == QUEST_VTABLE ? u32(*quest_holder + 0x18) : nullptr;
+        const uint32_t *const player_ref = quest && ss_delta::matches_class(*quest, QUEST_VTABLE) ? u32(*quest_holder + 0x18) : nullptr;
         const Address player = player_ref ? *player_ref : 0;
         const uint32_t *const vtable = player ? u32(player) : nullptr;
-        if (vtable && *vtable == PLAYER_VTABLE && is_valid_addr_range(mem, player, player + 0x400)) {
+        if (vtable && ss_delta::matches_class(*vtable, PLAYER_VTABLE) && is_valid_addr_range(mem, player, player + 0x400)) {
             uint8_t *const p = Ptr<uint8_t>(player).get(mem);
             if (health) {
                 float hp;
@@ -804,35 +930,50 @@ void apply_cheats(EmuEnvState &emuenv, const game_frontend::Values &values, Chea
     const bool lacrima = values.get_bool("cheats.max_lacrima");
     const bool levels = values.get_bool("cheats.max_levels");
     if (lacrima || levels) {
-        const uint32_t *const save_holder = u32(SAVE_HOLDER);
-        const Address save = save_holder ? *save_holder : 0;
-        if (save && is_valid_addr_range(mem, save, save + 0x17cedc)) {
-            uint8_t *const s = Ptr<uint8_t>(save).get(mem);
-            uint32_t count;
-            uint16_t life, magic;
-            std::memcpy(&count, s + 0x8c, 4);
-            std::memcpy(&life, s + 0x17ced8, 2);
-            std::memcpy(&magic, s + 0x17ceda, 2);
+        constexpr uint32_t AS_LEVEL_OFFSET = 0xeeae8;
+        if (!state.level_offset) {
+            // The frontend has loaded the eboot before its first tick.
+            const std::lock_guard lock(emuenv.kernel.export_nids_mutex);
+            state.level_offset = emuenv.kernel.module_uid_by_nid.contains(AS_EBOOT_NID) ? AS_LEVEL_OFFSET : 0x17ced8;
+        }
+        const auto &dialog = emuenv.common_dialog;
+        const std::lock_guard dialog_lock(dialog.mutex);
+        if (dialog.type == SAVEDATA_DIALOG)
+            return;
+        // On AS the image's position relative to the save block can change. The game clears its
+        // checksum when it has accepted the image, which can be after the dialog closes.
+        const bool asia = state.level_offset == AS_LEVEL_OFFSET;
+        const Address image = asia ? word_at(mem, ss_delta::SAVE_IMAGE_HOLDER) : 0;
+        const uint32_t *const checksum = image ? u32(image + ss_delta::SAVE_IMAGE_CHECKSUM) : nullptr;
+        const bool image_ready = checksum && *checksum == 0 && word_at(mem, image + 8) == ss_delta::SAVE_IMAGE_SIZE;
+        const Address save = word_at(mem, SAVE_HOLDER);
+        const Address level_base = asia ? (image_ready ? image : 0) : save;
+        uint32_t *const pair = level_base ? u32(level_base + state.level_offset) : nullptr;
+        if (uint32_t *const count = save ? u32(save + 0x8c) : nullptr) {
+            uint16_t life = 0, magic = 0;
+            if (pair) {
+                life = *pair & 0xffff;
+                magic = *pair >> 16;
+            }
             // values the game itself could hold, so a wrong pointer is not written through (at boot,
             // before a save is loaded, the block holds anything). Levels are 0 until the Right Arm's
             // levels open, early in the story.
-            const bool plausible = count <= LACRIMA_MAX && life <= LEVEL_MAX && magic <= LEVEL_MAX;
+            const bool plausible = *count <= LACRIMA_MAX && life <= LEVEL_MAX && magic <= LEVEL_MAX;
             if (!plausible) {
                 if (state.logged.insert(fmt::format("implausible {:#x}", save)).second)
-                    LOG_WARN("cheats: unexpected save data at {:#x} (Lacrima {}, levels {} / {}); left alone", save, count, life, magic);
+                    LOG_WARN("cheats: unexpected save data at {:#x} (Lacrima {}, levels {} / {}); left alone", save, *count, life, magic);
             } else {
-                if (lacrima && count != LACRIMA_MAX) {
-                    std::memcpy(s + 0x8c, &LACRIMA_MAX, 4);
+                if (lacrima && *count != LACRIMA_MAX) {
+                    *count = LACRIMA_MAX;
                     once("max Lacrima", save);
                 }
+                const bool set_levels = levels && pair;
                 // Early in the story (the journal's own chapters) these are 0 and the levels in play are in
                 // another record, at a place that depends on the save (+0x139fa8 in one); left alone then
-                if (levels && (!life || !magic) && state.logged.insert(fmt::format("no levels {:#x}", save)).second)
+                if (set_levels && (!life || !magic) && state.logged.insert(fmt::format("no levels {:#x}", save)).second)
                     LOG_INFO("cheats: max levels: this save's levels aren't at the known place yet (early in the story); left alone");
-                if (levels && life && magic && (life != LEVEL_MAX || magic != LEVEL_MAX)) {
-                    const uint16_t max = LEVEL_MAX;
-                    std::memcpy(s + 0x17ced8, &max, 2);
-                    std::memcpy(s + 0x17ceda, &max, 2);
+                if (set_levels && life && magic && (life != LEVEL_MAX || magic != LEVEL_MAX)) {
+                    *pair = (uint32_t{LEVEL_MAX} << 16) | LEVEL_MAX;
                     once("max levels", save);
                 }
             }
@@ -851,9 +992,13 @@ std::vector<game_frontend::ButtonAtlas> button_atlases() {
 }
 
 // --button-labels-test <in> <out>: the labels drawn on the one-texture GXT files in <in> (extracted
-// from the game's archives, tools/lspk.py) as PNGs in <out>, at [display] scale; [gamepad] as set
+// from the game's archives, tools/lspk.py) as PNGs in <out>, at [display] scale; [gamepad] and [keyboard]
+// as set. The labels of [game] button_labels (--set game.button_labels=keyboard, nintendo, or on Android
+// handheld), Xbox ones for playstation and auto
 int button_labels_test(game_frontend::ButtonLabels &labels, const game_frontend::Settings &settings, const fs::path &in, const fs::path &out) {
-    labels.configure("xbox", settings.gamepad, static_cast<int>(std::lround(settings.scale)));
+    const std::string set = settings.values.get("game.button_labels");
+    const std::string style = set == "playstation" || set == "auto" ? "xbox" : set;
+    labels.configure(style, settings.gamepad, static_cast<int>(std::lround(settings.scale)), {}, settings.keyboard);
     fs::create_directories(out);
     int written = 0;
     for (const auto &entry : fs::directory_iterator(in)) {
@@ -915,10 +1060,11 @@ int main(int argc, char *argv[]) {
     for (const auto &r : REGIONS)
         if (r.title_id != profile.title_id)
             profile.other_title_ids.push_back(r.title_id);
+    profile.title_languages.insert(REGION_LANGUAGES.begin(), REGION_LANGUAGES.end());
     profile.name = "Soul Sacrifice Delta";
     profile.id = "ss-delta";
     profile.ini = ini_layout();
-    profile.default_touches = { { "black_rite", 56, 494, "F", "lefttrigger" } };
+    profile.default_touches = { { "black_rite", 56, 494, "F", "lefttrigger", "Black Rite (touch)" } };
     // the lock-on is L held: on a phone's on-screen controls, a toggle holds it (the owner, 2026-11-21)
     profile.screen_latch = { SCE_CTRL_L1, "LOCK" };
     // how fast the right stick turns the camera (degrees a second, by push along one axis), measured with
@@ -938,8 +1084,9 @@ int main(int argc, char *argv[]) {
                     "  --slot <1-3>                the game's save slot for the two above (default 1)\n"
                     "  --quiet                     no message box for the two above (the result is in the log)\n"
                     "Development:\n"
-                    "  --button-labels-test <in> <out>  the Xbox button labels drawn on the textures (.gxt) in\n"
-                    "                              <in>, as PNGs in <out>; then quit\n";
+                    "  --button-labels-test <in> <out>  the Xbox button labels (others with --set\n"
+                    "                              game.button_labels=keyboard or nintendo) drawn on the textures\n"
+                    "                              (.gxt) in <in>, as PNGs in <out>; then quit\n";
 
     auto &hooks = profile.hooks;
     hooks.parse_arg = [&](game_frontend::Context &, const std::vector<std::string> &args, size_t &i) {
@@ -996,8 +1143,10 @@ int main(int argc, char *argv[]) {
         // the fog colour leaves the vertex shaders as COLOR0/COLOR1 and goes above 1 (blue haze in ST02A
         // without the clamp; grey, as on the Vita, with it)
         cfg.clamp_color_varyings = true;
-        // [game] language: the system language the game asks SceAppUtil for at boot
-        cfg.sys_lang = LANGUAGES.at(values.get("game.language"));
+        // [game] language: the system language the game asks SceAppUtil for at boot (a language
+        // pack's base language when it names one, ctx.base_language)
+        const auto lang_it = LANGUAGES.find(ctx.base_language.empty() ? values.get("game.language") : ctx.base_language);
+        cfg.sys_lang = lang_it != LANGUAGES.end() ? lang_it->second : SCE_SYSTEM_PARAM_LANG_ENGLISH_US;
         // [game] pstv_mode: the PS TV model (SceSysmem) and its pads on the external ports (SceCtrl;
         // the game reads port 0, which still takes the keyboard and the first gamepad)
         cfg.pstv_mode = values.get_bool("game.pstv_mode");
@@ -1045,18 +1194,30 @@ int main(int argc, char *argv[]) {
                 LOG_WARN("Add-ons: not unlocked, the installed game lacks them ({})", why);
         }
         // the game's own engine settings that ss-delta.ini changes
-        const bool full_3d = values.get_bool("display.full_3d");
-        std::map<std::string, std::string> boot_config{ { "ResoDown", full_3d ? "0" : "1" } };
+        const int requested_mode = ss_delta::native_resolution::setting_mode(values.get("display.full_3d"));
+        std::map<std::string, std::string> boot_config{ { "ResoDown", std::to_string(requested_mode) } };
         for (const auto &[key, value] : values.section("boot_config"))
             boot_config[key] = value;
-        override_boot_config(emuenv, profile.title_id, ctx.data_dir / "game", boot_config);
-        if (full_3d)
-            emuenv.gxm.on_program_registered = unscale_depth_uvs;
+
+        emuenv.gxm.on_program_registered = nullptr;
+        if (!override_boot_config(emuenv, profile.title_id, ctx.data_dir / "game", boot_config))
+            return;
+        const auto &configured = boot_config.at("ResoDown");
+        const auto number = parse_resolution_mode(configured);
+        if (!number) {
+            LOG_WARN("3D resolution: unrecognized ResoDown {}; depth literals left unchanged", configured);
+            return;
+        }
+        const auto mode = ss_delta::native_resolution::mode_for(*number);
+        if (*number != 1)
+            emuenv.gxm.on_program_registered = [mode](SceGxmProgram &program) { scale_depth_uvs(program, mode); };
+        LOG_INFO("3D resolution: mode {} -> {}x{}; depth padded {}x{}; global scale {}",
+            *number, mode.width, mode.height, mode.padded_width(), mode.padded_height(), settings.scale);
     };
     hooks.on_tick = [&](game_frontend::Context &ctx) {
         const int fps = ctx.settings->values.get_int("display.frame_rate");
-        if (fps != 30 && frame_rate != -1)
-            frame_rate = update_frame_rate(*ctx.emuenv, fps, frame_rate);
+        if ((fps != 30 || frame_rate != 30) && frame_rate != -1)
+            frame_rate = update_frame_rate(*ctx.emuenv, fps);
         if (ctx.settings->values.get_bool("game.skip_intro"))
             intro_skipped = skip_intro_logos(*ctx.emuenv, intro_skipped);
         apply_cheats(*ctx.emuenv, ctx.settings->values, cheats);
@@ -1065,12 +1226,14 @@ int main(int argc, char *argv[]) {
         if (ctx.settings->values.get_bool("game.sortiara_ally"))
             ss_delta::add_sortiara_ally(*ctx.emuenv, allies);
         if (renderer::TextureCache *cache = ctx.emuenv->renderer ? ctx.emuenv->renderer->get_texture_cache() : nullptr) {
-            // auto: from the first connected gamepad's own labels (it may change while the game runs)
+            // auto: the device used last, and the first connected gamepad's own labels (both may change
+            // while the game runs)
             std::string style = ctx.settings->values.get("game.button_labels");
             std::map<std::string, std::string> face;
             if (style == "auto")
-                style = game_frontend::auto_button_style(ctx.emuenv->ctrl, face);
-            const bool changed = button_labels.configure(style, ctx.settings->gamepad, static_cast<int>(std::lround(ctx.settings->scale)), face);
+                style = game_frontend::auto_button_style(ctx.emuenv->ctrl, face, ctx.last_input);
+            const bool changed = button_labels.configure(style, ctx.settings->gamepad, static_cast<int>(std::lround(ctx.settings->scale)), face,
+                    ctx.settings->keyboard);
             if (cache->texture_override.load() != &button_labels) {
                 cache->texture_override = &button_labels;
                 cache->refresh_texture_override();

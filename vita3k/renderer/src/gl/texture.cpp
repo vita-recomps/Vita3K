@@ -23,6 +23,8 @@
 
 #include <gxm/functions.h>
 
+#include <algorithm>
+
 namespace renderer::gl {
 
 using namespace texture;
@@ -279,17 +281,16 @@ void GLTextureCache::import_configure_impl(SceGxmTextureBaseFormat base_format, 
         upload_type = GL_TEXTURE_CUBE_MAP_POSITIVE_X;
 
     for (uint32_t face = 0; face < (is_cube ? 6U : 1U); face++) {
-        uint32_t mip_width = width;
-        uint32_t mip_height = height;
         for (uint32_t mip = 0; mip < mipcount; mip++) {
+            // a rectangular texture's shorter side stays at one texel to the end of the chain
+            const uint32_t mip_width = std::max<uint32_t>(width >> mip, 1);
+            const uint32_t mip_height = std::max<uint32_t>(height >> mip, 1);
             if (compressed) {
                 size_t compressed_size = renderer::texture::get_compressed_size(base_format, mip_width, mip_height);
                 glCompressedTexImage2D(upload_type, mip, internal_format, mip_width, mip_height, 0, compressed_size, nullptr);
             } else {
                 glTexImage2D(upload_type, mip, internal_format, mip_width, mip_height, 0, format, type, nullptr);
             }
-            mip_width /= 2;
-            mip_height /= 2;
         }
 
         upload_type++;

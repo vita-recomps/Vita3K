@@ -30,6 +30,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.OpenableColumns;
 import android.util.Log;
 import android.util.TypedValue;
@@ -38,14 +39,17 @@ import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.FileReader;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -77,20 +81,34 @@ public class BuildActivity extends Activity {
     private static final String KEY_STEP = "step", KEY_PARTS = "parts", KEY_ADDON = "addon";
     static final String EXTRA_ADD_ADDON = "add_addon";
     private static final int REQUEST_PICK_PART = 1, REQUEST_PICK_LICENSE = 2, REQUEST_STEP = 3,
-        REQUEST_PICK_ADDON = 4, REQUEST_PICK_ADDON_LICENSE = 5;
+        REQUEST_PICK_ADDON = 4, REQUEST_PICK_ADDON_LICENSE = 5, REQUEST_PICK_FIRMWARE = 6;
+
+    /**
+     * Firmware 3.74 as the kit's fetch-firmware.py pins it: name, size, SHA-256. A PUP the player has is
+     * known by its content, whatever its name, and copied into the firmware step's folder under that
+     * name; the step then takes it instead of downloading it (fetch-firmware.py keeps a file that has the
+     * right size and hash). The one not given still comes from Sony.
+     */
+    private static final String[][] FIRMWARE_FILES = {
+        { "PSVUPDAT.PUP", "133834240", "6ef6dc8da6db026f28647713e473486d770087a605c52a8d751bfca7478386cf" },
+        { "PSP2UPDAT.PUP", "56768512", "f372d306a7f2711125bea29aa75cbcb1eb19724e9648478fba07b8d655b37344" },
+    };
 
     private static final int PICK = 0, FIRMWARE = 1, INSTALL_FIRMWARE = 2, INSTALL_GAME = 3, CHECK = 4, DUMP = 5, BUILD = 6,
         INSTALL_ADDON = 7;
-    private static final String[] STEP_NAMES = { "", "Downloading the firmware", "Installing the firmware",
+    private static final String[] STEP_NAMES = { "", "Getting the firmware", "Installing the firmware",
         "Installing the game", "Checking the game's version", "Running the game to find its code", "Building the native code",
         "Installing the add-on" };
 
     static volatile boolean visible = false;
 
     private final Handler main = new Handler(Looper.getMainLooper());
-    private TextView partsView, stepView, errorView, logView;
+    private TextView partsView, firmwareView, stepView, hintView, errorView, logView;
+    private ProgressBar progressBar;
     private final List<View> formViews = new ArrayList<>(); // the intro and the file picking: hidden while setting up
-    private Button addButton, licenseButton, clearButton, buildButton, retryButton, playButton, startOverButton, addonButton;
+    private Button addButton, licenseButton, clearButton, firmwareButton, buildButton, retryButton, playButton, startOverButton, addonButton;
+    private volatile String importing; // the firmware file being read and checked (null: none)
+    private String firmwareReport = ""; // what the last firmware files picked turned out to be
     private ScrollView logScroll;
     private int step;
     private JSONArray parts;
@@ -154,6 +172,18 @@ public class BuildActivity extends Activity {
         }
     }
 
+    /** Advances the persisted step when BuildService finishes a step (even if BuildActivity was destroyed). */
+    static void advanceStepFromService(Context context, int completedStep) {
+        SharedPreferences prefs = context.getSharedPreferences(PREFS, MODE_PRIVATE);
+        if (prefs.getInt(KEY_STEP, PICK) != completedStep)
+            return;
+        int next = completedStep == BUILD ? PICK : completedStep + 1;
+        SharedPreferences.Editor edit = prefs.edit().putInt(KEY_STEP, next);
+        if (next == PICK)
+            edit.putString(KEY_PARTS, "[]");
+        edit.apply();
+    }
+
     // --- the screen ---------------------------------------------------------------------------
 
     @Override
@@ -190,7 +220,8 @@ public class BuildActivity extends Activity {
               + "game's last update after it if the dump lacks it (its .pkg), and add-ons (DLC) the same way, or a "
               + "rePatch mod (a .zip with its rePatch folder); add-ons and mods can also be added later, from the "
               + "app icon's long-press menu. The PS Vita firmware comes from Sony's "
-              + "servers (190 MB).\n\n"
+              + "servers (about 180 MB), or from its files if you have them (version 3.74's PSVUPDAT.PUP and PSP2UPDAT.PUP: "
+              + "Add firmware files).\n\n"
               + "Building takes about " + buildMinutes() + " minutes on a fast device and needs about 10 GB of free space (5 GB of it "
               + "only while building). Keep the device charging. Nothing leaves the device.", 15, false);
         intro.setPadding(0, dp(8), 0, dp(12));
@@ -216,6 +247,16 @@ public class BuildActivity extends Activity {
         partsView.setPadding(0, dp(8), 0, dp(8));
         column.addView(partsView);
 
+        LinearLayout firmwareRow = new LinearLayout(this);
+        firmwareRow.setOrientation(LinearLayout.HORIZONTAL);
+        firmwareRow.setGravity(Gravity.CENTER_VERTICAL);
+        firmwareButton = button("Add firmware files…", v -> pickFirmware());
+        firmwareView = text("", 15, false);
+        firmwareRow.addView(firmwareButton);
+        firmwareRow.addView(firmwareView, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        column.addView(firmwareRow);
+        formViews.add(firmwareRow);
+
         LinearLayout actions = new LinearLayout(this);
         actions.setOrientation(LinearLayout.HORIZONTAL);
         buildButton = button("Build", v -> startSetup());
@@ -240,9 +281,27 @@ public class BuildActivity extends Activity {
         actions.addView(startOverButton);
         column.addView(actions);
 
+        LinearLayout diagnostics = new LinearLayout(this);
+        diagnostics.setOrientation(LinearLayout.HORIZONTAL);
+        diagnostics.addView(button("View diagnostic report", v -> ImportDiagnostics.show(this)));
+        diagnostics.addView(button("Share diagnostic report", v -> ImportDiagnostics.share(this)));
+        column.addView(diagnostics);
+
         stepView = text("", 18, true);
         stepView.setPadding(0, dp(12), 0, dp(4));
         column.addView(stepView);
+        progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        progressBar.setIndeterminate(true);
+        progressBar.setVisibility(View.GONE);
+        LinearLayout.LayoutParams progressLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        progressLp.topMargin = dp(4);
+        progressLp.bottomMargin = dp(4);
+        column.addView(progressBar, progressLp);
+        hintView = text("", 14, false);
+        hintView.setTextColor(0xffc8c8c8);
+        hintView.setPadding(0, dp(2), 0, dp(6));
+        hintView.setVisibility(View.GONE);
+        column.addView(hintView);
         errorView = text("", 15, false);
         errorView.setTextColor(0xffff6b6b);
         column.addView(errorView);
@@ -260,6 +319,13 @@ public class BuildActivity extends Activity {
         page.setFocusable(false);
         page.addView(column);
         setContentView(page);
+        // if BuildActivity was recreated while BuildService is still running, re-attach to it so completion advances step
+        synchronized (BuildService.state) {
+            if (BuildService.state.running)
+                serviceGeneration = BuildService.state.generation;
+            if (step != PICK && BuildService.state.lines.isEmpty())
+                loadLogTail(BuildService.state.lines);
+        }
         // the app was closed during one of the front end's steps: the player goes on with Try again
         if (step == INSTALL_FIRMWARE || step == INSTALL_GAME || step == DUMP || step == INSTALL_ADDON) {
             synchronized (BuildService.state) {
@@ -333,11 +399,16 @@ public class BuildActivity extends Activity {
         boolean busy = step != PICK;
         boolean running;
         String error, serviceStep;
+        int progressDone, progressTotal;
+        long startedAtMs;
         List<String> lines;
         synchronized (BuildService.state) {
             running = BuildService.state.running;
             error = BuildService.state.error;
             serviceStep = BuildService.state.step;
+            progressDone = BuildService.state.progressDone;
+            progressTotal = BuildService.state.progressTotal;
+            startedAtMs = BuildService.state.startedAtMs;
             lines = new ArrayList<>(BuildService.state.lines);
         }
         StringBuilder list = new StringBuilder();
@@ -354,10 +425,13 @@ public class BuildActivity extends Activity {
         else
             partsView.setText(parts.length() == 0 ? "No files chosen yet." : (busy ? "From:\n" : "") + list.toString().trim());
         boolean lastIsPkg = parts.length() > 0 && parts.optJSONObject(parts.length() - 1).optString("name").toLowerCase().endsWith(".pkg");
-        addButton.setEnabled(!busy);
-        licenseButton.setEnabled(!busy && lastIsPkg);
-        clearButton.setEnabled(!busy && parts.length() > 0);
-        buildButton.setEnabled(!busy && (parts.length() > 0 || rebuild));
+        boolean idle = !busy && importing == null; // (not while a firmware file is being checked)
+        addButton.setEnabled(idle);
+        licenseButton.setEnabled(idle && lastIsPkg);
+        clearButton.setEnabled(idle && parts.length() > 0);
+        firmwareButton.setEnabled(idle);
+        buildButton.setEnabled(idle && (parts.length() > 0 || rebuild));
+        firmwareView.setText(firmwareStatus());
         // built: Play (or Build, to build again); setting up: the progress, and the files it uses (none
         // for a rebuild after an update)
         boolean built = !busy && !needsSetup(this);
@@ -374,9 +448,31 @@ public class BuildActivity extends Activity {
         if (!busy)
             stepView.setText(needsSetup(this) ? "" : notice != null ? notice : "The game is built.");
         else if (running && step == BUILD)
-            stepView.setText(serviceStep);
+            stepView.setText(serviceStep + (startedAtMs > 0 ? "  (" + formatElapsed(SystemClock.elapsedRealtime() - startedAtMs) + ")" : ""));
         else
             stepView.setText(STEP_NAMES[step] + (stopped ? ": stopped" : "…"));
+        boolean activeProgress = busy && (running || waitingForStep) && !stopped;
+        progressBar.setVisibility(activeProgress ? View.VISIBLE : View.GONE);
+        if (activeProgress) {
+            if (running && progressTotal > 0) {
+                progressBar.setIndeterminate(false);
+                progressBar.setMax(progressTotal);
+                progressBar.setProgress(Math.min(progressDone, progressTotal));
+            } else {
+                progressBar.setIndeterminate(true);
+            }
+        }
+        hintView.setVisibility(busy && !stopped ? View.VISIBLE : View.GONE);
+        if (busy && !stopped) {
+            if (step == BUILD)
+                hintView.setText("Building the native code takes about " + buildMinutes()
+                    + " minutes on a fast device (recompiling eboot alone takes a few minutes). Keep the device charging; "
+                    + "you can leave this screen and a notification will tell you when it finishes.");
+            else if (step == DUMP)
+                hintView.setText("The game opens briefly without sound to scan its code, then setup continues automatically to build the native code.");
+            else
+                hintView.setText("Setup is running. Please wait…");
+        }
         if (!busy && !needsSetup(this))
             playButton.setVisibility(View.VISIBLE);
         errorView.setText(busy && error != null ? error : "");
@@ -408,6 +504,116 @@ public class BuildActivity extends Activity {
         step = INSTALL_ADDON;
         save();
         run();
+    }
+
+    // --- the firmware from the player's own files -----------------------------------------------
+
+    private File firmwareDir() {
+        return new File(work(), "firmware");
+    }
+
+    /** Which PUPs are here already (put there by a pick, or left by an earlier download), and the last report. */
+    private String firmwareStatus() {
+        if (importing != null)
+            return "Checking " + importing + "…";
+        List<String> have = new ArrayList<>(), missing = new ArrayList<>();
+        for (String[] f : FIRMWARE_FILES) {
+            File file = new File(firmwareDir(), f[0]);
+            (file.isFile() && file.length() == Long.parseLong(f[1]) ? have : missing).add(f[0]);
+        }
+        String status = have.isEmpty() ? "The firmware will be downloaded from Sony."
+            : missing.isEmpty() ? "Firmware: " + String.join(" and ", have) + " are here, nothing to download."
+            : "Firmware: " + String.join(", ", have) + " is here; " + String.join(", ", missing) + " will be downloaded from Sony.";
+        return firmwareReport.isEmpty() ? status : firmwareReport + "\n" + status;
+    }
+
+    private void pickFirmware() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true); // both PUPs at once
+        startActivityForResult(intent, REQUEST_PICK_FIRMWARE);
+    }
+
+    /** The size the picker reports, or -1. */
+    private long documentSize(Uri uri) {
+        try (Cursor c = getContentResolver().query(uri, new String[] { OpenableColumns.SIZE }, null, null, null)) {
+            if (c != null && c.moveToFirst() && !c.isNull(0))
+                return c.getLong(0);
+        } catch (Exception e) {
+            Log.w(TAG, "size", e);
+        }
+        return -1;
+    }
+
+    /**
+     * Reads each file picked (through the picker's grant, as the dump is read), hashing it as it is copied,
+     * and keeps it under its firmware name when its size and SHA-256 are one of FIRMWARE_FILES'. On a
+     * thread of its own: the two files take a few seconds.
+     */
+    private void importFirmware(List<Uri> uris) {
+        File dir = firmwareDir();
+        new Thread(() -> {
+            List<String> report = new ArrayList<>();
+            for (Uri uri : uris) {
+                String name = displayName(uri);
+                long size = documentSize(uri);
+                boolean known = size < 0;
+                for (String[] f : FIRMWARE_FILES)
+                    known |= size == Long.parseLong(f[1]);
+                if (!known) {
+                    report.add(name + " isn't PSVUPDAT.PUP or PSP2UPDAT.PUP of firmware 3.74 (its size).");
+                    continue;
+                }
+                importing = name;
+                main.post(this::refresh);
+                File part = new File(dir, "picked.part");
+                try {
+                    if (!dir.isDirectory() && !dir.mkdirs())
+                        throw new java.io.IOException("can't create " + dir);
+                    java.security.MessageDigest sha = java.security.MessageDigest.getInstance("SHA-256");
+                    long read = 0;
+                    try (InputStream in = getContentResolver().openInputStream(uri);
+                         java.io.OutputStream out = new java.io.FileOutputStream(part)) {
+                        if (in == null)
+                            throw new java.io.IOException("no data");
+                        byte[] buffer = new byte[1 << 20];
+                        for (int n; (n = in.read(buffer)) > 0;) {
+                            sha.update(buffer, 0, n);
+                            out.write(buffer, 0, n);
+                            read += n;
+                        }
+                    }
+                    StringBuilder digest = new StringBuilder();
+                    for (byte b : sha.digest())
+                        digest.append(String.format("%02x", b));
+                    String match = null;
+                    for (String[] f : FIRMWARE_FILES)
+                        if (read == Long.parseLong(f[1]) && digest.toString().equals(f[2]))
+                            match = f[0];
+                    if (match == null) {
+                        part.delete();
+                        report.add(name + " isn't PSVUPDAT.PUP or PSP2UPDAT.PUP of firmware 3.74 (its SHA-256).");
+                        continue;
+                    }
+                    File dest = new File(dir, match);
+                    dest.delete();
+                    if (!part.renameTo(dest))
+                        throw new java.io.IOException("can't rename it to " + dest);
+                    report.add(name + ": " + match + ", checked.");
+                } catch (Exception e) {
+                    part.delete();
+                    report.add(name + " couldn't be read: " + e.getMessage());
+                    Log.w(TAG, "firmware " + name, e);
+                }
+            }
+            main.post(() -> {
+                importing = null;
+                firmwareReport = String.join("\n", report);
+                refresh();
+                buildButton.requestFocus();
+            });
+        }).start();
     }
 
     // --- picking the dump ---------------------------------------------------------------------
@@ -452,12 +658,31 @@ public class BuildActivity extends Activity {
                 save();
                 run();
             } else {
+                // the front end's own words for what failed (a licence for other content, ss-delta #25),
+                // when it left them beside its log
+                String why = stepError();
+                if (!why.isEmpty())
+                    BuildService.append(this, why);
                 synchronized (BuildService.state) {
-                    BuildService.state.error = STEP_NAMES[step] + " failed (the game's log: " + game().optString("id")
-                        + "/vita3k.log in the app's folder).";
+                    String log = "the game's log: " + game().optString("id") + "/vita3k.log in the app's folder";
+                    BuildService.state.error = why.isEmpty() ? STEP_NAMES[step] + " failed (" + log + ")."
+                        : STEP_NAMES[step] + " failed:\n" + why + "\n(More in " + log + ".)";
                 }
                 refresh();
             }
+            return;
+        }
+        if (requestCode == REQUEST_PICK_FIRMWARE) {
+            List<Uri> uris = new ArrayList<>();
+            if (resultCode == RESULT_OK && data != null) {
+                if (data.getClipData() != null)
+                    for (int i = 0; i < data.getClipData().getItemCount(); i++)
+                        uris.add(data.getClipData().getItemAt(i).getUri());
+                else if (data.getData() != null)
+                    uris.add(data.getData());
+            }
+            if (!uris.isEmpty())
+                importFirmware(uris);
             return;
         }
         boolean picked = resultCode == RESULT_OK && data != null && data.getData() != null;
@@ -558,7 +783,8 @@ public class BuildActivity extends Activity {
             service(new String[] { "check", game.getPath() });
             break;
         case DUMP:
-            frontend(new String[] { "--dump-elfs", String.valueOf(dumpSeconds()) });
+            // the first run of the game: on an Adreno, Turnip is offered before it, not only at Play (#25)
+            SetupActivity.offerDriver(this, () -> frontend(new String[] { "--dump-elfs", String.valueOf(dumpSeconds()) }));
             break;
         case BUILD:
             service(new String[] { "build", game.getPath(), work().getPath(), BuildTools.toolchain(this).getPath(), "--stamp", stamp(this) });
@@ -644,23 +870,44 @@ public class BuildActivity extends Activity {
             serviceGeneration = BuildService.state.generation + 1;
         }
         Intent intent = new Intent(this, BuildService.class).putExtra(BuildService.EXTRA_ARGS, args)
-            .putExtra(BuildService.EXTRA_TITLE, STEP_NAMES[step]);
+            .putExtra(BuildService.EXTRA_TITLE, STEP_NAMES[step])
+            .putExtra(BuildService.EXTRA_STEP, step);
         startForegroundService(intent);
     }
 
     private void frontend(String[] args) {
+        File error = stepErrorFile();
+        if (error.exists() && !error.delete())
+            Log.w(TAG, "can't clear " + error);
         BuildService.append(this, "$ front end " + String.join(" ", args));
         waitingForStep = true;
-        startActivityForResult(new Intent(this, FrontendStepActivity.class).putExtra("args", args), REQUEST_STEP);
+        startActivityForResult(new Intent(this, FrontendStepActivity.class)
+            .putExtra("args", args)
+            .putExtra(FrontendStepActivity.EXTRA_STEP_LABEL, STEP_NAMES[step]), REQUEST_STEP);
     }
 
     /** A BuildService command this screen started has ended: the next step, or the error. */
     private void onServiceProgress() {
-        boolean ended;
+        boolean ended, running;
         int code;
         synchronized (BuildService.state) {
-            ended = serviceGeneration >= 0 && BuildService.state.generation >= serviceGeneration && !BuildService.state.running;
+            running = BuildService.state.running;
+            if (serviceGeneration < 0 && running)
+                serviceGeneration = BuildService.state.generation;
+            ended = serviceGeneration >= 0 && BuildService.state.generation >= serviceGeneration && !running;
             code = BuildService.state.exitCode;
+        }
+        // sync if BuildService advanced step in SharedPreferences while this screen was away
+        int persistedStep = getSharedPreferences(PREFS, MODE_PRIVATE).getInt(KEY_STEP, PICK);
+        if (!running && persistedStep != step) {
+            step = persistedStep;
+            if (step == PICK)
+                parts = new JSONArray();
+            serviceGeneration = -1;
+            if (step != PICK && !waitingForStep)
+                run();
+            refresh();
+            return;
         }
         if (ended) {
             serviceGeneration = -1;
@@ -672,7 +919,7 @@ public class BuildActivity extends Activity {
                 if (step != PICK)
                     run();
             }
-        } else if (serviceGeneration < 0 && step != PICK && !waitingForStep && !BuildService.state.running
+        } else if (serviceGeneration < 0 && step != PICK && !waitingForStep && !running
             && BuildService.state.error == null && (step == FIRMWARE || step == CHECK || step == BUILD)) {
             // reopened while a service step had been under way (the app was closed): start it again
             run();
@@ -680,9 +927,48 @@ public class BuildActivity extends Activity {
         refresh();
     }
 
+    private static String formatElapsed(long elapsedMs) {
+        long seconds = Math.max(0, elapsedMs / 1000L);
+        long minutes = seconds / 60L;
+        long rem = seconds % 60L;
+        return minutes > 0 ? minutes + "m " + rem + "s" : rem + "s";
+    }
+
+    private void loadLogTail(List<String> target) {
+        File file = BuildService.logFile(this);
+        if (!file.isFile())
+            return;
+        try (BufferedReader in = new BufferedReader(new FileReader(file))) {
+            for (String line; (line = in.readLine()) != null;) {
+                target.add(line);
+                if (target.size() > 400)
+                    target.remove(0);
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "setup.log", e);
+        }
+    }
+
     private void play() {
         startActivity(new Intent(this, SetupActivity.class));
         finish();
+    }
+
+    /** The front end's step-error.txt (a line per part that failed), or "" when it left none. */
+    private String stepError() {
+        File file = stepErrorFile();
+        if (!file.isFile())
+            return "";
+        try (InputStream in = new FileInputStream(file)) {
+            return new String(readAll(in), StandardCharsets.UTF_8).trim();
+        } catch (Exception e) {
+            Log.w(TAG, "can't read " + file, e);
+            return "";
+        }
+    }
+
+    private File stepErrorFile() {
+        return new File(new File(gameDir(this), game().optString("id")), "step-error.txt");
     }
 
     private static byte[] readAll(InputStream in) throws java.io.IOException {

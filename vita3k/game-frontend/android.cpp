@@ -28,6 +28,7 @@
 
 #ifdef __ANDROID__
 
+#include <app/session_controller.h>
 #include <ctrl/ctrl.h>
 #include <ctrl/state.h>
 #include <emuenv/state.h>
@@ -45,6 +46,7 @@
 
 #include <jni.h>
 
+#include <atomic>
 #include <fstream>
 #include <mutex>
 #include <set>
@@ -59,6 +61,20 @@ SDL_Window *s_window = nullptr;
 // game's window exists and once the frontend leaves)
 std::mutex s_emuenv_mutex;
 EmuEnvState *s_emuenv = nullptr;
+// the running game's session, for the pause in the background (guarded by s_emuenv_mutex; null
+// outside sdl_frontend::run)
+app::AppSessionController *s_session = nullptr;
+std::atomic<bool> s_touch_editor_closed{ false };
+
+// The game pauses while the app is in the background, as behind the settings menu (the session's
+// Background reason; during Ad Hoc Play it keeps running, session_controller.cpp). Without it the
+// game went on behind the home screen with no surface to draw on, at more CPU than in front (Thor,
+// ss-delta #29).
+void pause_in_background(bool background) {
+    const std::lock_guard<std::mutex> lock(s_emuenv_mutex);
+    if (s_session && s_session->set_pause_reason(app::AppSessionPauseReason::Background, background))
+        LOG_INFO("Android: the app {} the screen", background ? "left" : "is back on");
+}
 
 // Android may kill a paused app without another word (swiped away from the recent apps): the log
 // is written on a thread of its own, so its last lines are flushed when the app leaves the screen.
@@ -66,10 +82,15 @@ EmuEnvState *s_emuenv = nullptr;
 bool SDLCALL flush_logs_on_pause(void *, SDL_Event *event) {
     switch (event->type) {
     case SDL_EVENT_WILL_ENTER_BACKGROUND:
+        pause_in_background(true);
+        [[fallthrough]];
     case SDL_EVENT_DID_ENTER_BACKGROUND:
     case SDL_EVENT_TERMINATING:
     case SDL_EVENT_LOW_MEMORY:
         spdlog::apply_all([](const std::shared_ptr<spdlog::logger> &logger) { logger->flush(); });
+        break;
+    case SDL_EVENT_DID_ENTER_FOREGROUND:
+        pause_in_background(false);
         break;
     default:
         break;
@@ -191,6 +212,47 @@ std::string android_gpu_driver(const std::string &setting) {
     return newest;
 }
 
+// Startup crash guard for custom Vulkan drivers: before renderer init, record the custom driver
+// being attempted in files/driver/.pending, and clear it once the renderer reaches the main loop.
+// If the previous launch crashed inside the driver during startup, .pending still names it: remove
+// the marker and report the driver name so the frontend falls back to the device's own driver.
+std::string android_driver_check_and_arm_startup(const std::string &driver_name) {
+    const char *internal = SDL_GetAndroidInternalStoragePath();
+    if (!internal)
+        return {};
+    boost::system::error_code ec;
+    const fs::path driver_root = fs::path(internal) / "driver";
+    const fs::path pending = driver_root / ".pending";
+    if (driver_name.empty()) {
+        fs::remove(pending, ec);
+        return {};
+    }
+    if (std::ifstream in{ fs_utils::path_to_utf8(pending) }; in) {
+        std::string previous;
+        std::getline(in, previous);
+        while (!previous.empty() && (previous.back() == '\r' || previous.back() == '\n'))
+            previous.pop_back();
+        if (previous == driver_name) {
+            fs::remove(pending, ec);
+            return driver_name;
+        }
+    }
+    fs::create_directories(driver_root, ec);
+    if (std::ofstream out{ fs_utils::path_to_utf8(pending), std::ios::trunc }; out) {
+        out << driver_name << '\n';
+        out.flush();
+    }
+    return {};
+}
+
+void android_driver_clear_startup_guard() {
+    const char *internal = SDL_GetAndroidInternalStoragePath();
+    if (!internal)
+        return;
+    boost::system::error_code ec;
+    fs::remove(fs::path(internal) / "driver" / ".pending", ec);
+}
+
 // the frontend's window exists: the soft keyboard's window, the log flush on pause
 void android_window_created(SDL_Window *window) {
     ime::set_sdl_window(window);
@@ -207,21 +269,30 @@ void android_set_emuenv(EmuEnvState *emuenv) {
     s_emuenv = emuenv;
 }
 
+// the game's session, for the pause in the background (null: it is gone)
+void android_set_session(app::AppSessionController *session) {
+    const std::lock_guard<std::mutex> lock(s_emuenv_mutex);
+    s_session = session;
+}
+
 // Calls a method of GameActivity, `call(env, activity, method)`, from the game's thread. The setup's
 // activities run this library too, without GameActivity's methods: nothing happens there.
 template <typename Call>
-void call_game_activity(const char *name, const char *signature, Call &&call) {
+bool call_game_activity(const char *name, const char *signature, Call &&call) {
     JNIEnv *env = static_cast<JNIEnv *>(SDL_GetAndroidJNIEnv());
     jobject activity = static_cast<jobject>(SDL_GetAndroidActivity()); // a local reference
     if (!env || !activity)
-        return;
+        return false;
     jclass cls = env->GetObjectClass(activity);
-    if (jmethodID method = env->GetMethodID(cls, name, signature))
+    jmethodID method = env->GetMethodID(cls, name, signature);
+    if (method)
         call(env, activity, method);
-    if (env->ExceptionCheck())
+    const bool failed = env->ExceptionCheck();
+    if (failed)
         env->ExceptionClear(); // NoSuchMethodError outside GameActivity
     env->DeleteLocalRef(cls);
     env->DeleteLocalRef(activity);
+    return method && !failed;
 }
 
 // The on-screen controls' settings ([controls]), the game's touch spots (960x544 points) they leave
@@ -256,7 +327,32 @@ void android_settings_menu_open(bool open) {
     });
 }
 
+// An Android action selected from the settings menu (e.g. "diagnostic" on the Debug page): flush the
+// async log first so the report captures the latest lines before Java reads vita3k.log
+bool android_menu_action(const std::string &action) {
+    if (action == "controls")
+        s_touch_editor_closed = false;
+    if (action == "diagnostic")
+        spdlog::apply_all([](const std::shared_ptr<spdlog::logger> &logger) { logger->flush(); });
+    return call_game_activity("onMenuAction", "(Ljava/lang/String;)V", [&](JNIEnv *env, jobject activity, jmethodID method) {
+        jstring name = env->NewStringUTF(action.c_str());
+        if (!name)
+            return;
+        env->CallVoidMethod(activity, method, name);
+        env->DeleteLocalRef(name);
+    });
+}
+
+bool android_touch_editor_closed() {
+    return s_touch_editor_closed.exchange(false);
+}
+
 } // namespace game_frontend
+
+extern "C" JNIEXPORT void JNICALL
+Java_io_github_vitarecomps_frontend_GameActivity_onTouchEditorClosed(JNIEnv *, jclass) {
+    s_touch_editor_closed = true;
+}
 
 extern "C" JNIEXPORT void JNICALL
 Java_io_github_vitarecomps_frontend_GameSurface_setSurfaceStatus(JNIEnv *, jobject, jboolean surface_present) {

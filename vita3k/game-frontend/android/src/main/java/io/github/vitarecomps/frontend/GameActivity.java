@@ -55,6 +55,8 @@ public class GameActivity extends SDLActivity implements InputManager.InputDevic
     private static final String TAG = "GameActivity";
 
     private OnScreenControls controls;
+    private TouchLayoutEditor touchEditor;
+    private static native void onTouchEditorClosed();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -68,6 +70,8 @@ public class GameActivity extends SDLActivity implements InputManager.InputDevic
 
     @Override
     protected void onDestroy() {
+        if (touchEditor != null)
+            closeTouchEditor();
         InputManager input = (InputManager) getSystemService(Context.INPUT_SERVICE);
         if (input != null)
             input.unregisterInputDeviceListener(this);
@@ -109,7 +113,43 @@ public class GameActivity extends SDLActivity implements InputManager.InputDevic
         });
     }
 
-    /** The frontend's settings menu opened or closed (game-frontend/android.cpp). */
+    /** An Android action selected from the native settings menu (game-frontend/android.cpp). */
+    public void onMenuAction(String action) {
+        if ("driver".equals(action))
+            runOnUiThread(() -> DriverImport.pick(this));
+        else if ("diagnostic".equals(action))
+            runOnUiThread(() -> ImportDiagnostics.share(this));
+        else if ("controls".equals(action))
+            runOnUiThread(this::openTouchEditor);
+    }
+
+    private void openTouchEditor() {
+        if (isFinishing() || isDestroyed() || controls == null || mLayout == null) {
+            onTouchEditorClosed();
+            return;
+        }
+        if (touchEditor == null) {
+            touchEditor = new TouchLayoutEditor(this, controls, mLayout, this::closeTouchEditor);
+            controls.beginEditing(touchEditor);
+        }
+    }
+
+    private void closeTouchEditor() {
+        touchEditor.detach();
+        touchEditor = null;
+        controls.endEditing();
+        onTouchEditorClosed();
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (touchEditor != null)
+            touchEditor.back();
+        else
+            super.onBackPressed();
+    }
+
+    /** The frontend settings menu opened or closed. */
     public void onSettingsMenu(boolean open) {
         runOnUiThread(() -> {
             if (controls != null)
@@ -120,14 +160,25 @@ public class GameActivity extends SDLActivity implements InputManager.InputDevic
     // a gamepad's buttons and sticks hide the on-screen controls
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
-        if (controls != null && event.getAction() == KeyEvent.ACTION_DOWN && fromGamepad(event.getDevice(), event.getSource()))
+        if (touchEditor != null) {
+            if (event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
+                if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled())
+                    touchEditor.back();
+                return true;
+            }
+            if (fromGamepad(event.getDevice(), event.getSource()))
+                return true;
+        }
+        if (touchEditor == null && controls != null && event.getAction() == KeyEvent.ACTION_DOWN && fromGamepad(event.getDevice(), event.getSource()))
             controls.gamepadUsed();
         return super.dispatchKeyEvent(event);
     }
 
     @Override
     public boolean dispatchGenericMotionEvent(MotionEvent event) {
-        if (controls != null && fromGamepad(event.getDevice(), event.getSource()) && stickMoved(event))
+        if (touchEditor != null && fromGamepad(event.getDevice(), event.getSource()))
+            return true;
+        if (touchEditor == null && controls != null && fromGamepad(event.getDevice(), event.getSource()) && stickMoved(event))
             controls.gamepadUsed();
         return super.dispatchGenericMotionEvent(event);
     }

@@ -25,6 +25,7 @@
 #include <util/string_utils.h>
 
 #include <SDL3/SDL_gamepad.h>
+#include <fmt/format.h>
 
 #include <algorithm>
 #include <cctype>
@@ -45,25 +46,24 @@ std::string trim(const std::string &s) {
 }
 
 std::vector<std::string> split_list(const std::string &s) {
-    std::vector<std::string> out;
-    size_t start = 0;
-    while (start <= s.size()) {
-        const auto comma = s.find(',', start);
-        const auto item = trim(s.substr(start, comma == std::string::npos ? std::string::npos : comma - start));
-        if (!item.empty())
-            out.push_back(item);
-        if (comma == std::string::npos)
-            break;
-        start = comma + 1;
-    }
-    return out;
+    return split_bindings(s);
 }
 
-// A key by its W3C code (KeyX, ArrowUp, ShiftRight ...), a single letter or digit, or the names
-// SDL uses (Up, Return, Left Shift, Keypad 1 ...)
+// the mouse buttons a binding can name (mouse_button_code), by SDL_BUTTON_*
+constexpr uint32_t MOUSE_PAGE = 0x090000;
+const std::pair<int, const char *> mouse_names[] = { { 1, "MouseLeft" }, { 3, "MouseRight" }, { 4, "MouseX1" }, { 5, "MouseX2" } };
+
+// A key by its W3C code (KeyX, ArrowUp, ShiftRight ...), a single letter or digit, the names SDL uses
+// (Up, Return, Left Shift, Keypad 1 ...), or a mouse button (MouseX1, Mouse4 ...)
 PhysicalKeyCode parse_key(const std::string &name) {
     if (const auto code = input::physical_key_from_code_name(name); code != PhysicalKeyCode::Unbound)
         return code;
+    {
+        const std::string lower = string_utils::tolower(name);
+        for (const auto &[button, mouse] : mouse_names)
+            if (lower == string_utils::tolower(mouse) || lower == "mouse" + std::to_string(button))
+                return mouse_button_code(button);
+    }
     if (name.size() == 1 && std::isalpha(static_cast<unsigned char>(name[0])))
         return input::physical_key_from_code_name(std::string("Key") + static_cast<char>(std::toupper(static_cast<unsigned char>(name[0]))));
     if (name.size() == 1 && std::isdigit(static_cast<unsigned char>(name[0])))
@@ -88,20 +88,226 @@ PhysicalKeyCode parse_key(const std::string &name) {
 }
 
 SDL_GamepadButton parse_gamepad_button(const std::string &name) {
+    return static_cast<SDL_GamepadButton>(gamepad_button_from_name(name));
+}
+
+// a gamepad button or a trigger, as [gamepad] and [touch] name them
+struct GamepadInput {
+    int button = -1; // SDL_GamepadButton
+    int axis = -1; // SDL_GamepadAxis (a trigger)
+    bool operator==(const GamepadInput &) const = default;
+};
+std::optional<GamepadInput> parse_gamepad_input(const std::string &name) {
+    const std::string lower = string_utils::tolower(trim(name));
+    if (lower == "lefttrigger")
+        return GamepadInput{ -1, SDL_GAMEPAD_AXIS_LEFT_TRIGGER };
+    if (lower == "righttrigger")
+        return GamepadInput{ -1, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER };
+    const SDL_GamepadButton button = parse_gamepad_button(lower);
+    if (button == SDL_GAMEPAD_BUTTON_INVALID)
+        return std::nullopt;
+    return GamepadInput{ button, -1 };
+}
+
+// up to two gamepad inputs from a list, a repeated one left out; an unknown name adds "<setting>:
+// unknown gamepad button" to `warnings`, a third "<setting>: only two ..."
+std::vector<GamepadInput> parse_gamepad_inputs(const std::vector<std::string> &list, const std::string &setting, std::vector<std::string> &warnings) {
+    std::vector<GamepadInput> inputs;
+    bool dropped = false;
+    for (const auto &name : list) {
+        const auto input = parse_gamepad_input(name);
+        if (!input)
+            warnings.push_back(setting + ": unknown gamepad button \"" + name + "\"");
+        else if (std::find(inputs.begin(), inputs.end(), *input) != inputs.end())
+            continue;
+        else if (inputs.size() < 2)
+            inputs.push_back(*input);
+        else
+            dropped = true;
+    }
+    if (dropped)
+        warnings.push_back(setting + ": only two gamepad buttons, the rest are ignored");
+    return inputs;
+}
+
+} // namespace
+
+const std::vector<ButtonBinding> &button_bindings() {
+    static const std::vector<ButtonBinding> bindings{
+        { "cross", "Cross", "X", "south", "" },
+        { "circle", "Circle", "C", "east", "" },
+        { "square", "Square", "Z", "west", "" },
+        { "triangle", "Triangle", "V", "north", "" },
+        { "l", "L", "Q", "leftshoulder", "" },
+        { "r", "R", "E", "rightshoulder", "" },
+        { "start", "Start", "Return", "start", "" },
+        { "select", "Select", "Right Shift", "back", "" },
+        { "up", "D-pad up", "Up", "dpup", "" },
+        { "down", "D-pad down", "Down", "dpdown", "" },
+        { "left", "D-pad left", "Left", "dpleft", "" },
+        { "right", "D-pad right", "Right", "dpright", "" },
+        { "analog_up", "Left stick up", "W", "", "Left stick" },
+        { "analog_down", "Left stick down", "S", "", "Left stick" },
+        { "analog_left", "Left stick left", "A", "", "Left stick" },
+        { "analog_right", "Left stick right", "D", "", "Left stick" },
+        { "right_analog_up", "Right stick up", "I", "", "Right stick" },
+        { "right_analog_down", "Right stick down", "K", "", "Right stick" },
+        { "right_analog_left", "Right stick left", "J", "", "Right stick" },
+        { "right_analog_right", "Right stick right", "L", "", "Right stick" },
+        // a PS TV's DualShock: the triggers always press them (ctrl.cpp, apply_controller)
+        { "l2", "L2 (PS TV)", "U", "", "LT", false },
+        { "r2", "R2 (PS TV)", "O", "", "RT", false },
+    };
+    return bindings;
+}
+
+std::string default_keyboard_lines() {
+    std::string out;
+    for (const auto &b : button_bindings())
+        if (b.in_default_file)
+            out += fmt::format("{} = {}\n", b.name, b.keys);
+    return out;
+}
+
+std::string default_gamepad_lines() {
+    std::string out;
+    for (const auto &b : button_bindings())
+        if (*b.gamepad)
+            out += fmt::format("{} = {}\n", b.name, b.gamepad);
+    return out;
+}
+
+std::vector<std::string> split_bindings(const std::string &s) {
+    std::vector<std::string> out;
+    size_t start = 0;
+    while (start <= s.size()) {
+        const auto comma = s.find(',', start);
+        const auto item = trim(s.substr(start, comma == std::string::npos ? std::string::npos : comma - start));
+        if (!item.empty())
+            out.push_back(item);
+        if (comma == std::string::npos)
+            break;
+        start = comma + 1;
+    }
+    return out;
+}
+
+PhysicalKeyCode mouse_button_code(int sdl_button) {
+    return static_cast<PhysicalKeyCode>(MOUSE_PAGE | (sdl_button & 0xff));
+}
+
+PhysicalKeyCode key_from_name(const std::string &name) {
+    return parse_key(trim(name));
+}
+
+std::string key_name(PhysicalKeyCode code) {
+    for (const auto &[button, mouse] : mouse_names)
+        if (code == mouse_button_code(button))
+            return mouse;
+    const std::string w3c(input::physical_key_code_name(code));
+    if (w3c.empty())
+        return {};
+    if (w3c.size() == 4 && w3c.starts_with("Key"))
+        return w3c.substr(3);
+    if (w3c.size() == 6 && w3c.starts_with("Digit"))
+        return w3c.substr(5);
+    if (w3c.starts_with("Arrow"))
+        return w3c.substr(5);
+    if (w3c.size() == 7 && w3c.starts_with("Numpad") && std::isdigit(static_cast<unsigned char>(w3c[6])))
+        return "Keypad " + w3c.substr(6);
+    static const std::map<std::string, std::string> names{
+        { "ShiftLeft", "Left Shift" }, { "ShiftRight", "Right Shift" }, { "ControlLeft", "Left Ctrl" },
+        { "ControlRight", "Right Ctrl" }, { "AltLeft", "Left Alt" }, { "AltRight", "Right Alt" },
+        { "NumpadEnter", "Keypad Enter" },
+    };
+    if (const auto it = names.find(w3c); it != names.end())
+        return it->second;
+    return w3c; // F1, Enter, Space, Tab, Backspace, Escape, Comma ...: the W3C code reads back as it is
+}
+
+std::string key_cap_text(PhysicalKeyCode code) {
+    static const std::map<std::string, std::string> short_forms{
+        { "Space", "SPC" }, { "Enter", "ENT" }, { "NumpadEnter", "ENT" }, { "Tab", "TAB" }, { "Backspace", "BS" },
+        { "Escape", "ESC" }, { "ShiftLeft", "SHF" }, { "ShiftRight", "SHF" }, { "ControlLeft", "CTL" },
+        { "ControlRight", "CTL" }, { "AltLeft", "ALT" }, { "AltRight", "ALT" },
+#ifdef __APPLE__
+        { "MetaLeft", "CMD" }, { "MetaRight", "CMD" },
+#else
+        { "MetaLeft", "WIN" }, { "MetaRight", "WIN" },
+#endif
+        { "CapsLock", "CAP" }, { "Insert", "INS" }, { "Delete", "DEL" }, { "Home", "HOM" },
+        { "End", "END" }, { "PageUp", "PGU" }, { "PageDown", "PGD" }, { "Comma", "," }, { "Period", "." },
+        { "Slash", "/" }, { "Backslash", "\\" }, { "Semicolon", ";" }, { "Quote", "'" }, { "BracketLeft", "[" },
+        { "BracketRight", "]" }, { "Minus", "-" }, { "Equal", "=" }, { "Backquote", "`" }, { "NumpadAdd", "+" },
+        { "NumpadSubtract", "-" }, { "NumpadMultiply", "*" }, { "NumpadDivide", "/" }, { "NumpadDecimal", "." },
+        { "ArrowUp", std::string(1, KEYCAP_UP) }, { "ArrowDown", std::string(1, KEYCAP_DOWN) },
+        { "ArrowLeft", std::string(1, KEYCAP_LEFT) }, { "ArrowRight", std::string(1, KEYCAP_RIGHT) },
+    };
+    static const std::map<int, std::string> mouse_forms{ { 1, "LMB" }, { 3, "RMB" }, { 4, "M4" }, { 5, "M5" } };
+    for (const auto &[button, text] : mouse_forms)
+        if (code == mouse_button_code(button))
+            return text;
+    const std::string w3c(input::physical_key_code_name(code));
+    if (const auto it = short_forms.find(w3c); it != short_forms.end())
+        return it->second;
+    const std::string name = key_name(code);
+    if (name.starts_with("Keypad "))
+        return name.substr(7);
+    if (name.size() <= 3)
+        return string_utils::toupper(name); // X, 1, F5, F12
+    // anything else: its first letters
+    std::string out;
+    for (const char c : name)
+        if (std::isalnum(static_cast<unsigned char>(c)) && out.size() < 3)
+            out += static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    return out;
+}
+
+int gamepad_button_from_name(const std::string &name) {
     static const std::map<std::string, SDL_GamepadButton> names{
         { "south", SDL_GAMEPAD_BUTTON_SOUTH }, { "east", SDL_GAMEPAD_BUTTON_EAST },
         { "west", SDL_GAMEPAD_BUTTON_WEST }, { "north", SDL_GAMEPAD_BUTTON_NORTH },
     };
-    const std::string lower = string_utils::tolower(name);
+    const std::string lower = string_utils::tolower(trim(name));
     if (const auto it = names.find(lower); it != names.end())
         return it->second;
     return SDL_GetGamepadButtonFromString(lower.c_str());
 }
 
-} // namespace
+std::string gamepad_button_name(int button) {
+    switch (button) {
+    case SDL_GAMEPAD_BUTTON_SOUTH: return "south";
+    case SDL_GAMEPAD_BUTTON_EAST: return "east";
+    case SDL_GAMEPAD_BUTTON_WEST: return "west";
+    case SDL_GAMEPAD_BUTTON_NORTH: return "north";
+    default: break;
+    }
+    const char *name = SDL_GetGamepadStringForButton(static_cast<SDL_GamepadButton>(button));
+    return name ? name : "";
+}
 
-void apply_bindings(Config &cfg, const std::map<std::string, std::string> &keyboard,
+std::string gamepad_display_name(const std::string &name) {
+    const std::string lower = string_utils::tolower(trim(name));
+    static const std::map<std::string, std::string> labels{
+        { "south", "A" }, { "a", "A" }, { "east", "B" }, { "b", "B" }, { "west", "X" }, { "x", "X" },
+        { "north", "Y" }, { "y", "Y" }, { "leftshoulder", "LB" }, { "rightshoulder", "RB" },
+        { "lefttrigger", "LT" }, { "righttrigger", "RT" }, { "start", "Menu" }, { "back", "View" },
+        { "guide", "Guide" }, { "leftstick", "LS click" }, { "rightstick", "RS click" }, { "dpup", "D-pad up" },
+        { "dpdown", "D-pad down" }, { "dpleft", "D-pad left" }, { "dpright", "D-pad right" }, { "misc1", "Share" },
+        { "touchpad", "Touchpad" }, { "paddle1", "Paddle 1" }, { "paddle2", "Paddle 2" }, { "paddle3", "Paddle 3" },
+        { "paddle4", "Paddle 4" },
+    };
+    if (const auto it = labels.find(lower); it != labels.end())
+        return it->second;
+    std::string out = trim(name);
+    if (!out.empty())
+        out[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(out[0])));
+    return out;
+}
+
+void apply_bindings(EmuEnvState &emuenv, const std::map<std::string, std::string> &keyboard,
     const std::map<std::string, std::string> &gamepad, std::vector<std::string> &warnings) {
+    Config &cfg = emuenv.cfg;
     struct KeyBinding {
         PhysicalKeyCode Config::*primary;
         PhysicalKeyCode Config::*alternate;
@@ -153,34 +359,83 @@ void apply_bindings(Config &cfg, const std::map<std::string, std::string> &keybo
         cfg.*(it->second.alternate) = codes.size() > 1 ? codes[1] : PhysicalKeyCode::Unbound;
     }
 
-    // Vita3K's gamepad bindings: controller_binds[slot] is the gamepad button that presses the
-    // Vita button the slot stands for
-    static const std::map<std::string, SDL_GamepadButton> slots{
-        { "cross", SDL_GAMEPAD_BUTTON_SOUTH }, { "circle", SDL_GAMEPAD_BUTTON_EAST },
-        { "square", SDL_GAMEPAD_BUTTON_WEST }, { "triangle", SDL_GAMEPAD_BUTTON_NORTH },
-        { "l", SDL_GAMEPAD_BUTTON_LEFT_SHOULDER }, { "r", SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER },
-        { "start", SDL_GAMEPAD_BUTTON_START }, { "select", SDL_GAMEPAD_BUTTON_BACK },
-        { "up", SDL_GAMEPAD_BUTTON_DPAD_UP }, { "down", SDL_GAMEPAD_BUTTON_DPAD_DOWN },
-        { "left", SDL_GAMEPAD_BUTTON_DPAD_LEFT }, { "right", SDL_GAMEPAD_BUTTON_DPAD_RIGHT },
+    // Vita3K's gamepad bindings: controller_binds[slot] is the gamepad button that presses the Vita
+    // button the slot stands for. It takes one button: a second one, and a trigger, go into the
+    // controller's extra bindings (ExtraGamepadBinding), with the Vita button's bits.
+    struct Slot {
+        SDL_GamepadButton slot;
+        uint32_t vita_button, vita_button_ext;
     };
-    for (const auto &[name, value] : gamepad) {
-        const auto it = slots.find(name);
-        if (it == slots.end()) {
-            warnings.push_back("gamepad." + name + " (no such Vita button)");
-            continue;
+    static const std::map<std::string, Slot> slots{
+        { "cross", { SDL_GAMEPAD_BUTTON_SOUTH, SCE_CTRL_CROSS, SCE_CTRL_CROSS } },
+        { "circle", { SDL_GAMEPAD_BUTTON_EAST, SCE_CTRL_CIRCLE, SCE_CTRL_CIRCLE } },
+        { "square", { SDL_GAMEPAD_BUTTON_WEST, SCE_CTRL_SQUARE, SCE_CTRL_SQUARE } },
+        { "triangle", { SDL_GAMEPAD_BUTTON_NORTH, SCE_CTRL_TRIANGLE, SCE_CTRL_TRIANGLE } },
+        { "l", { SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, SCE_CTRL_L, SCE_CTRL_L1 } },
+        { "r", { SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, SCE_CTRL_R, SCE_CTRL_R1 } },
+        { "start", { SDL_GAMEPAD_BUTTON_START, SCE_CTRL_START, SCE_CTRL_START } },
+        { "select", { SDL_GAMEPAD_BUTTON_BACK, SCE_CTRL_SELECT, SCE_CTRL_SELECT } },
+        { "up", { SDL_GAMEPAD_BUTTON_DPAD_UP, SCE_CTRL_UP, SCE_CTRL_UP } },
+        { "down", { SDL_GAMEPAD_BUTTON_DPAD_DOWN, SCE_CTRL_DOWN, SCE_CTRL_DOWN } },
+        { "left", { SDL_GAMEPAD_BUTTON_DPAD_LEFT, SCE_CTRL_LEFT, SCE_CTRL_LEFT } },
+        { "right", { SDL_GAMEPAD_BUTTON_DPAD_RIGHT, SCE_CTRL_RIGHT, SCE_CTRL_RIGHT } },
+    };
+    if (gamepad.empty())
+        return;
+    {
+        const std::lock_guard lock(emuenv.ctrl.mutex);
+        auto &binds = emuenv.ctrl.extra_gamepad_binds;
+        for (const auto &[name, value] : gamepad) {
+            const auto it = slots.find(name);
+            if (it == slots.end()) {
+                warnings.push_back("gamepad." + name + " (no such Vita button)");
+                continue;
+            }
+            const Slot &slot = it->second;
+            const auto list = split_list(value);
+            const auto inputs = parse_gamepad_inputs(list, "gamepad." + name, warnings);
+            if (inputs.empty() && !list.empty())
+                continue; // nothing usable: keep the binding rather than unbind the button
+            // the first button stays Vita3K's; everything else (an empty list: nothing) is extra
+            int first = SDL_GAMEPAD_BUTTON_INVALID;
+            std::vector<ExtraGamepadBinding> extra;
+            for (const auto &input : inputs) {
+                if (input.button >= 0 && first == SDL_GAMEPAD_BUTTON_INVALID)
+                    first = input.button;
+                else
+                    extra.push_back({ input.button, input.axis, slot.vita_button, slot.vita_button_ext });
+            }
+            if (static_cast<size_t>(slot.slot) < cfg.controller_binds.size())
+                cfg.controller_binds[slot.slot] = static_cast<short>(first);
+            std::erase_if(binds, [&](const ExtraGamepadBinding &b) { return b.vita_button == slot.vita_button && b.vita_button_ext == slot.vita_button_ext; });
+            binds.insert(binds.end(), extra.begin(), extra.end());
         }
-        const auto list = split_list(value);
-        if (list.empty())
-            continue;
-        if (list.size() > 1)
-            warnings.push_back("gamepad." + name + ": one gamepad button per Vita button, the rest are ignored");
-        const SDL_GamepadButton button = parse_gamepad_button(list[0]);
-        if (button == SDL_GAMEPAD_BUTTON_INVALID) {
-            warnings.push_back("gamepad." + name + ": unknown gamepad button \"" + list[0] + "\"");
-            continue;
-        }
-        if (static_cast<size_t>(it->second) < cfg.controller_binds.size())
-            cfg.controller_binds[it->second] = static_cast<short>(button);
+    }
+    sync_claimed_gamepad_buttons(emuenv);
+}
+
+void sync_claimed_gamepad_buttons(EmuEnvState &emuenv, const std::vector<short> &touch_buttons) {
+    static constexpr SDL_GamepadButton managed_slots[] = {
+        SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_BUTTON_EAST, SDL_GAMEPAD_BUTTON_WEST, SDL_GAMEPAD_BUTTON_NORTH,
+        SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER,
+        SDL_GAMEPAD_BUTTON_START, SDL_GAMEPAD_BUTTON_BACK,
+        SDL_GAMEPAD_BUTTON_DPAD_UP, SDL_GAMEPAD_BUTTON_DPAD_DOWN, SDL_GAMEPAD_BUTTON_DPAD_LEFT, SDL_GAMEPAD_BUTTON_DPAD_RIGHT,
+    };
+    const std::lock_guard lock(emuenv.ctrl.mutex);
+    auto &claimed = emuenv.ctrl.claimed_gamepad_buttons;
+    claimed.clear();
+    const auto &binds = emuenv.cfg.controller_binds;
+    for (const SDL_GamepadButton slot : managed_slots) {
+        if (static_cast<size_t>(slot) < binds.size() && binds[slot] >= 0)
+            claimed.push_back(binds[slot]);
+    }
+    for (const auto &extra : emuenv.ctrl.extra_gamepad_binds) {
+        if (extra.button >= 0)
+            claimed.push_back(static_cast<short>(extra.button));
+    }
+    for (const short button : touch_buttons) {
+        if (button >= 0)
+            claimed.push_back(button);
     }
 }
 
@@ -203,6 +458,17 @@ std::vector<PhysicalKeyCode> parse_keys(const std::string &list, const std::stri
 void Keyboard::key(EmuEnvState &emuenv, int scancode, bool is_pressed) {
     const auto code = key_from_scancode(scancode);
     if (input::physical_key_code_name(code).empty())
+        return;
+    if (is_pressed)
+        pressed.insert(code);
+    else
+        pressed.erase(code);
+    update(emuenv);
+}
+
+void Keyboard::mouse_button(EmuEnvState &emuenv, int sdl_button, bool is_pressed) {
+    const auto code = mouse_button_code(sdl_button);
+    if (is_pressed == pressed.contains(code))
         return;
     if (is_pressed)
         pressed.insert(code);
@@ -436,20 +702,23 @@ void Touches::configure(const std::vector<TouchBinding> &touches, std::vector<st
             else if (b.keys.size() < 2)
                 b.keys.push_back(code);
         }
-        const std::string pad = string_utils::tolower(trim(touch.gamepad));
-        if (pad == "lefttrigger")
-            b.gamepad_axis = SDL_GAMEPAD_AXIS_LEFT_TRIGGER;
-        else if (pad == "righttrigger")
-            b.gamepad_axis = SDL_GAMEPAD_AXIS_RIGHT_TRIGGER;
-        else if (!pad.empty()) {
-            const SDL_GamepadButton button = parse_gamepad_button(pad);
-            if (button == SDL_GAMEPAD_BUTTON_INVALID)
-                warnings.push_back("touch." + touch.name + "_gamepad: unknown gamepad button \"" + touch.gamepad + "\"");
+        for (const auto &input : parse_gamepad_inputs(split_list(touch.gamepad), "touch." + touch.name + "_gamepad", warnings)) {
+            if (input.button >= 0)
+                b.gamepad_buttons.push_back(input.button);
             else
-                b.gamepad_button = button;
+                b.gamepad_axes.push_back(input.axis);
         }
         bindings.push_back(std::move(b));
     }
+}
+
+std::vector<short> Touches::claimed_gamepad_buttons() const {
+    std::vector<short> buttons;
+    for (const auto &b : bindings)
+        for (const int button : b.gamepad_buttons)
+            if (button >= 0)
+                buttons.push_back(static_cast<short>(button));
+    return buttons;
 }
 
 void Touches::update(EmuEnvState &emuenv, const Keyboard &keyboard) {
@@ -467,10 +736,10 @@ void Touches::update(EmuEnvState &emuenv, const Keyboard &keyboard) {
                 SDL_Gamepad *pad = controller.controller.get();
                 if (!pad)
                     continue;
-                if (b.gamepad_button >= 0 && SDL_GetGamepadButton(pad, static_cast<SDL_GamepadButton>(b.gamepad_button)))
-                    down = true;
-                if (b.gamepad_axis >= 0 && SDL_GetGamepadAxis(pad, static_cast<SDL_GamepadAxis>(b.gamepad_axis)) > 16384)
-                    down = true;
+                for (const int button : b.gamepad_buttons)
+                    down = down || SDL_GetGamepadButton(pad, static_cast<SDL_GamepadButton>(button));
+                for (const int axis : b.gamepad_axes)
+                    down = down || SDL_GetGamepadAxis(pad, static_cast<SDL_GamepadAxis>(axis)) > 16384;
             }
             // ids that stay the same while a finger is down, apart from the mouse's (0-127)
             if (down && b.target) {

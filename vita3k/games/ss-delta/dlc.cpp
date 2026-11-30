@@ -16,6 +16,7 @@
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
 #include "dlc.h"
+#include "guest_layout.h"
 
 #include "../../game-frontend/packaged_mods.h"
 
@@ -145,7 +146,10 @@ std::optional<std::vector<std::string>> read_lines(const fs::path &app_dir, cons
 namespace {
 
 constexpr const char *SPIRITS_ID = "spirits-offerings";
-constexpr const char *SPIRITS_VERSION = "3";
+// Version 4: triggers a clean re-merge so installs damaged by v3's flat-set line stripping
+// (GitHub issue #49: missing ",投擲準備,..." continuation rows in magic_eff_pack_param_ply.csv)
+// automatically restore the stripped stock rows on next launch.
+constexpr const char *SPIRITS_VERSION = "4";
 constexpr const char *SPIRITS_ARCHIVE = "resource/data/pack/mount/retail/archive_patch3";
 
 struct SpiritTable {
@@ -373,7 +377,7 @@ bool make_spirits_package(const fs::path &app_dir, const fs::path &dir, std::str
     }
     const std::string manifest = fmt::format(
         "{{\n \"ss-delta-mod\": 1,\n \"id\": \"{}\",\n \"name\": \"The original Soul Sacrifice's Spirits' offerings\",\n"
-        " \"version\": \"{}\",\n \"titles\": [\"PCSA00152\", \"PCSF00532\"],\n \"archive\": \"{}\",\n"
+        " \"version\": \"{}\",\n \"titles\": [\"PCSA00152\", \"PCSF00532\", \"PCSD00079\"],\n \"archive\": \"{}\",\n"
         " \"tables_from\": [\"resource/data/pack/mount/retail/archive\"],\n \"append\": [{}\n ],\n"
         " \"remove_note\": \"Without the mod the game doesn't show the Spirits' offerings, and drops them from the save when it next saves.\"\n}}\n",
         SPIRITS_ID, SPIRITS_VERSION, SPIRITS_ARCHIVE, appends);
@@ -535,11 +539,11 @@ constexpr std::array<Gift, 43> GIFTS{ {
     { -1, "Spirits' Gravelshield", GiftKind::Offering, 601900, 1 },
 } };
 
-constexpr Address SAVE_BLOCK_HOLDER = 0x81c98618, SAVE_IMAGE_HOLDER = 0x81c9a160;
+constexpr Address SAVE_BLOCK_HOLDER = 0x81c98618;
 constexpr Address COSTUME_TABLE_HOLDER = 0x81c9a28c, COSTUME_COUNT = 0x81d301d0;
 constexpr Address STAMP_TABLE_HOLDER = 0x81c9a3e4, STAMP_COUNT = 0x81d329b0;
-constexpr uint32_t IMAGE_SIZE = 0xef0e0; // the save file's size, also in the image's header (+0x8)
-constexpr uint32_t IMAGE_CHECKSUM_KIND = 0x18, CHECKSUM_KIND = 0x22, IMAGE_CHECKSUM = 0x1c;
+constexpr uint32_t IMAGE_SIZE = SAVE_IMAGE_SIZE; // the save file's size, also in the image's header (+0x8)
+constexpr uint32_t IMAGE_CHECKSUM_KIND = 0x18, CHECKSUM_KIND = 0x22;
 constexpr uint32_t RECEIVED = 0xc2ec8;
 constexpr uint32_t IMAGE_DATA = 0x84; // what 0x8177e9da returns
 constexpr uint32_t IMAGE_COSTUMES = 0x522dc, IMAGE_COSTUME_ROWS = 0x300;
@@ -728,14 +732,14 @@ public:
     // save data.", the story-complete test save with gifts not yet in it, 2026-11-23).
     enum class Checksum { None, Valid, Other };
     Checksum checksum() const {
-        const uint32_t stored = read<uint32_t>(image + IMAGE_CHECKSUM);
+        const uint32_t stored = read<uint32_t>(image + SAVE_IMAGE_CHECKSUM);
         if (stored == 0)
             return Checksum::None;
         if (read<uint32_t>(image + IMAGE_CHECKSUM_KIND) != CHECKSUM_KIND)
             return Checksum::Other;
         return image_crc() == stored ? Checksum::Valid : Checksum::Other;
     }
-    void refresh_checksum() { write<uint32_t>(image + IMAGE_CHECKSUM, image_crc()); }
+    void refresh_checksum() { write<uint32_t>(image + SAVE_IMAGE_CHECKSUM, image_crc()); }
 
     bool offering_obtained(Address entry) const { return read<uint32_t>(entry + OFFERING_RANK0_FLAGS) & OFFERING_OBTAINED; }
     // 0x812f3c30 with one of rank 0, marked new
@@ -777,7 +781,7 @@ private:
         const uint8_t *p = Ptr<uint8_t>(image).get(mem);
         uint32_t crc = 0xffffffffu;
         for (uint32_t i = 0; i < IMAGE_SIZE; i++) {
-            const uint8_t byte = i - IMAGE_CHECKSUM < 4 ? 0 : p[i];
+            const uint8_t byte = i - SAVE_IMAGE_CHECKSUM < 4 ? 0 : p[i];
             crc = (crc << 8) ^ table[(crc >> 24) ^ byte];
         }
         return ~crc;
@@ -796,7 +800,7 @@ void grant_addon_gifts(EmuEnvState &emuenv, GiftState &state, bool japan) {
     const auto mapped = [&](Address a, uint32_t size) { return a && is_valid_addr_range(mem, a, a + size); };
     if (mapped(CLOD_TASK_HOLDER, 4)) {
         const Address task = *Ptr<uint32_t>(CLOD_TASK_HOLDER).get(mem);
-        if (mapped(task, CLOD_TASK_SIZE) && *Ptr<uint32_t>(task).get(mem) == CLOD_TASK_VTABLE) {
+        if (mapped(task, CLOD_TASK_SIZE) && matches_class(*Ptr<uint32_t>(task).get(mem), CLOD_TASK_VTABLE)) {
             const auto field = [&](uint32_t offset) { return Ptr<uint32_t>(task + offset).get(mem); };
             const int32_t needed = static_cast<int32_t>(*field(CLOD_NEEDED));
             if (*Ptr<uint8_t>(task + CLOD_STORE).get(mem) == 0 && *field(CLOD_SHORT_TEXT) == CLOD_SHORT_TEXT_ID && needed > 0

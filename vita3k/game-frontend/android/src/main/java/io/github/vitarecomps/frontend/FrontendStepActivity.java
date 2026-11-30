@@ -19,9 +19,21 @@ package io.github.vitarecomps.frontend;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.graphics.Typeface;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.Log;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.ViewGroup;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.RelativeLayout;
+import android.widget.TextView;
 
 import org.libsdl.app.SDLActivity;
 
@@ -37,11 +49,158 @@ import org.libsdl.app.SDLActivity;
 public class FrontendStepActivity extends GameActivity {
     private static final String TAG = "FrontendStep";
     public static final String EXTRA_EXIT_CODE = "exit_code";
+    public static final String EXTRA_STEP_LABEL = "step_label";
     // picked files up to this size (licences, a small mod) are copied into the cache, bigger ones linked
     private static final long SMALL_FILE = 16L * 1024 * 1024;
 
     // the files the player picked stay open while the step runs
     private final java.util.List<android.os.ParcelFileDescriptor> picked = new java.util.ArrayList<>();
+    private final Handler overlayHandler = new Handler(Looper.getMainLooper());
+    private Runnable countdownTick;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        attachSetupOverlay();
+    }
+
+    /**
+     * Covers SDL's surface with a setup status overlay while the step runs: on desktop, --dump-elfs
+     * uses a hidden window, whereas Android needs a visible SurfaceView for Vulkan. Without an
+     * overlay, --dump-elfs looked like the full game launching silently and quitting after 45 s
+     * (ss-delta #51), and --install-content looked like a blank black screen.
+     */
+    private void attachSetupOverlay() {
+        if (mLayout == null)
+            return;
+        String[] rawArgs = getIntent() != null ? getIntent().getStringArrayExtra("args") : null;
+        String stepLabel = getIntent() != null ? getIntent().getStringExtra(EXTRA_STEP_LABEL) : null;
+        int dumpSeconds = parseDumpSeconds(rawArgs);
+
+        String heading;
+        String detail;
+        if (dumpSeconds > 0) {
+            heading = "Setup: scanning the game's code";
+            detail = "The game runs silently in the background for about " + dumpSeconds
+                + " seconds to find its code, then setup continues automatically to build the native code.\n\n"
+                + "This is part of setup, not the full game yet. Please wait and do not close the app.";
+        } else if (hasArg(rawArgs, "--install-firmware")) {
+            heading = "Setup: installing the firmware";
+            detail = "Please wait. Setup will continue automatically.";
+        } else if (hasArg(rawArgs, "--install-content")) {
+            heading = stepLabel != null && !stepLabel.isEmpty() ? "Setup: " + stepLabel : "Setup: installing content";
+            detail = "Please wait. Setup will continue automatically.";
+        } else if (hasArg(rawArgs, "--import-save")) {
+            heading = "Importing Vita save";
+            detail = "Please wait.";
+        } else {
+            heading = stepLabel != null && !stepLabel.isEmpty() ? stepLabel : "Setup";
+            detail = "Please wait.";
+        }
+
+        int pad = Math.round(32 * getResources().getDisplayMetrics().density);
+        LinearLayout overlay = new LinearLayout(this);
+        overlay.setOrientation(LinearLayout.VERTICAL);
+        overlay.setGravity(Gravity.CENTER);
+        overlay.setPadding(pad, pad, pad, pad);
+        overlay.setBackgroundColor(0xE6141414);
+        // consume touch events so taps never reach the game or open its menus during setup
+        overlay.setClickable(true);
+        overlay.setFocusable(true);
+
+        ProgressBar spinner = new ProgressBar(this);
+        spinner.setIndeterminate(true);
+        overlay.addView(spinner);
+
+        TextView titleView = new TextView(this);
+        titleView.setText(heading);
+        titleView.setTextColor(0xFFFFFFFF);
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
+        titleView.setTypeface(Typeface.DEFAULT_BOLD);
+        titleView.setGravity(Gravity.CENTER);
+        titleView.setPadding(0, Math.round(16 * getResources().getDisplayMetrics().density), 0, 0);
+        overlay.addView(titleView);
+
+        TextView countdownView = new TextView(this);
+        countdownView.setTextColor(0xFF90CAF9);
+        countdownView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        countdownView.setTypeface(Typeface.DEFAULT_BOLD);
+        countdownView.setGravity(Gravity.CENTER);
+        countdownView.setPadding(0, Math.round(8 * getResources().getDisplayMetrics().density), 0, 0);
+        if (dumpSeconds > 0) {
+            overlay.addView(countdownView);
+            final long deadline = SystemClock.elapsedRealtime() + dumpSeconds * 1000L;
+            countdownTick = new Runnable() {
+                @Override
+                public void run() {
+                    long remaining = (deadline - SystemClock.elapsedRealtime() + 999L) / 1000L;
+                    if (remaining > 0) {
+                        countdownView.setText("About " + remaining + (remaining == 1 ? " second" : " seconds") + " left…");
+                        overlayHandler.postDelayed(this, 1000);
+                    } else {
+                        countdownView.setText("Finishing scan…");
+                    }
+                }
+            };
+            countdownTick.run();
+        }
+
+        TextView detailView = new TextView(this);
+        detailView.setText(detail);
+        detailView.setTextColor(0xFFD0D0D0);
+        detailView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        detailView.setGravity(Gravity.CENTER);
+        detailView.setPadding(0, Math.round(12 * getResources().getDisplayMetrics().density), 0, 0);
+        overlay.addView(detailView);
+
+        mLayout.addView(overlay, new RelativeLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    private static boolean hasArg(String[] args, String flag) {
+        if (args == null)
+            return false;
+        for (String arg : args)
+            if (flag.equals(arg))
+                return true;
+        return false;
+    }
+
+    private static int parseDumpSeconds(String[] args) {
+        if (args == null)
+            return 0;
+        for (int i = 0; i + 1 < args.length; i++) {
+            if ("--dump-elfs".equals(args[i])) {
+                try {
+                    return Math.max(0, (int) Math.ceil(Double.parseDouble(args[i + 1])));
+                } catch (NumberFormatException ignored) {
+                    return 45;
+                }
+            }
+        }
+        return 0;
+    }
+
+    @Override
+    public void configureOnScreenControls(boolean enabled, int size, int opacity, float[] spots, int latchButton, String latchLabel) {
+        // never show on-screen gameplay controls during setup steps
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        // ignore gamepad/back keys while a setup step runs so they cannot abort or pause it
+        return true;
+    }
+
+    @Override
+    public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        return true;
+    }
+
+    @Override
+    public void onBackPressed() {
+        // ignore Back while a setup step is running
+    }
 
     /**
      * The step's arguments, with each content:// URI (a file the player picked through Android's file
@@ -63,8 +222,16 @@ public class FrontendStepActivity extends GameActivity {
                 String name = displayName(uri);
                 int dot = name.lastIndexOf('.');
                 String extension = dot >= 0 ? name.substring(dot).toLowerCase(java.util.Locale.ROOT) : "";
-                java.io.File link = new java.io.File(getCacheDir(), "picked-" + i + extension);
-                link.delete();
+                // named as the document, so the front end's messages (step-error.txt) name what was
+                // picked; one folder per argument keeps two files of the same name apart
+                String base = (dot >= 0 ? name.substring(0, dot) : name).replaceAll("[^A-Za-z0-9._ ()\\[\\]-]", "_");
+                java.io.File dir = new java.io.File(getCacheDir(), "picked-" + i);
+                dir.mkdirs();
+                java.io.File[] old = dir.listFiles();
+                if (old != null)
+                    for (java.io.File f : old)
+                        f.delete();
+                java.io.File link = new java.io.File(dir, (base.isEmpty() ? "picked" : base) + extension);
                 long size = fd.getStatSize();
                 if (size >= 0 && size <= SMALL_FILE) {
                     // a licence: copied, as the native code reads it with a stream, which can't take
@@ -109,7 +276,14 @@ public class FrontendStepActivity extends GameActivity {
         String function = getMainFunction();
         String[] arguments = getArguments();
         Log.i(TAG, "step: " + String.join(" ", arguments));
-        int code = SDLActivity.nativeRunMain(library, function, arguments);
+        int code;
+        try {
+            code = SDLActivity.nativeRunMain(library, function, arguments);
+        } catch (RuntimeException | LinkageError error) {
+            Log.e(TAG, "Native setup launch failed", error);
+            ImportDiagnostics.note(this, "Native setup launch failed: " + Log.getStackTraceString(error));
+            code = 1;
+        }
         Log.i(TAG, "step ended with " + code);
         // set before SDL's thread calls finish(), which hands the result to the caller
         setResult(code == 0 ? Activity.RESULT_OK : Activity.RESULT_FIRST_USER + code,
@@ -118,6 +292,8 @@ public class FrontendStepActivity extends GameActivity {
 
     @Override
     protected void onDestroy() {
+        if (countdownTick != null)
+            overlayHandler.removeCallbacks(countdownTick);
         super.onDestroy();
         if (isFinishing()) {
             // the result is with the system once finish() returned; a fresh process for the next step

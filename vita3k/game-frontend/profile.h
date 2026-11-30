@@ -58,6 +58,13 @@ struct Context {
     std::string user_id; // the Vita user of this player ("00" for player 1)
     std::string window_name;
     std::vector<std::string> args; // the command line, without the executable
+    // the device the player used last (a key or mouse button, or a gamepad), for button prompts that
+    // follow it ([game] button_labels = auto)
+    InputDevice last_input = InputDevice::None;
+    // [game] language: the game's own language it runs in (a language pack's base language when
+    // the setting names a pack), and the pack's key ("" when it names one of the game's own)
+    std::string base_language;
+    std::string language_pack;
 };
 
 struct Hooks {
@@ -84,6 +91,9 @@ struct Profile {
     // the same game's title IDs in other regions: when title_id is not installed, the first of these
     // that is runs instead (--title-id <id> picks one), and title_id is set to it before any hook runs
     std::vector<std::string> other_title_ids;
+    // [game] language's own choices each region's game has: a language pack (packaged_mods.h) is
+    // offered there when its base language is one of them. A title not listed takes any of them.
+    std::map<std::string, std::vector<std::string>> title_languages;
     std::string name; // the game's name: window title, messages
     std::string id; // file names: <id>.ini, <id>/ (config, log), <id>_<date>.png screenshots
     // the settings file: its layout, from which the default file is written and the file is read
@@ -110,6 +120,9 @@ struct Profile {
     MouseCamera::DirectTurn mouse_turn;
     // Ad Hoc Play: --player 2-4 run more copies with their own Vita user, config and log
     bool multiplayer = false;
+    // when [display] mipmaps is on, also complete partial mip chains, clamp negative LOD bias to 0
+    // and use trilinear mip filtering (for games with truncated mip chains and negative LOD bias)
+    bool smooth_mip_sampling = false;
     // the executable has an icon resource with id 101 (its .rc); the window then uses it
     bool icon_resource = false;
     // the game's own command-line options (hooks.parse_arg), for --help: lines as in its usage list

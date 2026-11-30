@@ -29,9 +29,11 @@
 #include <util/log.h>
 #include <util/vector_utils.h>
 
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <future>
 #include <map>
 #include <mutex>
 #include <set>
@@ -1219,13 +1221,12 @@ std::optional<TextureLookupResult> VKSurfaceCache::retrieve_depth_stencil_as_tex
     uint32_t surface_address = 0;
     DepthStencilSurfaceCacheInfo *found_info = nullptr;
 
-    // a tiled surface occupies whole 32-row tiles, so a texture over it may cover more rows than the
-    // surface's own height (Soul Sacrifice Delta samples its 1440x816 MSAA depth as a 1472x832 texture)
-    const auto surface_rows_allocated = [](const DepthStencilSurfaceCacheInfo *info) -> uint32_t {
+    // A tiled texture view can include padding beyond the surface's rendered height.
+    const auto surface_rows_allocated = [](const DepthStencilSurfaceCacheInfo *info, uint32_t tile_rows) -> uint32_t {
         if (info->memory_height <= 0)
             return 0;
         const uint32_t rows = static_cast<uint32_t>(info->memory_height);
-        return (info->tiling == SurfaceTiling::Tiled) ? align(rows, 32u) : rows;
+        return (info->tiling == SurfaceTiling::Tiled) ? align(rows, tile_rows) : rows;
     };
 
     if (can_be_depth) {
@@ -1234,9 +1235,18 @@ std::optional<TextureLookupResult> VKSurfaceCache::retrieve_depth_stencil_as_tex
         if (it != depth_address_lookup.begin()) {
             --it;
 
-            uint32_t surface_bytes = it->second->total_bytes;
-            if (it->second->memory_height > 0)
-                surface_bytes = (surface_bytes / static_cast<uint32_t>(it->second->memory_height)) * surface_rows_allocated(it->second);
+            const auto *info = it->second;
+            uint32_t surface_bytes = info->total_bytes;
+            if (info->memory_height > 0) {
+                // A full depth view can be rounded to 32 pixel rows before MSAA expands
+                // them into sample rows. SS Delta's 480x272 mode reads its 960x544
+                // depth at the same address as a 960x576 X8U24 texture.
+                const bool full_multisample_view = address == it->first
+                    && info->multisample_mode != SCE_GXM_MULTISAMPLE_NONE
+                    && base_format == SCE_GXM_TEXTURE_BASE_FORMAT_X8U24;
+                const uint32_t tile_rows = full_multisample_view ? 64u : 32u;
+                surface_bytes = (surface_bytes / static_cast<uint32_t>(info->memory_height)) * surface_rows_allocated(info, tile_rows);
+            }
 
             // the texture must be contained entirely in the depth surface
             if (address + total_bytes <= it->first + surface_bytes) {
@@ -1253,7 +1263,7 @@ std::optional<TextureLookupResult> VKSurfaceCache::retrieve_depth_stencil_as_tex
 
             // note: we don't support sampling the stencil from a D24S8 depth-stencil
             // so we can assume any stencil uses only 1 byte per sample
-            uint32_t surface_bytes = it->second->stride_samples * surface_rows_allocated(it->second) * 1;
+            uint32_t surface_bytes = it->second->stride_samples * surface_rows_allocated(it->second, 32u) * 1;
 
             // the texture must be contained entirely in the stencil surface
             if (address + total_bytes <= it->first + surface_bytes) {
@@ -1531,37 +1541,37 @@ bool VKSurfaceCache::check_for_surface(MemState &mem, Address source_address, Ca
     if (!state.features.enable_memory_mapping || state.disable_surface_sync)
         return false;
 
-    if (vector_utils::find_index(cpu_surfaces_changed, source_address) != -1) {
-        // there is a transfer operation pending on this surface, just add the callback after and we are done
-        state.request_queue.push(CallbackRequest{ new CallbackRequestFunction(std::move(callback)) });
+    if (vector_utils::find_index(cpu_surfaces_changed, source_address) == -1) {
+        auto it = color_address_lookup.find(source_address);
+        if (it == color_address_lookup.end())
+            return false;
 
-        if (target_address)
-            cpu_surfaces_changed.push_back(target_address);
+        auto &surface = *it->second;
+        const auto &context = *static_cast<VKContext *>(state.context);
+        // An older surface may have been invalidated since its last draw.
+        if (surface.last_frame_rendered + MAX_FRAMES_RENDERING <= context.frame_timestamp)
+            return false;
+
+        if (!*surface.need_surface_sync) {
+            // The CPU reads the image, so the copy has to reach guest RAM.
+            surface.gpu_read_sync_only = false;
+            submit_immediate_surface_sync(surface);
+        }
+    }
+
+    // The next render command can upload the transfer destination as a texture.
+    // Finish the readback and the CPU copy before that command reads guest RAM.
+    auto transfer = std::make_shared<std::packaged_task<void()>>(std::move(callback));
+    auto finished = transfer->get_future();
+    auto run = std::make_shared<CallbackRequestFunction>([transfer] { (*transfer)(); });
+    if (!state.request_queue.push(CallbackRequest{ std::move(run), true }))
         return true;
+
+    while (finished.wait_for(std::chrono::milliseconds(100)) != std::future_status::ready) {
+        if (state.request_queue.is_aborted())
+            return true;
     }
-
-    // for now, only look if the address matches exactly a color surface
-    auto it = color_address_lookup.find(source_address);
-    if (it == color_address_lookup.end())
-        return false;
-
-    auto &surface = *it->second;
-    VKContext &context = *static_cast<VKContext *>(state.context);
-    // if the frame is already rendered skip
-    // Note: that's not the best behavior but it should be fine
-    // also it prevents invalidated surfaces from causing issues
-    if (surface.last_frame_rendered + MAX_FRAMES_RENDERING <= context.frame_timestamp)
-        return false;
-
-    // we found something
-    if (!*surface.need_surface_sync) {
-        // the CPU reads it: guest RAM gets the image too
-        surface.gpu_read_sync_only = false;
-        submit_immediate_surface_sync(surface);
-    }
-
-    // now push the callback
-    state.request_queue.push(CallbackRequest{ new CallbackRequestFunction(std::move(callback)) });
+    finished.get();
 
     if (target_address)
         cpu_surfaces_changed.push_back(target_address);
@@ -1640,7 +1650,20 @@ void VKSurfaceCache::submit_immediate_surface_sync(ColorSurfaceCacheInfo &surfac
         std::lock_guard<std::mutex> lock(state.multithread_pool_mutex);
         state.device.freeCommandBuffers(state.multithread_command_pool, surface_cmd);
     };
-    state.request_queue.push(CallbackRequest{ new CallbackRequestFunction(std::move(vk_callback)) });
+    state.request_queue.push(CallbackRequest{ std::make_shared<CallbackRequestFunction>(std::move(vk_callback)) });
+
+    // double-buffer: the copy above went to the GPU's buffer; guest RAM gets it here, once the fence
+    // above has passed, as the end of a scene does (VKContext::submit_command_buffer). Without it a
+    // surface rendered once and read after (Phantasy Star Nova's player textures, sampled from guest
+    // RAM as compressed textures) never reaches guest RAM
+    if (returned_info && returned_info->need_buffer_sync && state.mapping_method == MappingMethod::DoubleBuffer) {
+        const vkutil::Buffer *readback = returned_info->readback_buffer.get();
+        const uint32_t size = static_cast<uint32_t>(returned_info->total_bytes);
+        if (readback && readback->mapped_data && readback->size >= size)
+            state.request_queue.push(BufferSyncRequest{ returned_info->data.address(), size, static_cast<const uint8_t *>(readback->mapped_data) });
+        else
+            state.request_queue.push(BufferSyncRequest{ returned_info->data.address(), size });
+    }
 
     if (returned_info)
         state.request_queue.push(PostSurfaceSyncRequest{ returned_info });

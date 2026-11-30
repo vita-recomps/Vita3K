@@ -15,6 +15,7 @@
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
+#include <util/crash_summary.h>
 #include <util/log.h>
 
 #ifdef _WIN32
@@ -25,6 +26,7 @@
 #endif
 
 #include <csignal>
+#include <cstdio>
 #include <spdlog/async.h>
 #include <spdlog/sinks/basic_file_sink.h>
 #include <spdlog/sinks/dup_filter_sink.h>
@@ -50,6 +52,7 @@ static std::once_flag s_async_logging_once;
 
 static std::function<void(std::string, int)> s_log_callback;
 static std::mutex s_log_callback_mutex;
+static char s_terminate_reason[256]{};
 
 static void register_log_exception_handler();
 static void rebuild_default_logger();
@@ -127,11 +130,14 @@ ExitCode init(const Root &root_paths, bool use_stdout) {
             if (eptr) {
                 std::rethrow_exception(eptr);
             } else {
+                std::snprintf(s_terminate_reason, sizeof(s_terminate_reason), "Unhandled std::terminate()");
                 LOG_CRITICAL("Unhandled 'std::terminate()' call");
             }
         } catch (const std::exception &e) {
+            std::snprintf(s_terminate_reason, sizeof(s_terminate_reason), "Unhandled C++ exception: %.220s", e.what());
             LOG_CRITICAL("Unhandled C++ exception. {}", e.what());
         } catch (...) {
+            std::snprintf(s_terminate_reason, sizeof(s_terminate_reason), "Unhandled C++ exception: UNKNOWN");
             LOG_CRITICAL("Unhandled C++ exception. UNKNOWN");
         }
         flush();
@@ -186,7 +192,7 @@ void rebuild_default_logger() {
 // Unwinding uses the OS unwind tables, which works without DbgHelp.
 static bool stack_to_stderr = false;
 
-static void log_stack_trace(const CONTEXT *ctx) noexcept {
+static void log_stack_trace(const CONTEXT *ctx, char *summary_frames = nullptr, size_t summary_frames_size = 0, int max_summary_frames = 16) noexcept {
     const HANDLE process = GetCurrentProcess();
     static bool sym_ready = false;
     if (!sym_ready) {
@@ -196,6 +202,10 @@ static void log_stack_trace(const CONTEXT *ctx) noexcept {
         if (sym_ready)
             SymRefreshModuleList(process);
     }
+
+    if (summary_frames && summary_frames_size > 0)
+        summary_frames[0] = '\0';
+    size_t summary_len = 0;
 
     CONTEXT context = *ctx;
     alignas(SYMBOL_INFO) char symbol_buffer[sizeof(SYMBOL_INFO) + MAX_SYM_NAME]{};
@@ -211,6 +221,9 @@ static void log_stack_trace(const CONTEXT *ctx) noexcept {
         const char *module_short = strrchr(module_name, '\\');
         module_short = module_short ? module_short + 1 : module_name;
         const DWORD64 offset = pc - reinterpret_cast<DWORD64>(module);
+
+        if (summary_frames && i < max_summary_frames)
+            append_crash_frame(summary_frames, summary_frames_size, summary_len, i, module_short, offset);
 
         symbol->SizeOfStruct = sizeof(SYMBOL_INFO);
         symbol->MaxNameLen = MAX_SYM_NAME;
@@ -247,51 +260,81 @@ static void log_stack_trace(const CONTEXT *ctx) noexcept {
 
 static LONG WINAPI exception_handler(PEXCEPTION_POINTERS pExp) noexcept {
     const unsigned ec = pExp->ExceptionRecord->ExceptionCode;
+    char reason[160]{};
+    char top_frames[640]{};
+    char summary[840]{};
+    bool unwind_stack = false;
     switch (ec) {
-    case EXCEPTION_ACCESS_VIOLATION:
+    case EXCEPTION_ACCESS_VIOLATION: {
         LOG_CRITICAL("Exception EXCEPTION_ACCESS_VIOLATION ({}). ", log_hex(ec));
-        switch (pExp->ExceptionRecord->ExceptionInformation[0]) {
+        const auto op = pExp->ExceptionRecord->ExceptionInformation[0];
+        const auto addr = static_cast<unsigned long long>(pExp->ExceptionRecord->ExceptionInformation[1]);
+        switch (op) {
         case 0:
-            LOG_CRITICAL("Read violation at address {}.", log_hex(pExp->ExceptionRecord->ExceptionInformation[1]));
+            LOG_CRITICAL("Read violation at address {}.", log_hex(addr));
+            std::snprintf(reason, sizeof(reason), "ACCESS_VIOLATION read 0x%llx", addr);
             break;
         case 1:
-            LOG_CRITICAL("Write violation at address {}.", log_hex(pExp->ExceptionRecord->ExceptionInformation[1]));
+            LOG_CRITICAL("Write violation at address {}.", log_hex(addr));
+            std::snprintf(reason, sizeof(reason), "ACCESS_VIOLATION write 0x%llx", addr);
             break;
         case 8:
-            LOG_CRITICAL("DEP violation at address {}.", log_hex(pExp->ExceptionRecord->ExceptionInformation[1]));
+            LOG_CRITICAL("DEP violation at address {}.", log_hex(addr));
+            std::snprintf(reason, sizeof(reason), "ACCESS_VIOLATION dep 0x%llx", addr);
             break;
         default:
+            std::snprintf(reason, sizeof(reason), "ACCESS_VIOLATION op=%llu 0x%llx", static_cast<unsigned long long>(op), addr);
             break;
         }
-        log_stack_trace(pExp->ContextRecord);
+        unwind_stack = true;
         break;
+    }
     case EXCEPTION_ARRAY_BOUNDS_EXCEEDED:
         LOG_CRITICAL("Exception EXCEPTION_ARRAY_BOUNDS_EXCEEDED ({}). ", log_hex(ec));
+        std::snprintf(reason, sizeof(reason), "ARRAY_BOUNDS_EXCEEDED");
+        unwind_stack = true;
         break;
     case EXCEPTION_DATATYPE_MISALIGNMENT:
         LOG_CRITICAL("Exception EXCEPTION_DATATYPE_MISALIGNMENT ({}). ", log_hex(ec));
+        std::snprintf(reason, sizeof(reason), "DATATYPE_MISALIGNMENT");
+        unwind_stack = true;
         break;
     case EXCEPTION_FLT_DIVIDE_BY_ZERO:
         LOG_CRITICAL("Exception EXCEPTION_FLT_DIVIDE_BY_ZERO ({}). ", log_hex(ec));
+        std::snprintf(reason, sizeof(reason), "FLT_DIVIDE_BY_ZERO");
+        unwind_stack = true;
         break;
     case EXCEPTION_ILLEGAL_INSTRUCTION:
         LOG_CRITICAL("Exception EXCEPTION_ILLEGAL_INSTRUCTION ({}). ", log_hex(ec));
+        std::snprintf(reason, sizeof(reason), "ILLEGAL_INSTRUCTION");
+        unwind_stack = true;
         break;
     case EXCEPTION_IN_PAGE_ERROR:
         LOG_CRITICAL("Exception EXCEPTION_IN_PAGE_ERROR ({}). ", log_hex(ec));
+        std::snprintf(reason, sizeof(reason), "IN_PAGE_ERROR");
+        unwind_stack = true;
         break;
     case EXCEPTION_INT_DIVIDE_BY_ZERO:
         LOG_CRITICAL("Exception EXCEPTION_INT_DIVIDE_BY_ZERO ({}). ", log_hex(ec));
+        std::snprintf(reason, sizeof(reason), "INT_DIVIDE_BY_ZERO");
+        unwind_stack = true;
         break;
     case EXCEPTION_PRIV_INSTRUCTION:
         LOG_CRITICAL("Exception EXCEPTION_PRIV_INSTRUCTION ({}). ", log_hex(ec));
+        std::snprintf(reason, sizeof(reason), "PRIV_INSTRUCTION");
+        unwind_stack = true;
         break;
     case EXCEPTION_STACK_OVERFLOW:
         LOG_CRITICAL("Exception EXCEPTION_STACK_OVERFLOW ({}). ", log_hex(ec));
+        std::snprintf(reason, sizeof(reason), "STACK_OVERFLOW");
         break;
     default:
         return EXCEPTION_CONTINUE_SEARCH;
     }
+    if (unwind_stack)
+        log_stack_trace(pExp->ContextRecord, top_frames, sizeof(top_frames), 16);
+    format_crash_summary(summary, sizeof(summary), reason, top_frames);
+    LOG_CRITICAL("{}", summary);
     flush();
     return EXCEPTION_CONTINUE_SEARCH;
 }
@@ -303,7 +346,14 @@ static void abort_handler(int) {
     LOG_CRITICAL("abort() called");
     fprintf(stderr, "abort() called\n");
     stack_to_stderr = true; // the asynchronous log may not get written before the process ends
-    log_stack_trace(&context);
+    char top_frames[640]{};
+    char summary[960]{};
+    log_stack_trace(&context, top_frames, sizeof(top_frames), 16);
+    const char *reason = s_terminate_reason[0] ? s_terminate_reason : "abort()";
+    format_crash_summary(summary, sizeof(summary), reason, top_frames);
+    LOG_CRITICAL("{}", summary);
+    fprintf(stderr, "%s\n", summary);
+    fflush(stderr);
     flush();
 }
 

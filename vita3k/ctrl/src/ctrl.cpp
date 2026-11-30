@@ -166,6 +166,8 @@ void refresh_controllers(CtrlState &state, EmuEnvState &emuenv) {
 //   textsubmit                    the frontend presses Enter on that dialog
 //   mouse <dx> <dy>               relative mouse motion (mouse counts), as if the frontend's captured
 //                                 mouse moved (its mouse camera turns it into the right stick)
+//   gamepad <input> ... | none    the frontend holds exactly these on a virtual gamepad of SDL's (SDL's
+//                                 names: south, dpup, leftshoulder, lefttrigger ...), as a real one
 // Buttons: cross circle square triangle up down left right l r l2 r2 l3 r3 start select.
 // Nothing goes through the window, so automated runs never need keyboard focus.
 static uint32_t parse_injected_button(const std::string &name) {
@@ -260,6 +262,18 @@ static void apply_injected_command(CtrlState &state, const std::string &line) {
         }
         std::lock_guard<std::mutex> guard(state.mutex);
         state.injected_texts.push_back(std::move(text));
+    } else if (command == "key") {
+        std::string name;
+        std::getline(words >> std::ws, name);
+        std::lock_guard<std::mutex> guard(state.mutex);
+        state.injected_keys.push_back(std::move(name));
+    } else if (command == "gamepad") {
+        std::vector<std::string> names;
+        for (std::string name; words >> name;)
+            if (name != "none")
+                names.push_back(name);
+        std::lock_guard<std::mutex> guard(state.mutex);
+        state.injected_gamepad = std::move(names);
     } else if (command == "textsubmit") {
         std::lock_guard<std::mutex> guard(state.mutex);
         state.injected_text_submit = true;
@@ -377,6 +391,15 @@ static void apply_keyboard(uint32_t *buttons, float axes[4], bool ext, EmuEnvSta
     axes[3] += kb.axes[3];
 }
 
+// The caller holds ctrl.mutex, as for the ordinary and alternate bindings.
+static SDL_GamepadButton implicit_controller_button(const EmuEnvState &emuenv, SDL_GamepadButton slot) {
+    const short button = emuenv.cfg.controller_binds[slot];
+    const auto &claimed = emuenv.ctrl.claimed_gamepad_buttons;
+    return std::find(claimed.begin(), claimed.end(), button) == claimed.end()
+        ? static_cast<SDL_GamepadButton>(button)
+        : SDL_GAMEPAD_BUTTON_INVALID;
+}
+
 static std::array<ControllerBinding, 13> get_controller_bindings(EmuEnvState &emuenv) {
     return { {
         { static_cast<SDL_GamepadButton>(emuenv.cfg.controller_binds[SDL_GAMEPAD_BUTTON_BACK]), SCE_CTRL_SELECT },
@@ -391,15 +414,15 @@ static std::array<ControllerBinding, 13> get_controller_bindings(EmuEnvState &em
         { static_cast<SDL_GamepadButton>(emuenv.cfg.controller_binds[SDL_GAMEPAD_BUTTON_EAST]), SCE_CTRL_CIRCLE },
         { static_cast<SDL_GamepadButton>(emuenv.cfg.controller_binds[SDL_GAMEPAD_BUTTON_SOUTH]), SCE_CTRL_CROSS },
         { static_cast<SDL_GamepadButton>(emuenv.cfg.controller_binds[SDL_GAMEPAD_BUTTON_WEST]), SCE_CTRL_SQUARE },
-        { static_cast<SDL_GamepadButton>(emuenv.cfg.controller_binds[SDL_GAMEPAD_BUTTON_GUIDE]), SCE_CTRL_PSBUTTON },
+        { implicit_controller_button(emuenv, SDL_GAMEPAD_BUTTON_GUIDE), SCE_CTRL_PSBUTTON },
     } };
 }
 
 std::array<ControllerBinding, 15> get_controller_bindings_ext(EmuEnvState &emuenv) {
     return { {
         { static_cast<SDL_GamepadButton>(emuenv.cfg.controller_binds[SDL_GAMEPAD_BUTTON_BACK]), SCE_CTRL_SELECT },
-        { static_cast<SDL_GamepadButton>(emuenv.cfg.controller_binds[SDL_GAMEPAD_BUTTON_LEFT_STICK]), SCE_CTRL_L3 },
-        { static_cast<SDL_GamepadButton>(emuenv.cfg.controller_binds[SDL_GAMEPAD_BUTTON_RIGHT_STICK]), SCE_CTRL_R3 },
+        { implicit_controller_button(emuenv, SDL_GAMEPAD_BUTTON_LEFT_STICK), SCE_CTRL_L3 },
+        { implicit_controller_button(emuenv, SDL_GAMEPAD_BUTTON_RIGHT_STICK), SCE_CTRL_R3 },
         { static_cast<SDL_GamepadButton>(emuenv.cfg.controller_binds[SDL_GAMEPAD_BUTTON_START]), SCE_CTRL_START },
         { static_cast<SDL_GamepadButton>(emuenv.cfg.controller_binds[SDL_GAMEPAD_BUTTON_DPAD_UP]), SCE_CTRL_UP },
         { static_cast<SDL_GamepadButton>(emuenv.cfg.controller_binds[SDL_GAMEPAD_BUTTON_DPAD_RIGHT]), SCE_CTRL_RIGHT },
@@ -411,7 +434,7 @@ std::array<ControllerBinding, 15> get_controller_bindings_ext(EmuEnvState &emuen
         { static_cast<SDL_GamepadButton>(emuenv.cfg.controller_binds[SDL_GAMEPAD_BUTTON_EAST]), SCE_CTRL_CIRCLE },
         { static_cast<SDL_GamepadButton>(emuenv.cfg.controller_binds[SDL_GAMEPAD_BUTTON_SOUTH]), SCE_CTRL_CROSS },
         { static_cast<SDL_GamepadButton>(emuenv.cfg.controller_binds[SDL_GAMEPAD_BUTTON_WEST]), SCE_CTRL_SQUARE },
-        { static_cast<SDL_GamepadButton>(emuenv.cfg.controller_binds[SDL_GAMEPAD_BUTTON_GUIDE]), SCE_CTRL_PSBUTTON },
+        { implicit_controller_button(emuenv, SDL_GAMEPAD_BUTTON_GUIDE), SCE_CTRL_PSBUTTON },
     } };
 }
 
@@ -457,12 +480,21 @@ static void apply_controller(EmuEnvState &emuenv, uint32_t *buttons, float axes[
             }
         }
     }
+    // a front end's second inputs (a second button, a trigger) for Vita buttons; the caller holds the mutex
+    for (const auto &extra : emuenv.ctrl.extra_gamepad_binds) {
+        const bool down = (extra.button >= 0 && SDL_GetGamepadButton(controller, static_cast<SDL_GamepadButton>(extra.button)))
+            || (extra.axis >= 0 && SDL_GetGamepadAxis(controller, static_cast<SDL_GamepadAxis>(extra.axis)) > 0x3FFF);
+        if (down)
+            *buttons |= ext ? extra.vita_button_ext : extra.vita_button;
+    }
 
     auto &analog_multiplier = emuenv.cfg.controller_analog_multiplier;
-    axes[0] += axis_to_axis(SDL_GetGamepadAxis(controller, static_cast<SDL_GamepadAxis>(axis_binds[0])), analog_multiplier);
-    axes[1] += axis_to_axis(SDL_GetGamepadAxis(controller, static_cast<SDL_GamepadAxis>(axis_binds[1])), analog_multiplier);
-    axes[2] += axis_to_axis(SDL_GetGamepadAxis(controller, static_cast<SDL_GamepadAxis>(axis_binds[2])), analog_multiplier);
-    axes[3] += axis_to_axis(SDL_GetGamepadAxis(controller, static_cast<SDL_GamepadAxis>(axis_binds[3])), analog_multiplier);
+    const float left_stick_sensitivity = emuenv.ctrl.left_stick_sensitivity;
+    const float right_stick_sensitivity = emuenv.ctrl.right_stick_sensitivity;
+    axes[0] += axis_to_axis(SDL_GetGamepadAxis(controller, static_cast<SDL_GamepadAxis>(axis_binds[0])), analog_multiplier) * left_stick_sensitivity;
+    axes[1] += axis_to_axis(SDL_GetGamepadAxis(controller, static_cast<SDL_GamepadAxis>(axis_binds[1])), analog_multiplier) * left_stick_sensitivity;
+    axes[2] += axis_to_axis(SDL_GetGamepadAxis(controller, static_cast<SDL_GamepadAxis>(axis_binds[2])), analog_multiplier) * right_stick_sensitivity;
+    axes[3] += axis_to_axis(SDL_GetGamepadAxis(controller, static_cast<SDL_GamepadAxis>(axis_binds[3])), analog_multiplier) * right_stick_sensitivity;
 }
 
 static void retrieve_ctrl_data(EmuEnvState &emuenv, int port, bool is_v2, bool negative, bool from_ext_function, SceUInt32 &buttons, SceUInt8 &lx, SceUInt8 &ly, SceUInt8 &rx, SceUInt8 &ry) {
@@ -575,11 +607,12 @@ int ctrl_get(const SceUID thread_id, EmuEnvState &emuenv, int port, SceCtrlData2
     pData->timeStamp = timestamp;
     retrieve_ctrl_data(emuenv, port, is_v2, negative, from_ext, pData->buttons, pData->lx, pData->ly, pData->rx, pData->ry);
 
+    const uint64_t vblank_us = 1000000ULL / static_cast<uint64_t>(std::max(1, emuenv.display.vblank_rate.load(std::memory_order_relaxed)));
     for (int i = 1; i < nb_returned_data; i++) {
         memcpy(&pData[i], &pData[0], sizeof(SceCtrlData2));
 
-        // update the timestamp, 1 vsync = 1/60 sec = 16 667 us earlier
-        pData[i].timeStamp -= i * 16667ULL;
+        // update the timestamp by one emulated vblank per sample
+        pData[i].timeStamp -= i * vblank_us;
     }
 
     return nb_returned_data;

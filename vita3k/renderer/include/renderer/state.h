@@ -77,7 +77,8 @@ enum struct Filter : int {
     BILINEAR = 1 << 1,
     BICUBIC = 1 << 2,
     FXAA = 1 << 3,
-    FSR = 1 << 4
+    FSR = 1 << 4,
+    CAS = 1 << 5
 };
 
 struct State {
@@ -94,6 +95,10 @@ struct State {
     // build mip chains for repeating textures the game ships without mips (Vulkan; a game's front
     // end turns it on): they alias and shimmer in motion otherwise. Read when a texture is created.
     bool generate_mips = false;
+    // extend generate_mips to complete partial mip chains, clamp negative LOD bias to 0 and use
+    // trilinear mip filtering when minification is linear (for games whose environment textures
+    // ship with truncated mip chains and negative LOD bias, e.g. Phantasy Star Nova).
+    bool smooth_mip_sampling = false;
 
     FrameHost *frame = nullptr;
 
@@ -127,6 +132,9 @@ struct State {
     // on Vulkan, this is actually the number of pipelines compiled
     uint32_t shaders_count_compiled = 0;
     uint32_t programs_count_pre_compiled = 0;
+    // every pipeline the Vulkan renderer has compiled, never reset (shaders_count_compiled is the
+    // on-screen notice's): the log's hitch lines say how many were built during a slow frame
+    std::atomic<uint32_t> pipelines_built{ 0 };
 
     bool should_display;
 
@@ -238,11 +246,21 @@ struct State {
 
     virtual void precompile_shader(const ShadersHash &hash) = 0;
     virtual void preclose_action() = 0;
+    virtual void wait_for_gpu_idle() {}
 
     virtual ~State() = default;
 
+    // where texture replacement imports from and exports to: <folder>/import|export/<game ID>/. A
+    // front end may set both after the renderer is created and before its late_init, which starts the
+    // texture cache (empty: the shared path's textures/ and the app's path)
+    fs::path texture_replacement_folder;
+    std::string texture_replacement_game_id;
+
     fs::path texture_folder() const {
-        return shared_path / "textures";
+        return texture_replacement_folder.empty() ? shared_path / "textures" : texture_replacement_folder;
+    }
+    std::string_view texture_game_id(std::string_view app_game_id) const {
+        return texture_replacement_game_id.empty() ? app_game_id : std::string_view(texture_replacement_game_id);
     }
 
     void init_paths(const Root &root_paths) {

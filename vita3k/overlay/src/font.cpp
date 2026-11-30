@@ -22,6 +22,7 @@
 
 #include <util/fs.h>
 #include <util/log.h>
+#include <util/system.h>
 
 #define STB_RECT_PACK_IMPLEMENTATION
 #include <stb_rect_pack.h>
@@ -194,13 +195,27 @@ glyph_load_setup font::get_glyph_files(language_class class_) const {
     case language_class::cjk_base: {
         result.font_names.clear();
 
-        // Vita firmware fonts first
-        if (bold) {
-            result.font_names.emplace_back("jpn4.pvf");
-            result.font_names.emplace_back("cn4.pvf");
+        const int lang = fontmgr::get_system_lang();
+        if (lang == SCE_SYSTEM_PARAM_LANG_CHINESE_S || lang == SCE_SYSTEM_PARAM_LANG_CHINESE_T) {
+            // A font chosen for the first character is cached for the entire codepage.
+            // Prefer the Chinese font so shared glyphs like 正 do not hide glyphs like 毕.
+            if (bold) {
+                result.font_names.emplace_back("cn4.pvf");
+            }
+            result.font_names.emplace_back("cn0.pvf");
+            result.font_names.emplace_back("cn1.pvf");
+            if (bold) {
+                result.font_names.emplace_back("jpn4.pvf");
+            }
+            result.font_names.emplace_back("jpn0.pvf");
+        } else {
+            if (bold) {
+                result.font_names.emplace_back("jpn4.pvf");
+                result.font_names.emplace_back("cn4.pvf");
+            }
+            result.font_names.emplace_back("jpn0.pvf");
+            result.font_names.emplace_back("cn0.pvf");
         }
-        result.font_names.emplace_back("jpn0.pvf");
-        result.font_names.emplace_back("cn0.pvf");
 
         // Known system fonts
         result.font_names.emplace_back("Yu Gothic.ttf");

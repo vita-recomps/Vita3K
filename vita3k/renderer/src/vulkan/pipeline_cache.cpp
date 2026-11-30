@@ -15,6 +15,7 @@
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
+#include <renderer/cache_io.h>
 #include <renderer/frame_stats.h>
 #include <renderer/vulkan/pipeline_cache.h>
 
@@ -284,61 +285,43 @@ void PipelineCache::set_async_compilation(bool enable) {
     }
 }
 
-// magic number put at the beginning of the pipeline cache file
-constexpr uint32_t pipeline_cache_magic = 0xBEEF4321;
-
 void PipelineCache::read_pipeline_cache() {
-    const std::string pipeline_cache_name = fmt::format("pipeline-cache-vk{}.dat", shader::CURRENT_VERSION);
+    const std::string pipeline_cache_name = fmt::format("pipeline-cache-{}.dat", state.shader_version);
     const fs::path path = state.shaders_path / pipeline_cache_name;
 
-    fs::ifstream pipeline_cache_file(path, std::ios::in | std::ios::binary);
-    if (!pipeline_cache_file.is_open())
+    if (!fs::exists(path))
         return;
 
     LOG_INFO("Found pipeline cache, reading...");
 
-    pipeline_cache_file.seekg(0, fs::ifstream::end);
-    size_t pipeline_size = pipeline_cache_file.tellg();
-    pipeline_cache_file.seekg(0);
+    std::vector<uint64_t> hashes;
+    std::string error;
+    const bool loaded = renderer::cache_io::load_pipeline_cache_from_disk(
+        path,
+        state.shader_cache_read_only,
+        hashes,
+        [&](const char *data, size_t size) {
+            const vk::PipelineCacheCreateInfo cache_info{
+                .initialDataSize = size,
+                .pInitialData = data
+            };
+            return state.device.createPipelineCache(cache_info);
+        },
+        [&](vk::PipelineCache new_cache) {
+            state.device.destroyPipelineCache(pipeline_cache);
+            pipeline_cache = new_cache;
+        },
+        error);
 
-    if (pipeline_size < sizeof(uint32_t) + sizeof(size_t))
-        return;
-
-    // read the hashes
-    auto read_integer = [&]<typename T>(T &val) {
-        pipeline_cache_file.read(reinterpret_cast<char *>(&val), sizeof(T));
-    };
-    uint32_t magic_number;
-    read_integer(magic_number);
-    size_t nb_hashes;
-    read_integer(nb_hashes);
-    // safety check
-    size_t hashes_size = sizeof(magic_number) + sizeof(nb_hashes) + nb_hashes * sizeof(uint64_t);
-    if (magic_number != pipeline_cache_magic || pipeline_size < hashes_size) {
-        LOG_WARN("Pipeline cache is corrupted, ignoring it.");
-        pipeline_cache_file.close();
+    if (!loaded) {
+        if (!error.empty())
+            LOG_WARN("Failed to load pipeline cache ({}), ignoring it.", error);
         return;
     }
-    pipeline_size -= hashes_size;
 
-    // insert hashes with null pipeline
-    for (size_t i = 0; i < nb_hashes; i++) {
-        uint64_t hash;
-        read_integer(hash);
+    for (uint64_t hash : hashes)
         pipelines[hash] = nullptr;
-    }
 
-    std::vector<char> pipeline_data(pipeline_size);
-    pipeline_cache_file.read(pipeline_data.data(), pipeline_size);
-    pipeline_cache_file.close();
-
-    vk::PipelineCacheCreateInfo cache_info{
-        .initialDataSize = pipeline_size,
-        .pInitialData = pipeline_data.data()
-    };
-
-    state.device.destroyPipelineCache(pipeline_cache);
-    pipeline_cache = state.device.createPipelineCache(cache_info);
     LOG_INFO("Pipeline cache read and loaded");
 }
 
@@ -354,33 +337,38 @@ void PipelineCache::save_pipeline_cache() {
     }
     renderer::save_shaders_cache_hashs(state, shader_cache_copy);
 
-    const std::vector<uint8_t> pipeline_data = state.device.getPipelineCacheData(pipeline_cache);
+    std::vector<uint8_t> pipeline_data;
+    try {
+        pipeline_data = state.device.getPipelineCacheData(pipeline_cache);
+    } catch (const std::exception &e) {
+        LOG_WARN("Failed to query pipeline cache data ({}), skipping save.", e.what());
+        return;
+    }
     if (pipeline_data.empty())
         // No pipeline was created
         return;
 
-    const std::string pipeline_cache_name = fmt::format("pipeline-cache-vk{}.dat", shader::CURRENT_VERSION);
+    const std::string pipeline_cache_name = fmt::format("pipeline-cache-{}.dat", state.shader_version);
     const fs::path path = state.shaders_path / pipeline_cache_name;
 
-    fs::ofstream pipeline_cache_file(path, std::ios::out | std::ios::binary | std::ios::trunc);
-    if (!pipeline_cache_file.is_open())
-        return;
-
     LOG_INFO("Saving pipeline cache...");
+    const bool saved = renderer::cache_io::write_file_atomic(path, [&](fs::ofstream &pipeline_cache_file) {
+        auto write_integer = [&]<typename T>(T val) {
+            pipeline_cache_file.write(reinterpret_cast<const char *>(&val), sizeof(T));
+        };
+        write_integer(renderer::cache_io::pipeline_cache_magic);
+        write_integer(pipelines.size());
+        for (const auto &[hash, _] : pipelines) {
+            write_integer(hash);
+        }
 
-    // first save the hashes of all pipelines
-    auto write_integer = [&]<typename T>(T val) {
-        pipeline_cache_file.write(reinterpret_cast<const char *>(&val), sizeof(T));
-    };
-    write_integer(pipeline_cache_magic);
-    write_integer(pipelines.size());
-    for (auto &[hash, _] : pipelines) {
-        write_integer(hash);
+        pipeline_cache_file.write(reinterpret_cast<const char *>(pipeline_data.data()), static_cast<std::streamsize>(pipeline_data.size()));
+        return pipeline_cache_file.good();
+    });
+    if (!saved) {
+        LOG_WARN("Failed to save pipeline cache to {}", fs_utils::path_to_utf8(path));
+        return;
     }
-
-    // then save the cache
-    pipeline_cache_file.write(reinterpret_cast<const char *>(pipeline_data.data()), pipeline_data.size());
-    pipeline_cache_file.close();
     LOG_INFO("Pipeline cache saved");
 }
 
@@ -533,9 +521,7 @@ vk::PipelineShaderStageCreateInfo PipelineCache::retrieve_shader(const SceGxmPro
     const std::string hash_text = hex_string(hash);
 
     LOG_INFO("Generating vulkan spv shader {}", hash_text);
-    const std::string shader_version = fmt::format("vk{}", shader::CURRENT_VERSION);
-
-    shader::usse::SpirvCode source = load_spirv_shader(*program, state.features, true, hints, maskupdate, state.shaders_path, state.shaders_log_path, shader_version, true, !state.shader_cache_read_only);
+    shader::usse::SpirvCode source = load_spirv_shader(*program, state.features, true, hints, maskupdate, state.shaders_path, state.shaders_log_path, state.shader_version, true, !state.shader_cache_read_only);
 
     vk::ShaderModuleCreateInfo shader_info{
         .codeSize = sizeof(uint32_t) * source.size(),
@@ -861,6 +847,7 @@ void PipelineCache::compiler_thread(MemState &mem) {
         next_pipeline_cache_save = time_s + pipeline_cache_save_delay;
 
         state.shaders_count_compiled++;
+        state.pipelines_built.fetch_add(1, std::memory_order_relaxed);
 
         delete request;
     }
@@ -1071,8 +1058,10 @@ vk::Pipeline PipelineCache::retrieve_pipeline(VKContext &context, SceGxmPrimitiv
         const auto time_s = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
         next_pipeline_cache_save = time_s + pipeline_cache_save_delay;
 
-        if (!already_in_cache)
+        if (!already_in_cache) {
             state.shaders_count_compiled++;
+            state.pipelines_built.fetch_add(1, std::memory_order_relaxed);
+        }
 
         it->second = result;
 
@@ -1121,7 +1110,7 @@ vk::ShaderModule PipelineCache::precompile_shader(const Sha256Hash &hash, bool s
 
     Sha256Hash shader_hash;
     memcpy(shader_hash.data(), hash.data(), sizeof(Sha256Hash));
-    const std::string shader_file_name = fmt::format("vk{}-{}.spv", shader::CURRENT_VERSION, hex_string(shader_hash));
+    const std::string shader_file_name = fmt::format("{}-{}.spv", state.shader_version, hex_string(shader_hash));
     const std::vector<uint32_t> source = renderer::pre_load_shader_spirv(state.shaders_path / shader_file_name);
 
     if (source.empty())

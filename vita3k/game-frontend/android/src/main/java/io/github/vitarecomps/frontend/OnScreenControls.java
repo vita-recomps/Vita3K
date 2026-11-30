@@ -25,16 +25,18 @@ import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.os.SystemClock;
-import android.util.SparseIntArray;
+
 import android.view.DisplayCutout;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowInsets;
 
+import org.json.JSONObject;
 import org.libsdl.app.SDLActivity;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -77,53 +79,112 @@ public class OnScreenControls extends View {
     private static native void toggleMenu();
 
     private static final int SYMBOL_TEXT = 0, SYMBOL_TRIANGLE = 1, SYMBOL_CIRCLE = 2, SYMBOL_CROSS = 3,
-        SYMBOL_SQUARE = 4, SYMBOL_MENU = 5;
+        SYMBOL_SQUARE = 4, SYMBOL_MENU = 5, SYMBOL_TOUCH = 10;
 
-    private static final class Button {
+    static class LayoutControl {
+        final ControlElement element;
+        final RectF rect = new RectF();
+        final String name;
+        final boolean squareGeometry;
+        int shape;
+        boolean hidden;
+
+        LayoutControl(ControlElement element, String name, boolean squareGeometry) {
+            this.element = element;
+            this.name = name;
+            this.squareGeometry = squareGeometry;
+        }
+    }
+
+    static final class Button extends LayoutControl {
         final int bit; // 0: the menu button
         final int symbol;
         final String label;
         final int color;
         final boolean round;
-        final RectF rect = new RectF();
+
+        int slot = -1;
+        boolean touchButton, touchHeld, touchSent, toggle, toggled;
+        float targetX = .5f, targetY = .5f;
+        float labelWidth = -1, labelHeight = -1, labelSize;
+        float sentTouchX, sentTouchY;
+        long touchDownAt;
+        int sourceSlot;
         boolean pressed;
 
-        Button(int bit, int symbol, String label, int color, boolean round) {
-            this.bit = bit;
+        Button(ControlElement element, String name, int symbol, String label, int color, boolean round) {
+            super(element, name, false);
+            this.bit = element.commandMask;
             this.symbol = symbol;
             this.label = label;
             this.color = color;
             this.round = round;
         }
+
+        boolean circular() {
+            return shape == TouchLayoutStore.SHAPE_CIRCLE || (shape == TouchLayoutStore.DEFAULT_SHAPE && round);
+        }
     }
 
-    private static final class Stick {
-        float homeX, homeY, radius; // where it rests, the base's radius
-        float centerX, centerY; // while held: where the finger came down
-        float x, y; // -1 to 1, right and down positive
-        int pointer = -1;
+    final class Stick extends LayoutControl {
+        final StickInput input = new StickInput();
+        boolean idle, base, knob;
+        float margin, activationScale;
+        float homeX, homeY, radius, reach;
+
+        Stick(String id, String name, ControlElement.Type type) {
+            super(new ControlElement(id, type, 600, 0), name, true);
+        }
+
+        void configure(JSONObject options) {
+            int mode = Math.max(StickInput.CLASSIC, Math.min(StickInput.FLOATING, options.optInt("mode", StickInput.CLASSIC)));
+            margin = option(options, "margin", 24, 0, 80);
+            activationScale = option(options, "activationScale", 1.5f, 1, 3);
+            input.response = new StickInput.Response(mode, option(options, "radius", 60, 20, 160) * density,
+                option(options, "sx", 1, .1f, 3), option(options, "sy", 1, .1f, 3),
+                option(options, "dead", .08f, 0, .8f), option(options, "maximum", 1, .1f, 1),
+                option(options, "smoothing", 0, 0, 1), options.optInt("curve", 0), options.optInt("restrict", 0),
+                options.optBoolean("follow", false), options.optBoolean("invertX", false), options.optBoolean("invertY", false));
+            idle = options.optInt("visibilityVersion", 0) >= 1 && options.optBoolean("idle", false);
+            base = options.optBoolean("base", true);
+            knob = options.optBoolean("knob", true);
+            reach = activationReach();
+        }
+
+        private float option(JSONObject options, String key, float fallback, float low, float high) {
+            float value = (float) options.optDouble(key, fallback);
+            return Float.isFinite(value) ? clamp(value, low, high) : fallback;
+        }
+
+        void updateGeometry() {
+            homeX = rect.centerX();
+            homeY = rect.centerY();
+            radius = rect.width() / 2;
+            reach = activationReach();
+        }
+
+        private float activationReach() {
+            return input.response.mode() == StickInput.CLASSIC
+                ? radius * 1.5f : AnalogActivation.reach(radius, margin, density, activationScale);
+        }
+
+        boolean floatingMode() {
+            return input.response.mode() == StickInput.FLOATING;
+        }
+
+        boolean region(float px, float py) {
+            float dx = px - homeX, dy = py - homeY;
+            return dx * dx + dy * dy <= reach * reach;
+        }
 
         void press(int id, float px, float py) {
-            pointer = id;
-            centerX = px;
-            centerY = py;
-            x = y = 0;
+            if (input.press(id, px, py, homeX, homeY, radius, SystemClock.uptimeMillis()))
+                scheduleAnalog();
         }
 
         void move(float px, float py) {
-            float dx = (px - centerX) / radius, dy = (py - centerY) / radius;
-            float length = (float) Math.hypot(dx, dy);
-            if (length > 1) {
-                dx /= length;
-                dy /= length;
-            }
-            x = dx;
-            y = dy;
-        }
-
-        void release() {
-            pointer = -1;
-            x = y = 0;
+            if (input.move(px, py, radius, SystemClock.uptimeMillis()))
+                scheduleAnalog();
         }
     }
 
@@ -131,10 +192,21 @@ public class OnScreenControls extends View {
     private final Button menu, l, r, select, start;
     private Button latch; // the game's latch button, or null
     private boolean latched; // its Vita button is held
-    private final RectF dpad = new RectF();
+
+    private final LayoutControl dpadControl = new LayoutControl(
+        new ControlElement("dpad", ControlElement.Type.DPAD, 700, 0), "D-pad", true);
+    private final RectF dpad = dpadControl.rect;
+    private final RectF dpadOuter = new RectF(), dpadHub = new RectF();
+    private static final int[] DPAD_BITS = { UP, RIGHT, DOWN, LEFT };
     private int dpadBits;
-    private final Stick leftStick = new Stick(), rightStick = new Stick();
-    private final SparseIntArray owners = new SparseIntArray();
+    private final Stick leftStick = new Stick("left_stick", "Left stick", ControlElement.Type.LEFT_ANALOG);
+    private final Stick rightStick = new Stick("right_stick", "Right stick", ControlElement.Type.RIGHT_ANALOG);
+    private final InputStateAggregator inputs = new InputStateAggregator(64);
+    private final int dpadSource = inputs.register(dpadControl.element);
+    private final int leftSource = inputs.register(leftStick.element);
+    private final int rightSource = inputs.register(rightStick.element);
+
+    private final TouchInputManager owners = new TouchInputManager(32);
 
     private boolean enabled; // [controls] on_screen
     private boolean configured; // configure has been called (the game's first call isn't a switch)
@@ -143,12 +215,36 @@ public class OnScreenControls extends View {
     private int sizePercent = 100;
     private float[] spotPoints = new float[0]; // 960x544 points, x, y pairs
     private float[] spots = new float[0]; // on the screen: x, y, radius triples
+    private final RectF safeBounds = new RectF(), scratchBounds = new RectF();
+    private float density = 1;
     private float unit = 1; // a dp at the chosen size
 
     private int sentButtons;
     private int heldButtons; // what the fingers hold now (sentButtons may keep a short press longer)
     private final long[] pressedAt = new long[16]; // when each button bit last went down
     private final Runnable resend = this::send;
+
+    private boolean analogScheduled;
+    private final Runnable analogFrame = () -> {
+        analogScheduled = false;
+        float lx = leftStick.input.x, ly = leftStick.input.y, rx = rightStick.input.x, ry = rightStick.input.y;
+        long now = SystemClock.uptimeMillis();
+        boolean pending = leftStick.input.tick(now) | rightStick.input.tick(now);
+        if (lx != leftStick.input.x || ly != leftStick.input.y || rx != rightStick.input.x || ry != rightStick.input.y) {
+            send();
+            invalidate();
+        }
+        if (pending)
+            scheduleAnalog();
+    };
+
+    private void scheduleAnalog() {
+        if (!analogScheduled && editor == null) {
+            analogScheduled = true;
+            postOnAnimation(analogFrame);
+        }
+    }
+
     private float sentLx, sentLy, sentRx, sentRy;
 
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -160,6 +256,7 @@ public class OnScreenControls extends View {
 
     public OnScreenControls(Context context) {
         super(context);
+
         setFocusable(false); // gamepad events stay with SDL's surface
         stroke.setStyle(Paint.Style.STROKE);
         symbol.setStyle(Paint.Style.STROKE);
@@ -170,25 +267,46 @@ public class OnScreenControls extends View {
         text.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
 
         // the PlayStation colours of the face buttons' symbols
-        buttons.add(new Button(TRIANGLE, SYMBOL_TRIANGLE, null, 0xff40e0b0, true));
-        buttons.add(new Button(CIRCLE, SYMBOL_CIRCLE, null, 0xffff6b6b, true));
-        buttons.add(new Button(CROSS, SYMBOL_CROSS, null, 0xff8ab4ff, true));
-        buttons.add(new Button(SQUARE, SYMBOL_SQUARE, null, 0xfff49ad8, true));
-        buttons.add(l = new Button(L1, SYMBOL_TEXT, "L", Color.WHITE, false));
-        buttons.add(r = new Button(R1, SYMBOL_TEXT, "R", Color.WHITE, false));
-        buttons.add(select = new Button(SELECT, SYMBOL_TEXT, "SELECT", Color.WHITE, false));
-        buttons.add(start = new Button(START, SYMBOL_TEXT, "START", Color.WHITE, false));
-        buttons.add(menu = new Button(0, SYMBOL_MENU, null, Color.WHITE, true));
+
+        buttons.add(builtin(TRIANGLE, SYMBOL_TRIANGLE, "Triangle", null, 0xff40e0b0, true));
+        buttons.add(builtin(CIRCLE, SYMBOL_CIRCLE, "Circle", null, 0xffff6b6b, true));
+        buttons.add(builtin(CROSS, SYMBOL_CROSS, "Cross", null, 0xff8ab4ff, true));
+        buttons.add(builtin(SQUARE, SYMBOL_SQUARE, "Square", null, 0xfff49ad8, true));
+        buttons.add(l = builtin(L1, SYMBOL_TEXT, "L", "L", Color.WHITE, false));
+        buttons.add(r = builtin(R1, SYMBOL_TEXT, "R", "R", Color.WHITE, false));
+        buttons.add(select = builtin(SELECT, SYMBOL_TEXT, "Select", "SELECT", Color.WHITE, false));
+        buttons.add(start = builtin(START, SYMBOL_TEXT, "Start", "START", Color.WHITE, false));
+        buttons.add(menu = builtin(0, SYMBOL_MENU, "Menu", null, Color.WHITE, true));
+        preferences = new TouchLayoutPreferences(context);
+        TouchLayoutStore.LoadResult result = preferences.load();
+        if (result.status() == TouchLayoutStore.Status.INVALID) {
+            layoutReadFailed = true;
+        } else {
+            savedLayout = result.layout();
+        }
+        rebuildExtraButtons();
+    }
+
+    private Button builtin(int mask, int symbol, String name, String label, int color, boolean round) {
+        ControlElement element = new ControlElement(mask == 0 ? "menu" : "button_" + mask,
+            mask == 0 ? ControlElement.Type.MENU : ControlElement.Type.BUTTON, mask == 0 ? 1000 : 800, mask);
+        Button button = new Button(element, name, symbol, label, color, round);
+        button.sourceSlot = inputs.register(element);
+        return button;
     }
 
     /** [controls] from the game (any thread's call is posted here by GameActivity). */
     public void configure(boolean on, int size, int opacity, float[] points, int latchButton, String latchLabel) {
         if (latchButton == 0 || latchLabel == null || latchLabel.isEmpty())
             latch = null;
-        else if (latch == null || latch.bit != latchButton || !latch.label.equals(latchLabel))
-            latch = new Button(latchButton, SYMBOL_TEXT, latchLabel, Color.WHITE, false);
+        else if (latch == null || latch.bit != latchButton || !latch.label.equals(latchLabel)) {
+            latch = new Button(new ControlElement("lock", ControlElement.Type.BUTTON, 800, latchButton),
+                latchLabel, SYMBOL_TEXT, latchLabel, Color.WHITE, false);
+            latch.sourceSlot = inputs.register(latch.element);
+        }
         if (latch == null)
             latched = false;
+        rebuildEditableControls();
         if (on && !enabled && configured)
             hiddenByGamepad = false; // switched on in the settings menu: shown, gamepad or not
         configured = true;
@@ -202,17 +320,14 @@ public class OnScreenControls extends View {
         invalidate();
     }
 
-    /** The frontend's settings menu opened or closed. */
+
+    /** Keep the normal navigation controls available in Settings even when the layout hides them. */
     public void setSettingsMenuOpen(boolean open) {
+        if (settingsMenuOpen == open)
+            return;
+        releaseControls();
         settingsMenuOpen = open;
-        if (!controlsShown())
-            releaseControls();
-        else if (open && latched) {
-            // the menu pages with L and R; a latched shoulder button would keep its press from registering
-            latched = false;
-            latch.pressed = false;
-            send();
-        }
+        layoutControls();
         invalidate();
     }
 
@@ -238,29 +353,35 @@ public class OnScreenControls extends View {
 
     // the menu button: unless a gamepad is in use
     private boolean menuButtonShown() {
-        return !hiddenByGamepad;
+        return editor != null || !hiddenByGamepad;
     }
 
     // everything else: switched on, or while the settings menu is open
     private boolean controlsShown() {
-        return !hiddenByGamepad && (enabled || settingsMenuOpen);
+        return editor != null || (!hiddenByGamepad && (enabled || settingsMenuOpen));
     }
 
     /** Everything held is let go (the app leaves the screen, the controls hide). */
     public void releaseControls() {
-        for (Button b : buttons)
-            b.pressed = false;
+        syncTouchButtons(true);
+        for (Button button : buttons) {
+            button.pressed = button.toggled = button.touchHeld = false;
+        }
         latched = false;
         if (latch != null)
             latch.pressed = false;
         dpadBits = 0;
-        leftStick.release();
-        rightStick.release();
-        // fingers on the controls are ignored until they lift; the game's keep their touches
-        for (int i = 0; i < owners.size(); i++)
-            if (owners.valueAt(i) != OWNER_GAME)
-                owners.setValueAt(i, OWNER_NONE);
-        send();
+        leftStick.input.release();
+        rightStick.input.release();
+        // Cancel only virtual touch sources; physical controller state is owned by the runtime.
+        for (int i = 0; i < owners.size(); i++) {
+            if (owners.valueAt(i) == OWNER_GAME)
+                SDLActivity.onNativeTouch(owners.deviceAt(i), owners.keyAt(i), MotionEvent.ACTION_CANCEL, owners.xAt(i), owners.yAt(i), 0);
+            owners.setValueAt(i, OWNER_NONE);
+        }
+        clearPendingVirtualInput();
+        if (editor != null)
+            editor.cancelGesture();
         invalidate();
     }
 
@@ -273,6 +394,11 @@ public class OnScreenControls extends View {
     @Override
     public WindowInsets onApplyWindowInsets(WindowInsets insets) {
         WindowInsets result = super.onApplyWindowInsets(insets);
+        DisplayCutout cutout = insets.getDisplayCutout();
+        insetLeft = cutout != null ? cutout.getSafeInsetLeft() : 0;
+        insetTop = cutout != null ? cutout.getSafeInsetTop() : 0;
+        insetRight = cutout != null ? cutout.getSafeInsetRight() : 0;
+        insetBottom = cutout != null ? cutout.getSafeInsetBottom() : 0;
         layoutControls();
         return result;
     }
@@ -284,19 +410,16 @@ public class OnScreenControls extends View {
         int w = getWidth(), h = getHeight();
         if (w == 0 || h == 0)
             return;
-        float density = getResources().getDisplayMetrics().density;
-        float u = Math.min(density * sizePercent / 100f, h / 360f);
+
+        density = getResources().getDisplayMetrics().density;
+        float safeWidth = Math.max(1, w - insetLeft - insetRight);
+        float safeHeight = Math.max(1, h - insetTop - insetBottom);
+        float u = Math.min(density * sizePercent / 100f, Math.min(safeHeight / 360f, safeWidth / 420f));
         unit = u;
-        float insetLeft = 0, insetRight = 0;
-        WindowInsets insets = getRootWindowInsets();
-        DisplayCutout cutout = insets != null ? insets.getDisplayCutout() : null;
-        if (cutout != null) {
-            // the picture reaches under a camera hole (GameActivity's cutout mode); the controls don't
-            insetLeft = cutout.getSafeInsetLeft();
-            insetRight = cutout.getSafeInsetRight();
-        }
         float margin = 14 * u;
-        float left = insetLeft + margin, right = w - insetRight - margin, top = margin, bottom = h - margin;
+        safeBounds.set(insetLeft + 2 * u, insetTop + 2 * u, w - insetRight - 2 * u, h - insetBottom - 2 * u);
+        float left = insetLeft + margin, right = w - insetRight - margin;
+        float top = insetTop + margin, bottom = h - insetBottom - margin;
 
         l.rect.set(left, top, left + 96 * u, top + 42 * u);
         r.rect.set(right - 96 * u, top, right, top + 42 * u);
@@ -308,14 +431,15 @@ public class OnScreenControls extends View {
             latch.rect.set(l.rect.right + 12 * u, top + 4 * u, l.rect.right + 88 * u, top + 38 * u);
 
         // the game's touch spots on the screen, where Vita3K draws the picture: 960x544 fitted in the middle
-        float scale = Math.min(w / 960f, h / 544f);
-        float originX = (w - 960 * scale) / 2, originY = (h - 544 * scale) / 2;
+
+        float scale = TouchTargetMap.scale(w, h);
         spots = new float[spotPoints.length / 2 * 3];
         for (int i = 0, j = 0; i + 1 < spotPoints.length; i += 2, j += 3) {
-            spots[j] = originX + spotPoints[i] * scale;
-            spots[j + 1] = originY + spotPoints[i + 1] * scale;
+            spots[j] = TouchTargetMap.pixelX(spotPoints[i] / 960f, w, h);
+            spots[j + 1] = TouchTargetMap.pixelY(spotPoints[i + 1] / 544f, w, h);
             spots[j + 2] = SPOT_RADIUS * scale;
         }
+
         float gap = 6 * u;
 
         // the sticks in the lower corners, moved straight up (or down) off any spot they cover, so the
@@ -338,11 +462,18 @@ public class OnScreenControls extends View {
         setCircle(buttons.get(2), faceX, faceY + faceOffset, faceRadius); // cross
         setCircle(buttons.get(3), faceX - faceOffset, faceY, faceRadius); // square
 
-        float middle = w / 2f;
+        float middle = safeBounds.centerX();
         select.rect.set(middle - 96 * u, bottom - 30 * u, middle - 16 * u, bottom);
         start.rect.set(middle + 16 * u, bottom - 30 * u, middle + 96 * u, bottom);
         setCircle(menu, middle, top + 20 * u, 20 * u);
         keepSpotsClear(w, h, margin);
+        leftStick.rect.set(leftStick.homeX - stickRadius, leftStick.homeY - stickRadius,
+            leftStick.homeX + stickRadius, leftStick.homeY + stickRadius);
+        rightStick.rect.set(rightStick.homeX - stickRadius, rightStick.homeY - stickRadius,
+            rightStick.homeX + stickRadius, rightStick.homeY + stickRadius);
+        applyLayout();
+        if (editor != null)
+            editor.layoutChanged(unit);
     }
 
     // a stick's y, moved straight away from each spot whose circle its own (radius) would overlap
@@ -411,49 +542,75 @@ public class OnScreenControls extends View {
         return false;
     }
 
-    // what a finger coming down at x, y belongs to
+
+    // Digital controls and the game's touch spots take priority over stick activation.
     private int claim(float x, float y) {
-        if (!menuButtonShown() || onSpot(x, y))
+        if (!menuButtonShown())
             return OWNER_GAME;
         float slack = 8 * unit;
         if (contains(menu.rect, x, y, slack))
             return OWNER_MENU;
         if (!controlsShown())
             return OWNER_GAME;
-        if (latch != null && contains(latch.rect, x, y, slack))
+        Button hit = buttonAt(x, y, slack);
+        if (onSpot(x, y))
+            return hit != null && hit.touchButton ? OWNER_BUTTONS : OWNER_GAME;
+        if (latch != null && !latch.hidden && contains(latch.rect, x, y, slack))
             return OWNER_LATCH;
-        if (buttonAt(x, y, slack) != null)
+        if (hit != null)
             return OWNER_BUTTONS;
-        if (contains(dpad, x, y, slack))
+        if (!dpadControl.hidden && (dpadControl.shape == TouchLayoutStore.SHAPE_CIRCLE
+            ? inCircle(dpad, x, y, slack) : contains(dpad, x, y, slack)))
             return OWNER_DPAD;
-        // a stick's area is larger than its base; a second finger there while it is held does nothing
-        if (Math.hypot(x - leftStick.homeX, y - leftStick.homeY) <= leftStick.radius * 1.5f)
-            return leftStick.pointer < 0 ? OWNER_LEFT_STICK : OWNER_NONE;
-        if (Math.hypot(x - rightStick.homeX, y - rightStick.homeY) <= rightStick.radius * 1.5f)
-            return rightStick.pointer < 0 ? OWNER_RIGHT_STICK : OWNER_NONE;
-        return OWNER_GAME;
+        boolean left = !leftStick.hidden && leftStick.region(x, y);
+        boolean right = !rightStick.hidden && rightStick.region(x, y);
+        if (left && rightStick.input.pointer < 0 && right && leftStick.input.pointer < 0) {
+            float lx = x - leftStick.homeX, ly = y - leftStick.homeY;
+            float rx = x - rightStick.homeX, ry = y - rightStick.homeY;
+            return lx * lx + ly * ly <= rx * rx + ry * ry ? OWNER_LEFT_STICK : OWNER_RIGHT_STICK;
+        }
+        if (left && leftStick.input.pointer < 0)
+            return OWNER_LEFT_STICK;
+        if (right && rightStick.input.pointer < 0)
+            return OWNER_RIGHT_STICK;
+        return left || right ? OWNER_NONE : OWNER_GAME;
+    }
+
+    private static boolean inCircle(RectF rect, float x, float y, float slack) {
+        float dx = x - rect.centerX(), dy = y - rect.centerY(), radius = rect.width() / 2 + slack;
+        return dx * dx + dy * dy <= radius * radius;
     }
 
     private static boolean contains(RectF rect, float x, float y, float slack) {
         return x >= rect.left - slack && x <= rect.right + slack && y >= rect.top - slack && y <= rect.bottom + slack;
     }
 
+
     private Button buttonAt(float x, float y, float slack) {
-        for (Button b : buttons) {
-            if (b == menu)
+        Button nearest = null;
+        float best = Float.MAX_VALUE;
+        for (int i = 0; i < buttons.size(); i++) {
+            Button button = buttons.get(i);
+            if (button == menu || button.hidden)
                 continue;
-            if (b.round) {
-                if (Math.hypot(x - b.rect.centerX(), y - b.rect.centerY()) <= b.rect.width() / 2 + slack)
-                    return b;
-            } else if (contains(b.rect, x, y, slack))
-                return b;
+            if (button.circular() ? inCircle(button.rect, x, y, slack) : contains(button.rect, x, y, slack)) {
+                float dx = x - button.rect.centerX(), dy = y - button.rect.centerY();
+                float distance = dx * dx + dy * dy;
+                if (distance < best) {
+                    best = distance;
+                    nearest = button;
+                }
+            }
         }
-        return null;
+        return nearest;
     }
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
+        if (editor != null)
+            return editor.onTouch(event);
         int action = event.getActionMasked();
+        rememberPointers(event);
         if (action == MotionEvent.ACTION_DOWN)
             owners.clear();
         // hidden, and no finger of ours down: SDL's surface below takes the touches itself
@@ -468,6 +625,7 @@ public class OnScreenControls extends View {
             float x = event.getX(index), y = event.getY(index);
             int owner = claim(x, y);
             owners.put(id, owner);
+            owners.remember(id, event.getDeviceId(), TouchTargetMap.normalize(x, getWidth()), TouchTargetMap.normalize(y, getHeight()));
             if (owner == OWNER_GAME)
                 forward(event, index, MotionEvent.ACTION_DOWN);
             else if (owner == OWNER_MENU) {
@@ -478,6 +636,13 @@ public class OnScreenControls extends View {
                 latched = !latched;
                 latch.pressed = latched;
                 performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+            } else if (owner == OWNER_BUTTONS) {
+                Button hit = buttonAt(x, y, 8 * unit);
+                if (hit != null && hit.toggle) {
+                    hit.toggled = !hit.toggled;
+                    if (hit.toggled)
+                        performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+                }
             } else if (owner == OWNER_LEFT_STICK)
                 leftStick.press(id, x, y);
             else if (owner == OWNER_RIGHT_STICK)
@@ -504,21 +669,16 @@ public class OnScreenControls extends View {
             else if (owner == OWNER_MENU)
                 menu.pressed = false;
             else if (owner == OWNER_LEFT_STICK)
-                leftStick.release();
+                leftStick.input.release();
             else if (owner == OWNER_RIGHT_STICK)
-                rightStick.release();
+                rightStick.input.release();
             owners.delete(id);
             break;
         }
         case MotionEvent.ACTION_CANCEL:
-            for (int i = 0; i < event.getPointerCount(); i++)
-                if (owners.get(event.getPointerId(i), -1) == OWNER_GAME)
-                    forward(event, i, MotionEvent.ACTION_CANCEL);
+            releaseControls();
             owners.clear();
-            menu.pressed = false;
-            leftStick.release();
-            rightStick.release();
-            break;
+            return true;
         default:
             break;
         }
@@ -530,88 +690,96 @@ public class OnScreenControls extends View {
     // to the next), the lifting finger left out
     private void updateHeld(MotionEvent event, int action) {
         int lifted = action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP ? event.getActionIndex() : -1;
-        boolean all = action == MotionEvent.ACTION_CANCEL;
-        int held = 0, dpadHeld = 0;
-        for (int i = 0; i < event.getPointerCount() && !all; i++) {
+
+        int dpadHeld = 0;
+        for (Button button : buttons)
+            button.touchHeld = false;
+        for (int i = 0; i < event.getPointerCount(); i++) {
             if (i == lifted)
                 continue;
             int owner = owners.get(event.getPointerId(i), -1);
             float x = event.getX(i), y = event.getY(i);
             if (owner == OWNER_BUTTONS) {
-                Button b = buttonAt(x, y, 4 * unit);
-                if (b != null)
-                    held |= b.bit;
-            } else if (owner == OWNER_DPAD)
+                float slack = action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN ? 8 * unit : 4 * unit;
+                Button button = buttonAt(x, y, slack);
+                if (button != null && !button.toggle)
+                    button.touchHeld = true;
+            } else if (owner == OWNER_DPAD) {
                 dpadHeld |= dpadDirections(x, y);
+            }
         }
-        int before = 0;
-        for (Button b : buttons)
-            if (b.pressed && b != menu)
-                before |= b.bit;
-        before |= dpadBits;
-        for (Button b : buttons)
-            if (b != menu)
-                b.pressed = (held & b.bit) != 0;
+        boolean feedback = (dpadHeld & ~dpadBits) != 0;
+        for (Button button : buttons) {
+            if (button == menu)
+                continue;
+            boolean pressed = !button.hidden && (button.toggle ? button.toggled : button.touchHeld);
+            feedback |= !button.toggle && pressed && !button.pressed;
+            button.pressed = pressed;
+        }
         dpadBits = dpadHeld;
-        if (((held | dpadHeld) & ~before) != 0)
+        if (feedback)
             performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+
         send();
         invalidate();
     }
 
     // eight ways: a direction counts when the finger is within 67.5 degrees of it
     private int dpadDirections(float x, float y) {
-        float dx = x - dpad.centerX(), dy = y - dpad.centerY();
-        float ax = Math.abs(dx), ay = Math.abs(dy);
-        if (Math.hypot(dx, dy) < dpad.width() * 0.12f)
-            return 0;
-        int bits = 0;
-        if (ax > ay * 0.4142f)
-            bits |= dx > 0 ? RIGHT : LEFT;
-        if (ay > ax * 0.4142f)
-            bits |= dy > 0 ? DOWN : UP;
-        return bits;
+        return DPadControl.directions(x - dpad.centerX(), y - dpad.centerY(), dpad.width());
     }
 
     // a finger that isn't on a control: to SDL as a touch, as SDLSurface.onTouch sends it
     private void forward(MotionEvent event, int index, int action) {
-        float w = Math.max(1, getWidth() - 1), h = Math.max(1, getHeight() - 1);
         float pressure = Math.min(1f, event.getPressure(index));
         SDLActivity.onNativeTouch(event.getDeviceId(), event.getPointerId(index), action,
-            event.getX(index) / w, event.getY(index) / h, pressure);
+            TouchTargetMap.normalize(event.getX(index), getWidth()), TouchTargetMap.normalize(event.getY(index), getHeight()), pressure);
     }
 
     private void send() {
-        int held = dpadBits;
+        long wait = syncTouchButtons(false);
+        inputs.beginFrame();
         for (Button b : buttons)
-            if (b.pressed)
-                held |= b.bit;
-        if (latch != null && latched)
-            held |= latch.bit;
+            inputs.update(b.sourceSlot, b.pressed ? b.element.commandMask : 0, false, 0, 0, false, 0, 0);
+        if (latch != null)
+            inputs.update(latch.sourceSlot, latched ? latch.element.commandMask : 0, false, 0, 0, false, 0, 0);
+        inputs.update(dpadSource, dpadBits, false, 0, 0, false, 0, 0);
+        inputs.update(leftSource, 0, leftStick.input.pointer >= 0, leftStick.input.x, leftStick.input.y, false, 0, 0);
+        inputs.update(rightSource, 0, false, 0, 0, rightStick.input.pointer >= 0, rightStick.input.x, rightStick.input.y);
+        inputs.finishFrame();
+        int held = inputs.outputButtons;
         long now = SystemClock.uptimeMillis();
         for (int i = 0; i < 16; i++)
             if ((held & ~heldButtons & (1 << i)) != 0)
                 pressedAt[i] = now;
         heldButtons = held;
-        // a press let go too soon stays down until its time is up
-        long wait = 0;
+        // a press let go too soon stays down until its time is up (unless its opposite direction is now held)
+        int blockedByOpposite = 0;
+        if ((held & UP) != 0)
+            blockedByOpposite |= DOWN;
+        if ((held & DOWN) != 0)
+            blockedByOpposite |= UP;
+        if ((held & LEFT) != 0)
+            blockedByOpposite |= RIGHT;
+        if ((held & RIGHT) != 0)
+            blockedByOpposite |= LEFT;
         for (int i = 0; i < 16; i++) {
+            int bit = 1 << i;
             long left = pressedAt[i] + MIN_PRESS_MS - now;
-            if ((sentButtons & ~held & (1 << i)) != 0 && left > 0) {
-                held |= 1 << i;
-                wait = Math.max(wait, left);
+            if ((sentButtons & ~inputs.inputButtons & ~blockedByOpposite & bit) != 0 && left > 0) {
+                held |= bit;
+                wait = wait == 0 ? left : Math.min(wait, left);
             }
         }
         removeCallbacks(resend);
         if (wait > 0)
             postDelayed(resend, wait);
-        if (held == sentButtons && leftStick.x == sentLx && leftStick.y == sentLy && rightStick.x == sentRx && rightStick.y == sentRy)
+        held = InputStateAggregator.resolveOpposites(held);
+        if (held == sentButtons && inputs.outputLx == sentLx && inputs.outputLy == sentLy && inputs.outputRx == sentRx && inputs.outputRy == sentRy)
             return;
         sentButtons = held;
-        sentLx = leftStick.x;
-        sentLy = leftStick.y;
-        sentRx = rightStick.x;
-        sentRy = rightStick.y;
+        sentLx = inputs.outputLx; sentLy = inputs.outputLy;
+        sentRx = inputs.outputRx; sentRy = inputs.outputRy;
         setState(held, sentLx, sentLy, sentRx, sentRy);
     }
 
@@ -620,19 +788,30 @@ public class OnScreenControls extends View {
     protected void onDraw(Canvas canvas) {
         if (!menuButtonShown())
             return;
+
         float u = unit;
         stroke.setStrokeWidth(2 * u);
         drawButton(canvas, menu, u);
         if (!controlsShown())
             return;
-        for (Button b : buttons)
-            if (b != menu)
-                drawButton(canvas, b, u);
+
+        for (int i = 0; i < buttons.size(); i++) {
+            Button button = buttons.get(i);
+            if (button != menu)
+                drawButton(canvas, button, u);
+        }
         if (latch != null)
             drawButton(canvas, latch, u);
-        drawDpad(canvas, u);
-        drawStick(canvas, leftStick, u);
-        drawStick(canvas, rightStick, u);
+        if (!dpadControl.hidden) {
+            if (dpadControl.shape == TouchLayoutStore.SHAPE_CIRCLE)
+                drawCircularDpad(canvas, u);
+            else
+                drawDpad(canvas);
+        }
+        drawStick(canvas, leftStick);
+        drawStick(canvas, rightStick);
+        if (editor != null)
+            editor.draw(canvas, spots, leftStick, rightStick, u);
     }
 
     private void setFill(boolean pressed) {
@@ -641,22 +820,44 @@ public class OnScreenControls extends View {
     }
 
     private void drawButton(Canvas canvas, Button b, float u) {
+        if (b.hidden)
+            return;
         setFill(b.pressed);
         float cx = b.rect.centerX(), cy = b.rect.centerY();
-        if (b.round) {
+        if (b.circular()) {
             float radius = b.rect.width() / 2;
             canvas.drawCircle(cx, cy, radius, fill);
             canvas.drawCircle(cx, cy, radius, stroke);
         } else {
-            float corner = b.rect.height() / 2;
+            float corner = b.shape == TouchLayoutStore.SHAPE_SQUARE ? 0 : b.shape == TouchLayoutStore.RECTANGLE ? b.rect.height() * .15f : b.rect.height() / 2;
             canvas.drawRoundRect(b.rect, corner, corner, fill);
             canvas.drawRoundRect(b.rect, corner, corner, stroke);
         }
-        int color = b.pressed && b.symbol != SYMBOL_TEXT && b.symbol != SYMBOL_MENU ? 0xff202020 : b.color;
+        int color = b.pressed && b.symbol != SYMBOL_TEXT ? 0xff202020 : b.color;
         float s = b.rect.height() * 0.24f; // a symbol's half size
         symbol.setColor(color);
         symbol.setStrokeWidth(Math.max(2 * u, b.rect.height() * 0.07f));
         switch (b.symbol) {
+
+        case SYMBOL_TOUCH:
+            canvas.drawCircle(cx, cy, s * .22f, symbol);
+            canvas.drawArc(cx - s * .65f, cy - s * .65f, cx + s * .65f, cy + s * .65f, 135, 90, false, symbol);
+            canvas.drawArc(cx - s * .65f, cy - s * .65f, cx + s * .65f, cy + s * .65f, -45, 90, false, symbol);
+            canvas.drawArc(cx - s * 1.1f, cy - s * 1.1f, cx + s * 1.1f, cy + s * 1.1f, 135, 90, false, symbol);
+            canvas.drawArc(cx - s * 1.1f, cy - s * 1.1f, cx + s * 1.1f, cy + s * 1.1f, -45, 90, false, symbol);
+            break;
+        case 6: case 7: case 8: case 9:
+            canvas.save();
+            canvas.rotate((b.symbol - 6) * 90, cx, cy);
+            path.reset();
+            path.moveTo(cx, cy - s);
+            path.lineTo(cx + s, cy + s);
+            path.lineTo(cx - s, cy + s);
+            path.close();
+            canvas.drawPath(path, symbol);
+            canvas.restore();
+            break;
+
         case SYMBOL_TRIANGLE:
             path.reset();
             path.moveTo(cx, cy - s * 1.05f);
@@ -681,20 +882,28 @@ public class OnScreenControls extends View {
             break;
         default:
             text.setColor(b.pressed ? 0xff202020 : Color.WHITE);
-            text.setTextSize(b.label.length() > 1 ? b.rect.height() * 0.42f : b.rect.height() * 0.55f);
+
+            if (b.labelWidth != b.rect.width() || b.labelHeight != b.rect.height()) {
+                text.setTextSize(b.label.length() > 1 ? b.rect.height() * .42f : b.rect.height() * .55f);
+                float availableWidth = b.rect.width() * .78f, measured = text.measureText(b.label);
+                b.labelSize = measured > availableWidth ? text.getTextSize() * availableWidth / measured : text.getTextSize();
+                b.labelWidth = b.rect.width();
+                b.labelHeight = b.rect.height();
+            }
+
+            text.setTextSize(b.labelSize);
             canvas.drawText(b.label, cx, cy - (text.descent() + text.ascent()) / 2, text);
             break;
         }
     }
 
-    private void drawDpad(Canvas canvas, float u) {
+    private void drawDpad(Canvas canvas) {
         float cx = dpad.centerX(), cy = dpad.centerY(), half = dpad.width() / 2, arm = half / 3;
-        int[] bits = { UP, RIGHT, DOWN, LEFT };
         for (int i = 0; i < 4; i++) {
             canvas.save();
             canvas.rotate(90 * i, cx, cy);
             // the up arm, turned into place: a rounded block and its arrow
-            boolean pressed = (dpadBits & bits[i]) != 0;
+            boolean pressed = (dpadBits & DPAD_BITS[i]) != 0;
             setFill(pressed);
             block.set(cx - arm, cy - half, cx + arm, cy - arm * 0.15f);
             canvas.drawRoundRect(block, arm * 0.35f, arm * 0.35f, fill);
@@ -711,15 +920,296 @@ public class OnScreenControls extends View {
         }
     }
 
-    private void drawStick(Canvas canvas, Stick stick, float u) {
-        boolean held = stick.pointer >= 0;
-        float bx = held ? stick.centerX : stick.homeX, by = held ? stick.centerY : stick.homeY;
+
+    private void drawCircularDpad(Canvas canvas, float u) {
+        float cx = dpad.centerX(), cy = dpad.centerY(), radius = dpad.width() / 2, inner = radius * .28f;
+        dpadOuter.set(cx - radius, cy - radius, cx + radius, cy + radius);
+        dpadHub.set(cx - inner, cy - inner, cx + inner, cy + inner);
         setFill(false);
-        canvas.drawCircle(bx, by, stick.radius, fill);
-        canvas.drawCircle(bx, by, stick.radius, stroke);
-        float kx = bx + stick.x * stick.radius, ky = by + stick.y * stick.radius;
+        canvas.drawCircle(cx, cy, radius, fill);
+        stroke.setStrokeWidth(2 * u);
+        canvas.drawCircle(cx, cy, radius, stroke);
+        canvas.drawCircle(cx, cy, inner, stroke);
+        for (int i = 0; i < DPAD_BITS.length; i++) {
+            boolean pressed = (dpadBits & DPAD_BITS[i]) != 0;
+            canvas.save();
+            canvas.rotate(90 * i, cx, cy);
+            if (pressed) {
+                path.reset();
+                path.arcTo(dpadOuter, 225, 90);
+                path.arcTo(dpadHub, 315, -90);
+                path.close();
+                fill.setColor(0x99ffffff);
+                canvas.drawPath(path, fill);
+            }
+            float diagonal = .70710678f;
+            canvas.drawLine(cx + inner * diagonal, cy - inner * diagonal,
+                cx + radius * diagonal, cy - radius * diagonal, stroke);
+            path.reset();
+            path.moveTo(cx, cy - radius * .80f);
+            path.lineTo(cx + radius * .075f, cy - radius * .69f);
+            path.lineTo(cx - radius * .075f, cy - radius * .69f);
+            path.close();
+            fill.setColor(pressed ? 0xff202020 : 0xddffffff);
+            canvas.drawPath(path, fill);
+            canvas.restore();
+        }
+    }
+
+    private void drawStick(Canvas canvas, Stick stick) {
+        if (stick.hidden)
+            return;
+        boolean held = stick.input.pointer >= 0;
+        if (editor == null && stick.floatingMode() && !held && !stick.idle)
+            return;
+        float bx = held ? stick.input.centerX : stick.homeX, by = held ? stick.input.centerY : stick.homeY;
+        setFill(false);
+        if (editor != null || stick.base) {
+            canvas.drawCircle(bx, by, stick.radius, fill);
+            canvas.drawCircle(bx, by, stick.radius, stroke);
+        }
+        float kx = bx + stick.input.x * stick.radius, ky = by + stick.input.y * stick.radius;
         setFill(held);
-        canvas.drawCircle(kx, ky, stick.radius * 0.45f, fill);
-        canvas.drawCircle(kx, ky, stick.radius * 0.45f, stroke);
+        if (editor != null || stick.knob) {
+            canvas.drawCircle(kx, ky, stick.radius * .45f, fill);
+            canvas.drawCircle(kx, ky, stick.radius * .45f, stroke);
+        }
+    }
+
+    // Android MotionEvent pointer IDs are 0–31. Use both a separate SDL device
+    // and a disjoint finger range because Vita3K tracks the finger ID on its own.
+    private static final int SYNTHETIC_DEVICE = Integer.MIN_VALUE + 2;
+    private static final int SYNTHETIC_FINGER_BASE = 1000;
+
+    private final TouchLayoutPreferences preferences;
+    private TouchLayoutStore savedLayout = new TouchLayoutStore();
+    private TouchLayoutStore draftLayout;
+    private boolean layoutReadFailed;
+    private TouchLayoutEditor editor;
+    private final List<LayoutControl> editableControls = new ArrayList<>();
+    private int insetLeft, insetTop, insetRight, insetBottom;
+
+    void beginEditing(TouchLayoutEditor newEditor) {
+        releaseControls();
+        editor = newEditor;
+        draftLayout = savedLayout.copy();
+        refreshEditingLayout();
+    }
+
+    void endEditing() {
+        editor = null;
+        draftLayout = null;
+        rebuildExtraButtons();
+        layoutControls();
+        invalidate();
+    }
+
+    boolean saveDraft() {
+        if (!preferences.save(draftLayout))
+            return false;
+        savedLayout = draftLayout;
+        layoutReadFailed = false;
+        return true;
+    }
+
+    boolean layoutReadFailed() {
+        return layoutReadFailed;
+    }
+
+    void resetDraft() {
+        draftLayout = new TouchLayoutStore();
+        refreshEditingLayout();
+    }
+
+    TouchLayoutStore draft() {
+        return draftLayout;
+    }
+
+    void refreshEditingLayout() {
+        rebuildExtraButtons();
+        layoutControls();
+        invalidate();
+    }
+
+    private TouchLayoutStore activeLayout() {
+        return draftLayout != null ? draftLayout : savedLayout;
+    }
+
+    List<LayoutControl> editableControls() {
+        return editableControls;
+    }
+
+    RectF safeBounds() {
+        return safeBounds;
+    }
+
+    private void rebuildEditableControls() {
+        editableControls.clear();
+        editableControls.addAll(buttons);
+        if (latch != null)
+            editableControls.add(latch);
+        editableControls.add(dpadControl);
+        editableControls.add(leftStick);
+        editableControls.add(rightStick);
+    }
+
+    private void rebuildExtraButtons() {
+        buttons.removeIf(button -> button.slot >= 0);
+        for (TouchLayoutStore.Extra extra : activeLayout().extras()) {
+            ControlElement element = new ControlElement(extra.id(), ControlElement.Type.BUTTON, 800, extra.mask());
+            String label = extra.touch() ? "Screen touch" : ButtonAppearance.label(extra.mask());
+            int symbol = extra.touch() ? SYMBOL_TOUCH : ButtonAppearance.symbol(extra.mask());
+            int color = ButtonAppearance.faceColor(extra.mask());
+            Button button = new Button(element, label, symbol, label, color, true);
+            button.slot = extra.slot();
+            button.touchButton = extra.touch();
+            button.toggle = extra.toggle();
+            button.targetX = extra.targetX();
+            button.targetY = extra.targetY();
+            button.sourceSlot = inputs.register(element);
+            buttons.add(button);
+        }
+        rebuildEditableControls();
+    }
+
+    private void applyLayout() {
+        TouchLayoutStore layout = activeLayout();
+        boolean custom = !settingsMenuOpen || editor != null;
+        float side = Math.min(getWidth(), getHeight());
+        for (LayoutControl control : editableControls) {
+            String id = control.element.id;
+            control.shape = TouchLayoutStore.DEFAULT_SHAPE;
+            control.hidden = custom && control != menu && layout.hidden(id);
+            if (control instanceof Button button && button.slot >= 0) {
+                float half = side * .07f;
+                button.rect.set(getWidth() / 2f - half, getHeight() / 2f - half,
+                    getWidth() / 2f + half, getHeight() / 2f + half);
+                button.hidden |= !custom;
+            }
+            if (control instanceof Stick stick) {
+                JSONObject options = custom ? layout.analog(stick == leftStick) : new JSONObject();
+                stick.configure(options);
+                stick.hidden |= !options.optBoolean("enabled", true);
+            }
+            TouchLayoutStore.Geometry geometry = custom ? layout.geometry(id) : null;
+            if (geometry != null) {
+                control.shape = geometry.shape();
+                float x = TouchTargetMap.safe(geometry.x()) * getWidth(), y = TouchTargetMap.safe(geometry.y()) * getHeight();
+                float w = Math.min(safeBounds.width(), geometry.width() * side);
+                float h = Math.min(safeBounds.height(), geometry.height() * side);
+                control.rect.set(x - w / 2, y - h / 2, x + w / 2, y + h / 2);
+            }
+            clampControl(control, control.rect);
+            if (control instanceof Stick stick)
+                stick.updateGeometry();
+        }
+    }
+
+    private void clampControl(LayoutControl control, RectF rect) {
+        float width = rect.width(), height = rect.height();
+        float maxWidth = Math.max(1, safeBounds.width()), maxHeight = Math.max(1, safeBounds.height());
+        if (control.squareGeometry || (control instanceof Button button
+            && (button.circular() || control.shape == TouchLayoutStore.SHAPE_SQUARE))) {
+            width = height = Math.min(width, height);
+            maxWidth = maxHeight = Math.min(maxWidth, maxHeight);
+        }
+        float minSize = Math.min(24 * Math.min(density, unit), Math.min(maxWidth, maxHeight));
+        width = clamp(width, minSize, maxWidth);
+        height = clamp(height, minSize, maxHeight);
+        float x = clamp(rect.centerX(), safeBounds.left + width / 2, safeBounds.right - width / 2);
+        float y = clamp(rect.centerY(), safeBounds.top + height / 2, safeBounds.bottom - height / 2);
+        rect.set(x - width / 2, y - height / 2, x + width / 2, y + height / 2);
+    }
+
+    void position(LayoutControl control, float x, float y, float width, float height, int shape) {
+        control.shape = shape;
+        scratchBounds.set(x - width / 2, y - height / 2, x + width / 2, y + height / 2);
+        clampControl(control, scratchBounds);
+        control.rect.set(scratchBounds);
+        if (control instanceof Stick stick)
+            stick.updateGeometry();
+        invalidate();
+    }
+
+    void rememberPosition(LayoutControl control) {
+        RectF rect = control.rect;
+        float side = Math.min(getWidth(), getHeight());
+        draftLayout.setGeometry(control.element.id, new TouchLayoutStore.Geometry(
+            rect.centerX() / getWidth(), rect.centerY() / getHeight(),
+            rect.width() / side, rect.height() / side, control.shape));
+    }
+
+    void restoreControl(LayoutControl control) {
+        String id = control.element.id;
+        draftLayout.setHidden(id, false);
+        if (control instanceof Stick stick) {
+            boolean left = stick == leftStick;
+            JSONObject options = draftLayout.analog(left);
+            options.remove("enabled"); // layouts from the original draft stored this separately
+            draftLayout.setAnalog(left, options);
+        }
+        layoutControls();
+        invalidate();
+    }
+
+    boolean isLeftStick(LayoutControl control) {
+        return control == leftStick;
+    }
+
+    boolean isMenu(LayoutControl control) {
+        return control == menu;
+    }
+
+    boolean isLatch(LayoutControl control) {
+        return control == latch;
+    }
+
+    private long syncTouchButtons(boolean cancel) {
+        long now = SystemClock.uptimeMillis(), wait = 0;
+        boolean active = !cancel && editor == null && !settingsMenuOpen && controlsShown();
+        for (int i = 0; i < buttons.size(); i++) {
+            Button button = buttons.get(i);
+            if (!button.touchButton)
+                continue;
+            boolean down = active && !button.hidden && button.pressed;
+            if (down == button.touchSent)
+                continue;
+            if (down) {
+                // Vita accepts coordinates up to, but excluding, the far edge.
+                button.sentTouchX = TouchTargetMap.screenX(Math.min(button.targetX, 1919 / 1920f), getWidth(), getHeight());
+                button.sentTouchY = TouchTargetMap.screenY(Math.min(button.targetY, 1087 / 1088f), getWidth(), getHeight());
+                button.touchDownAt = now;
+            } else if (active) {
+                long remaining = button.touchDownAt + MIN_PRESS_MS - now;
+                if (remaining > 0) {
+                    wait = wait == 0 ? remaining : Math.min(wait, remaining);
+                    continue;
+                }
+            }
+            int action = down ? MotionEvent.ACTION_DOWN : cancel ? MotionEvent.ACTION_CANCEL : MotionEvent.ACTION_UP;
+            SDLActivity.onNativeTouch(SYNTHETIC_DEVICE, SYNTHETIC_FINGER_BASE + button.slot, action,
+                button.sentTouchX, button.sentTouchY, down ? 1 : 0);
+            button.touchSent = down;
+        }
+        return wait;
+    }
+
+    private void rememberPointers(MotionEvent event) {
+        for (int i = 0; i < event.getPointerCount(); i++)
+            owners.remember(event.getPointerId(i), event.getDeviceId(),
+                TouchTargetMap.normalize(event.getX(i), getWidth()), TouchTargetMap.normalize(event.getY(i), getHeight()));
+    }
+
+    private void clearPendingVirtualInput() {
+        removeCallbacks(resend);
+        removeCallbacks(analogFrame);
+        analogScheduled = false;
+        Arrays.fill(pressedAt, 0);
+        heldButtons = 0;
+        inputs.clear();
+        if (sentButtons != 0 || sentLx != 0 || sentLy != 0 || sentRx != 0 || sentRy != 0)
+            setState(0, 0, 0, 0, 0);
+        sentButtons = 0;
+        sentLx = sentLy = sentRx = sentRy = 0;
     }
 }

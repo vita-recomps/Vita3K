@@ -16,6 +16,7 @@
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
 #include "settings.h"
+#include "input.h"
 
 #include <util/fs.h>
 #include <util/string_utils.h>
@@ -88,12 +89,16 @@ std::optional<std::string> check(const SettingSpec &spec, const std::string &tex
         return std::nullopt;
     }
     case Kind::Choice: {
+        const auto lower = string_utils::tolower(text);
         const auto it = std::find_if(spec.choices.begin(), spec.choices.end(), [&](const std::string &c) {
-            return string_utils::tolower(c) == string_utils::tolower(text);
+            return string_utils::tolower(c) == lower;
         });
-        if (it == spec.choices.end())
-            return std::nullopt;
-        return *it;
+        if (it != spec.choices.end())
+            return *it;
+        const auto alias = spec.choice_aliases.find(lower);
+        if (alias != spec.choice_aliases.end())
+            return alias->second;
+        return std::nullopt;
     }
     case Kind::Path:
     case Kind::Text:
@@ -366,6 +371,10 @@ Settings load_settings(const fs::path &dir, const std::string &id, const IniLayo
         out.vsync = values.get_bool("display.vsync");
     if (declared("display.filter"))
         out.filter = values.get("display.filter");
+    if (declared("display.fps_counter"))
+        out.fps_counter = values.get("display.fps_counter");
+    if (declared("display.custom_textures"))
+        out.custom_textures = values.get_bool("display.custom_textures");
     if (declared("audio.volume"))
         out.volume = values.get_int("audio.volume");
     if (declared("recompiled.enabled"))
@@ -395,20 +404,35 @@ Settings load_settings(const fs::path &dir, const std::string &id, const IniLayo
         out.net_trace = values.get_bool("debug.net_trace");
     if (declared("debug.gpu"))
         out.gpu = values.get_int("debug.gpu");
+    if (declared("debug.hitch_log_ms"))
+        out.hitch_log_ms = values.get_int("debug.hitch_log_ms");
+    if (declared("debug.export_textures"))
+        out.export_textures = values.get("debug.export_textures");
     if (declared("debug.gpu_driver"))
         out.gpu_driver = values.get("debug.gpu_driver");
     out.keyboard = values.section("keyboard");
     out.gamepad = values.section("gamepad");
 
+    // A touch the game binds by default starts from that binding, so a line the file lacks keeps the
+    // default: a file from before [touch] existed gets only the line the Controls page changed (e.g.
+    // black_rite_key), and the touch's spot and other inputs must survive the next start.
     std::map<std::string, TouchBinding> touches;
+    const auto touch_entry = [&](const std::string &name) -> TouchBinding & {
+        auto it = touches.find(name);
+        if (it == touches.end()) {
+            const auto def = std::find_if(default_touches.begin(), default_touches.end(), [&](const TouchBinding &t) { return t.name == name; });
+            it = touches.emplace(name, def != default_touches.end() ? *def : TouchBinding{}).first;
+        }
+        return it->second;
+    };
     const auto &touch_values = values.section("touch");
     for (const auto &[name, value] : touch_values) {
         if (name.ends_with("_key"))
-            touches[name.substr(0, name.size() - 4)].keys = value;
+            touch_entry(name.substr(0, name.size() - 4)).keys = value;
         else if (name.ends_with("_gamepad"))
-            touches[name.substr(0, name.size() - 8)].gamepad = value;
+            touch_entry(name.substr(0, name.size() - 8)).gamepad = value;
         else {
-            auto &touch = touches[name];
+            auto &touch = touch_entry(name);
             char comma = 0;
             std::istringstream in(value);
             if (!(in >> touch.x >> comma >> touch.y) || comma != ',' || touch.x < 0 || touch.x >= 960 || touch.y < 0 || touch.y >= 544) {
@@ -420,7 +444,8 @@ Settings load_settings(const fs::path &dir, const std::string &id, const IniLayo
     for (auto &[name, touch] : touches) {
         if (touch.x < 0)
             continue;
-        if (!touch_values.contains(name)) {
+        // a default touch (its name already set) has its spot; any other needs its x, y line
+        if (touch.name.empty() && !touch_values.contains(name)) {
             out.warnings.push_back("touch." + name + "_key/_gamepad without touch." + name + " = x, y");
             continue;
         }
@@ -493,9 +518,20 @@ SettingSpec filter() {
 #else
     const char *const target = "the window";
 #endif
-    SettingSpec s{ "filter", Kind::Choice, "Bilinear", 0, 0, { "Bilinear", "Nearest", "Bicubic", "FXAA", "FSR" },
-        fmt::format("How the picture is scaled to {}: Bilinear, Nearest, Bicubic, FXAA, FSR.", target) };
+    SettingSpec s{ "filter", Kind::Choice, "Bilinear", 0, 0, { "Bilinear", "Nearest", "Bicubic", "FXAA", "CAS", "FSR" },
+        fmt::format("How the picture is scaled to {}: Bilinear, Nearest, Bicubic, FXAA, CAS, FSR.", target) };
     s.live = true;
+    return s;
+}
+
+SettingSpec fps_counter() {
+    SettingSpec s{ "fps_counter", Kind::Choice, "off", 0, 0, { "off", "fps", "frametime", "stats", "graph" },
+        "A frame counter in the top left corner: off, fps (frames a second), frametime (and the\n"
+        "milliseconds a frame), stats (and the lowest, average and highest of the last minute), graph\n"
+        "(and a graph of them)." };
+    s.live = true;
+    s.title = "FPS counter";
+    s.choice_labels = { "Off", "FPS", "FPS, frame time", "FPS, frame time, min/avg/max", "All, with a graph" };
     return s;
 }
 
@@ -504,6 +540,17 @@ SettingSpec mipmaps(bool on_by_default) {
         "Smooth textures that shimmer in motion (the ground, walls): build mip levels for the repeating\n"
         "textures the game ships without them (Off: as on the Vita). Read when the game starts." };
     s.title = "Smooth textures (mipmaps)";
+    return s;
+}
+
+SettingSpec custom_textures() {
+    SettingSpec s{ "custom_textures", Kind::Bool, "false", 0, 0, {},
+        "Draw replacement textures from textures/import/<title ID>/ (in this folder, shared by all\n"
+        "players) in place of the game's of the same hash: DDS (BC1-BC7, any size, its own mips) or\n"
+        "PNG, named <hash>.dds or .png as [debug] export_textures writes them. A DDS in an _SRGB format\n"
+        "is read as gamma corrected, whatever the game's texture says. F9 reads the folder again.\n"
+        "Off: the game's textures (and cheaper hashing). Read when the game starts." };
+    s.title = "Custom textures";
     return s;
 }
 
@@ -561,17 +608,28 @@ IniSection debug(const std::string &id) {
             { "gpu", Kind::Int, "0", 0, 16, {},
                 fmt::format("The graphics card: 0 picks one (a dedicated card first); N, the Nth of the\n"
                             "\"Vulkan devices\" {}/vita3k.log lists (for a laptop that starts on the wrong one).", id) },
+            { "export_textures", Kind::Choice, "off", 0, 0, { "off", "png", "dds" },
+                fmt::format("Write each texture the game draws to {}/textures/export/<title ID>/, named by its hash, to\n"
+                            "make [display] custom_textures from: png (to edit) or dds (the game's compression and\n"
+                            "mips). Player 1 only. It slows the first sight of each texture. Read when the game starts.",
+                    id) },
+            { "hitch_log_ms", Kind::Int, "100", 0, 1000, {},
+                fmt::format("A game frame slower than this many milliseconds gets a \"Hitch\" line in {}/vita3k.log,\n"
+                            "with the shaders built meanwhile (for a stutter report). 0: off.", id) },
 #ifdef __ANDROID__
             { "gpu_driver", Kind::Text, "auto", 0, 0, {},
                 "The Vulkan driver: auto (the driver package installed last from drivers/, such as the Turnip\n"
                 "the game offers to download on Adreno GPUs; else the system's), system, or the name of a\n"
-                "package (<name> for drivers/<name>.adpkg.zip). One that fails to load falls back to the system's." },
+                "package (<name> for drivers/<name>.adpkg.zip). One that fails to load or crashes on startup\n"
+                "falls back to the device's own driver." },
 #endif
         } };
     for (auto &spec : s.settings) {
         // the validation layer comes with a PC's Vulkan SDK
         if (spec.key == "validation_layer")
             spec.desktop_only = true;
+        if (spec.key == "hitch_log_ms")
+            spec.title = "Log slow frames (ms)";
 #ifdef __ANDROID__
         // the settings menu offers the packages on the device (a Text setting can only be changed in the
         // settings file, which a player can't reach on Android)
@@ -596,24 +654,24 @@ IniSection keyboard(const std::string &extra_help) {
         "Right, Return, Space, Tab, Backspace, Escape, Left Shift, Right Shift, Left Ctrl, Right Ctrl,\n"
         "Left Alt, Right Alt, F1-F12, Keypad 0-9, or the W3C key codes (Comma, Period, Slash, Semicolon,\n"
         "Quote, BracketLeft, Minus, Equal ...). Also l2 and r2 (U and O unless set), a PS TV's L2/R2.\n"
-        "The mouse is the touchscreen: left button front, right button rear."
+        "Mouse buttons: MouseX1, MouseX2 (the side buttons), and MouseLeft, MouseRight, which press their\n"
+        "button only while the mouse camera has the cursor; otherwise the mouse is the touchscreen (left\n"
+        "button front, right button rear). The settings menu's Controls page changes them too."
             + (extra_help.empty() ? "" : "\n" + extra_help) };
     s.free_keys = true;
-    s.body = "cross = X\ncircle = C\nsquare = Z\ntriangle = V\nl = Q\nr = E\nstart = Return\nselect = Right Shift\n"
-             "up = Up\ndown = Down\nleft = Left\nright = Right\n"
-             "analog_up = W\nanalog_down = S\nanalog_left = A\nanalog_right = D\n"
-             "right_analog_up = I\nright_analog_down = K\nright_analog_left = J\nright_analog_right = L\n";
+    s.body = default_keyboard_lines();
     return s;
 }
 
 IniSection gamepad() {
     IniSection s{ "gamepad",
-        "Vita button = one gamepad button: south, east, west, north (the face buttons; on an Xbox pad\n"
-        "A, B, X, Y), leftshoulder, rightshoulder, start, back, guide, dpup, dpdown, dpleft, dpright,\n"
-        "leftstick, rightstick. The gamepad's sticks are the Vita's sticks." };
+        "Vita button = up to two gamepad buttons, comma separated: south, east, west, north (the face\n"
+        "buttons; on an Xbox pad A, B, X, Y), leftshoulder, rightshoulder, start, back, guide, dpup,\n"
+        "dpdown, dpleft, dpright, leftstick, rightstick, or a trigger, lefttrigger or righttrigger (which\n"
+        "stays a PS TV's L2 or R2 as well), e.g. up = dpup, righttrigger; nothing after the = unbinds it.\n"
+        "The gamepad's sticks are the Vita's sticks. The settings menu's Controls page changes them too." };
     s.free_keys = true;
-    s.body = "cross = south\ncircle = east\nsquare = west\ntriangle = north\nl = leftshoulder\nr = rightshoulder\n"
-             "start = start\nselect = back\nup = dpup\ndown = dpdown\nleft = dpleft\nright = dpright\n";
+    s.body = default_gamepad_lines();
     return s;
 }
 
@@ -625,7 +683,7 @@ IniSection mouse() {
         "dialog and switching to another window release it until they are done.",
         {
             { "camera", Kind::Bool, "true", 0, 0, {}, "Off: the mouse is only the touchscreen, the cursor is never captured." },
-            { "capture_key", Kind::Text, "Tab", 0, 0, {}, "Key(s) that capture and release the cursor, up to two, as in [keyboard]." },
+            { "capture_key", Kind::Text, "Tab", 0, 0, {}, "Up to two keys or mouse buttons that capture and release the cursor. Game bindings take priority." },
             { "sensitivity", Kind::Float, "1", 0.2, 4, {},
                 "How far the camera turns for a mouse motion (0.2-4). 1: a full turn for 7200 counts (23 cm at\n"
                 "800 dpi). The camera turns at most as fast as with the stick fully pushed, so a flick faster\n"
@@ -650,8 +708,9 @@ IniSection touch(const std::string &body) {
     IniSection s{ "touch",
         "Keys and gamepad buttons that hold a finger on the touchscreen for as long as they are held.\n"
         "Each touch is <name> = x, y (a point on the 960x544 screen), with <name>_key (up to two keys,\n"
-        "as in [keyboard]) and <name>_gamepad (one button as in [gamepad], or lefttrigger or\n"
-        "righttrigger). The mouse is the touchscreen as well." };
+        "as in [keyboard]) and <name>_gamepad (up to two buttons or triggers, as in [gamepad]). The\n"
+        "mouse is the touchscreen as well. The settings menu's Controls page changes the keys and\n"
+        "buttons." };
     s.free_keys = true;
     s.body = body;
     return s;

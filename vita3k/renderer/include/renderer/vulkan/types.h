@@ -44,7 +44,7 @@ constexpr bool is_frame_timestamp_in_flight(const uint64_t frame_timestamp, cons
 
 struct TextureStagingBuffer {
     vkutil::Buffer buffer;
-    uint32_t used_so_far = 0;
+    vk::DeviceSize used_so_far = 0;
     uint64_t scene_timestamp = ~0;
     uint64_t frame_timestamp = ~0;
     vk::Fence waiting_fence;
@@ -54,7 +54,8 @@ struct TextureCacheEntry {
     vkutil::Image texture;
     bool is_cube;
     uint16_t mip_count;
-    uint32_t memory_needed;
+    uint16_t uploaded_mip_count = 1;
+    vk::DeviceSize memory_needed;
 };
 
 struct VKTextureCache : public TextureCache {
@@ -207,9 +208,8 @@ struct PostSurfaceSyncRequest {
 
 using CallbackRequestFunction = std::function<void()>;
 struct CallbackRequest {
-    // use a pointer so the size is similar to other elements of WaitThreadRequest
-    // and not to have to mess with move semantics
-    CallbackRequestFunction *callback;
+    std::shared_ptr<CallbackRequestFunction> callback;
+    bool wait_for_gpu = false;
 };
 
 // only used with the DoubleBuffer Method

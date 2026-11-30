@@ -48,8 +48,10 @@
 #include <mem/functions.h>
 #include <modules/module_parent.h>
 #include <packages/functions.h>
+#include <packages/license.h>
 #include <packages/pkg.h>
 #include <renderer/state.h>
+#include <renderer/texture_cache.h>
 #include <sdl-frontend/session.h>
 #include <touch/state.h>
 #include <util/log.h>
@@ -72,10 +74,12 @@
 #include <stb_image_write.h>
 
 #include <array>
+#include <string_view>
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <ctime>
 #include <fstream>
 #include <mutex>
@@ -83,6 +87,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace game_frontend {
@@ -90,14 +95,65 @@ namespace game_frontend {
 #ifdef __ANDROID__
 void android_window_created(SDL_Window *window); // android.cpp
 void android_install_driver_packages(const fs::path &game_dir); // android.cpp
+std::vector<std::string> android_driver_names(); // android.cpp
 std::string android_gpu_driver(const std::string &setting); // android.cpp
+std::string android_driver_check_and_arm_startup(const std::string &driver_name); // android.cpp
+void android_driver_clear_startup_guard(); // android.cpp
 void android_set_emuenv(EmuEnvState *emuenv); // android.cpp
+void android_set_session(app::AppSessionController *session); // android.cpp
 void android_configure_screen_controls(bool enabled, int size, int opacity, const std::vector<std::pair<float, float>> &spots,
     uint32_t latch_button, const std::string &latch_label);
 void android_settings_menu_open(bool open);
+bool android_menu_action(const std::string &action);
+bool android_touch_editor_closed();
 #endif
 
 namespace {
+
+// The test driver's gamepad (the input pipe's "gamepad", v3kdrive gpad:): a virtual gamepad of SDL's,
+// attached on first use, holding exactly the inputs named. It reaches the game and the settings menu
+// as a real one does; from then on gamepads count without the window's focus too.
+void hold_test_gamepad(const std::vector<std::string> &names) {
+    static SDL_Joystick *joystick = nullptr;
+    // the triggers rest at the axis minimum (0 on the gamepad), the sticks at 0
+    const auto set_triggers = [](const std::set<int> &held) {
+        for (const int axis : { SDL_GAMEPAD_AXIS_LEFT_TRIGGER, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER })
+            SDL_SetJoystickVirtualAxis(joystick, axis, held.contains(axis) ? SDL_JOYSTICK_AXIS_MAX : SDL_JOYSTICK_AXIS_MIN);
+    };
+    if (!joystick) {
+        // the test driver never gives the window focus, and SDL ignores gamepads without it
+        SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+        SDL_VirtualJoystickDesc desc;
+        SDL_INIT_INTERFACE(&desc);
+        desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+        desc.naxes = SDL_GAMEPAD_AXIS_COUNT;
+        desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+        desc.name = "Test driver gamepad";
+        const SDL_JoystickID id = SDL_AttachVirtualJoystick(&desc);
+        joystick = id ? SDL_OpenJoystick(id) : nullptr;
+        if (!joystick) {
+            LOG_WARN("Input pipe: no virtual gamepad ({})", SDL_GetError());
+            return;
+        }
+        set_triggers({});
+        LOG_INFO("Input pipe: virtual gamepad attached");
+    }
+    std::set<int> buttons, axes;
+    for (const auto &name : names) {
+        const std::string lower = string_utils::tolower(name);
+        if (lower == "lefttrigger")
+            axes.insert(SDL_GAMEPAD_AXIS_LEFT_TRIGGER);
+        else if (lower == "righttrigger")
+            axes.insert(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER);
+        else if (const int button = gamepad_button_from_name(lower); button >= 0)
+            buttons.insert(button);
+        else
+            LOG_WARN("Input pipe: no gamepad input named '{}'", name);
+    }
+    for (int button = 0; button < SDL_GAMEPAD_BUTTON_COUNT; button++)
+        SDL_SetJoystickVirtualButton(joystick, button, buttons.contains(button));
+    set_triggers(axes);
+}
 
 void set_env(const char *name, const std::string &value) {
 #ifdef _WIN32
@@ -272,20 +328,47 @@ void record_frames(EmuEnvState &emuenv, const fs::path &dir, int count) {
     renderer->run_on_render_thread(*step);
 }
 
+// the content ID a licence file (work.bin, .rif: SceNpDrmLicense) is for, or empty when it can't be read
+std::string license_content_id(const std::string &license) {
+    fs::ifstream file(fs_utils::utf8_to_path(license), std::ios::binary);
+    SceNpDrmLicense rif{};
+    if (!file || !file.read(reinterpret_cast<char *>(&rif), sizeof(rif)))
+        return {};
+    return std::string(rif.content_id, strnlen(rif.content_id, sizeof(rif.content_id)));
+}
+
 // a pkg's licence as a zRIF: from --zrif, from a licence file (work.bin, .rif), or, for a patch or
-// a game installed before, from the licence already in the Vita file system
-std::string pkg_zrif(const fs::path &pkg, const std::string &zrif, const std::string &license, const fs::path &vita_fs) {
+// a game installed before, from the licence already in the Vita file system. A licence file for
+// other content (another game's work.bin picked by mistake, ss-delta #25) would only fail the pkg's
+// decryption with no word of why: it is refused by name, and the installed licence used when there
+// is one. When none fits, `problem` says why in a line for the player (the setup screens show it).
+std::string pkg_zrif(const fs::path &pkg, const std::string &zrif, const std::string &license, const fs::path &vita_fs, std::string &problem) {
     if (!zrif.empty())
         return zrif;
     if (!license.empty()) {
         fs::ifstream file(fs_utils::utf8_to_path(license), std::ios::binary | std::ios::ate);
         if (!file) {
             LOG_ERROR("Licence {} could not be read", license);
+            problem = "its licence file could not be read.";
             return {};
         }
-        return rif2zrif(file);
+        const std::string for_id = license_content_id(license);
+        const std::string pkg_id = pkg_content_id(pkg);
+        if (for_id.empty() || pkg_id.empty() || for_id == pkg_id)
+            return rif2zrif(file);
+        LOG_ERROR("Licence {} is for {}, not for {} ({}): it can't decrypt it", license, for_id, pkg, pkg_id);
+        if (std::string installed = find_pkg_zrif(pkg, vita_fs); !installed.empty()) {
+            LOG_WARN("{}: the licence already installed for {} is used instead", pkg, pkg_id);
+            return installed;
+        }
+        LOG_ERROR("{} needs the licence (work.bin or .rif) for {}", pkg, pkg_id);
+        problem = fmt::format("the licence picked is for {}, not for this package. Pick the work.bin or .rif for {}.", for_id, pkg_id);
+        return {};
     }
-    return find_pkg_zrif(pkg, vita_fs);
+    std::string installed = find_pkg_zrif(pkg, vita_fs);
+    if (installed.empty())
+        problem = "it needs its licence: pick its work.bin or .rif with it.";
+    return installed;
 }
 
 struct InstallItem {
@@ -309,6 +392,70 @@ fs::path dump_license_file(const InstallItem &item, const fs::path &temp) {
     }
     zrif2rif(item.zrif, file);
     return temp;
+}
+
+// [display] fps_counter onto Vita3K's performance overlay (the renderer draws it): off, or its detail
+// levels in order (fps, frametime, stats, graph), in the top left corner
+void apply_fps_counter(Config &cfg, const std::string &value) {
+    static constexpr std::array<std::string_view, 4> levels{ "fps", "frametime", "stats", "graph" };
+    const auto it = std::find(levels.begin(), levels.end(), value);
+    cfg.performance_overlay = it != levels.end();
+    cfg.performance_overlay_detail = cfg.performance_overlay ? static_cast<int>(MINIMUM) + static_cast<int>(it - levels.begin()) : static_cast<int>(MINIMUM);
+    cfg.performance_overlay_position = static_cast<int>(TOP_LEFT);
+}
+
+// The language packs of `title_id` that may be offered beside the game's own [game] language choices.
+std::vector<LanguagePack> valid_language_packs(const Profile &profile, const fs::path &vita_fs,
+    const std::string &title_id, const std::vector<std::string> &own, bool log_rejected) {
+    std::vector<LanguagePack> offered;
+    const auto region = profile.title_languages.find(title_id);
+    const auto has = [](const std::vector<std::string> &list, const std::string &key) {
+        return std::find(list.begin(), list.end(), key) != list.end();
+    };
+    std::vector<std::string> seen;
+    for (const auto &pack : language_packs(vita_fs, title_id)) {
+        if (has(own, pack.language)) {
+            if (log_rejected)
+                LOG_WARN("Language pack {}: \"{}\" is one of the game's own languages; not offered", pack.name, pack.language);
+            continue;
+        }
+        if (has(seen, pack.language))
+            continue;
+        if (pack.base.empty() || !(region == profile.title_languages.end() ? has(own, pack.base) : has(region->second, pack.base))) {
+            if (log_rejected)
+                LOG_WARN("Language pack {}: runs on {}, which the {} game doesn't have; not offered", pack.name,
+                    pack.base.empty() ? "no language it names for this title" : pack.base, title_id);
+            continue;
+        }
+        seen.push_back(pack.language);
+        offered.push_back(pack);
+    }
+    return offered;
+}
+
+// [game] language (packaged_mods.h): the language packs of profile.title_id whose base language its
+// game has, added after the game's own languages (and so to the settings menu, which reads
+// profile.ini). The game's own choices stay first; a pack with the key of one of them isn't offered.
+// Returns the packs offered: the only ones startup may pick.
+std::vector<LanguagePack> add_language_packs(Profile &profile, const fs::path &vita_fs, std::vector<std::string> &own_languages) {
+    std::vector<LanguagePack> offered;
+    SettingSpec *spec = nullptr;
+    for (auto &section : profile.ini.sections)
+        if (section.name == "game")
+            for (auto &s : section.settings)
+                if (s.key == "language" && s.kind == SettingSpec::Kind::Choice)
+                    spec = &s;
+    if (!spec)
+        return offered;
+    own_languages = spec->choices;
+    offered = valid_language_packs(profile, vita_fs, profile.title_id, own_languages, true);
+    for (const auto &pack : offered) {
+        if (spec->choice_labels.size() < spec->choices.size())
+            spec->choice_labels.insert(spec->choice_labels.end(), spec->choices.begin() + spec->choice_labels.size(), spec->choices.end());
+        spec->choices.push_back(pack.language);
+        spec->choice_labels.push_back(pack.label);
+    }
+    return offered;
 }
 
 } // namespace
@@ -524,6 +671,11 @@ int run(Profile &profile, int argc, char *argv[]) {
     // in a folder of their own.
     ctx.data_dir = ctx.player == 1 ? ctx.exe_dir / profile.id / "" : ctx.exe_dir / profile.id / fmt::format("player{}", ctx.player) / "";
     fs::create_directories(ctx.data_dir);
+    const fs::path step_error = ctx.data_dir / "step-error.txt";
+    if (!install_firmware.empty() || !install_content.empty() || !remove_mods.empty()) {
+        boost::system::error_code ec;
+        fs::remove(step_error, ec);
+    }
     root_paths.set_config_path(ctx.data_dir);
     root_paths.set_log_path(ctx.data_dir);
     root_paths.set_shared_path(ctx.data_dir);
@@ -618,10 +770,6 @@ int run(Profile &profile, int argc, char *argv[]) {
     LOG_INFO("{} on {}", profile.id, window_title);
     LOG_INFO_IF(ctx.player > 1, "Player {} (Vita user {})", ctx.player, ctx.user_id);
     LOG_INFO("CPU: {}", util::get_system_info());
-    for (const auto &line : settings.warnings)
-        LOG_WARN("{}.ini: ignored \"{}\"", profile.id, line);
-    for (const auto &arg : unknown_args)
-        LOG_WARN("Command line: ignored \"{}\"", arg);
 
     // a game released in several regions: the installed one runs (title_id first), or --title-id's
     std::vector<std::string> title_ids{ profile.title_id };
@@ -646,6 +794,24 @@ int run(Profile &profile, int argc, char *argv[]) {
         }
         LOG_INFO("Title: {}", profile.title_id);
     }
+
+    // [game] language may name a language pack of this title: offered, and the settings read again
+    std::vector<std::string> own_languages;
+    const auto offered_packs = add_language_packs(profile, settings.vita_fs, own_languages);
+    if (!offered_packs.empty())
+        settings = read_settings();
+    for (const auto &line : settings.warnings)
+        LOG_WARN("{}.ini: ignored \"{}\"", profile.id, line);
+    for (const auto &arg : unknown_args)
+        LOG_WARN("Command line: ignored \"{}\"", arg);
+    ctx.base_language = settings.values.get("game.language");
+    for (const auto &pack : offered_packs)
+        if (pack.language == ctx.base_language) {
+            LOG_INFO("Language: {} ({} {}, a language pack running on {})", pack.label, pack.name, pack.version, pack.base);
+            ctx.language_pack = pack.language;
+            ctx.base_language = pack.base;
+            break;
+        }
 
     if (profile.hooks.before_init) {
         if (const auto exit_code = profile.hooks.before_init(ctx))
@@ -705,11 +871,23 @@ int run(Profile &profile, int argc, char *argv[]) {
         set_env("VITA3K_NET_TRACE", "1");
     if (const char *trace = std::getenv("VITA3K_NET_TRACE"); trace && trace[0] == '1')
         LOG_INFO("Ad Hoc Play: every packet sent and received is logged ([debug] net_trace)");
+    // [debug] hitch_log_ms: SceDisplay logs a slower game frame; read once, before the game starts
+    if (!std::getenv("VITA3K_HITCH_MS"))
+        set_env("VITA3K_HITCH_MS", std::to_string(settings.hitch_log_ms));
     cfg.disable_surface_sync = settings.surface_sync == 3;
     cfg.memory_mapping = "double-buffer";
 #ifdef __ANDROID__
     // a Turnip build or another libadrenotools package in the app's files/driver/ (ss-delta 09-android)
     cfg.custom_driver_name = android_gpu_driver(settings.gpu_driver);
+    if (const std::string crashed = android_driver_check_and_arm_startup(cfg.custom_driver_name); !crashed.empty()) {
+        LOG_WARN("Vulkan driver '{}' crashed during the previous startup; falling back to the device's own driver and resetting [debug] gpu_driver = system", crashed);
+        cfg.custom_driver_name.clear();
+        settings.gpu_driver = "system";
+        settings.values.values["debug.gpu_driver"] = "system";
+        std::string error;
+        if (!save_setting(settings_file(ctx.exe_dir, profile.id, ctx.player), "debug", "gpu_driver", "system", error))
+            LOG_ERROR("Settings: {}", error);
+    }
     LOG_INFO("Vulkan driver: {} ([debug] gpu_driver = {})", cfg.custom_driver_name.empty() ? "the system's" : cfg.custom_driver_name, settings.gpu_driver);
 #endif
     // a pipeline seen for the first time is compiled in the background (its draws are skipped
@@ -721,6 +899,13 @@ int run(Profile &profile, int argc, char *argv[]) {
     cfg.resolution_multiplier = settings.scale;
     cfg.v_sync = settings.vsync;
     cfg.screen_filter = settings.filter;
+    apply_fps_counter(cfg, settings.fps_counter);
+    // [display] custom_textures and [debug] export_textures: Vita3K's texture replacement
+    // (apply_renderer_config hands them to the texture cache; its folders are set below, once the
+    // renderer exists). Players 2 and up only import: one copy writes the export.
+    cfg.import_textures = settings.custom_textures;
+    cfg.export_textures = ctx.player == 1 && settings.export_textures != "off";
+    cfg.export_as_png = settings.export_textures != "dds";
     // --dump-elfs runs the game unseen (a setup's step): no sound either
     cfg.audio_volume = dump_elfs_seconds > 0 ? 0 : settings.volume;
     if (profile.hooks.configure)
@@ -755,9 +940,20 @@ int run(Profile &profile, int argc, char *argv[]) {
     }
     if (emuenv.cfg.controller_binds.size() != 15 || emuenv.cfg.controller_axis_binds.size() != 6)
         app::reset_controller_binding(emuenv);
+    constexpr auto left_stick_key = "game.left_stick_sensitivity";
+    constexpr auto right_stick_key = "game.right_stick_sensitivity";
+    const auto apply_stick_sensitivity = [&](const std::string &key, float &stick_sensitivity) {
+        if (!settings.values.values.contains(key))
+            return;
+        const float sensitivity = static_cast<float>(settings.values.get_float(key));
+        std::lock_guard lock(emuenv.ctrl.mutex);
+        stick_sensitivity = sensitivity;
+    };
+    apply_stick_sensitivity(left_stick_key, emuenv.ctrl.left_stick_sensitivity);
+    apply_stick_sensitivity(right_stick_key, emuenv.ctrl.right_stick_sensitivity);
     {
         std::vector<std::string> binding_warnings;
-        apply_bindings(emuenv.cfg, settings.keyboard, settings.gamepad, binding_warnings);
+        apply_bindings(emuenv, settings.keyboard, settings.gamepad, binding_warnings);
         for (const auto &line : binding_warnings)
             LOG_WARN("{}.ini: {}", profile.id, line);
     }
@@ -771,6 +967,12 @@ int run(Profile &profile, int argc, char *argv[]) {
 
     if (!install_firmware.empty() || !install_content.empty() || !remove_mods.empty()) {
         bool ok = true;
+        // a line per part that failed, for the player: written to <id>/step-error.txt beside the log,
+        // which the setup screens (setup.py, Android's BuildActivity) show instead of an exit code
+        std::vector<std::string> problems;
+        const auto failed = [&](const std::string &item, const std::string &why) {
+            problems.push_back(fmt::format("{}: {}", fs_utils::path_to_utf8(fs_utils::utf8_to_path(item).filename()), why));
+        };
         for (const auto &pup : install_firmware) {
             LOG_INFO("Installing firmware {}", pup);
             fs::create_directories(emuenv.vita_fs_path);
@@ -781,6 +983,13 @@ int run(Profile &profile, int argc, char *argv[]) {
         for (const auto &item : install_content) {
             const fs::path path = fs_utils::utf8_to_path(item.path);
             LOG_INFO("Installing {}", item.path);
+            // a part that fails without a reason of its own gets the log's
+            const bool ok_before = ok;
+            const size_t problems_before = problems.size();
+            const auto note_failure = [&] {
+                if (ok_before && !ok && problems.size() == problems_before)
+                    failed(item.path, "could not be installed; the game's log says why.");
+            };
             // a dump that carries a rePatch mod beside the game's own content: the content first (below),
             // then the mod (after it), rather than the mod alone
             const bool content_and_mod = holds_game_content(path);
@@ -804,9 +1013,11 @@ int run(Profile &profile, int argc, char *argv[]) {
                     found - installed, found);
                 ok = installed > 0 && installed == found && ok;
             } else if (string_utils::tolower(path.extension().string()) == ".pkg") {
-                std::string zrif = pkg_zrif(path, item.zrif, item.license, emuenv.vita_fs_path);
+                std::string problem;
+                std::string zrif = pkg_zrif(path, item.zrif, item.license, emuenv.vita_fs_path, problem);
                 if (zrif.empty()) {
-                    LOG_ERROR("{}: no licence (give --license <work.bin> or --zrif after it)", item.path);
+                    LOG_ERROR("{}: no licence that fits it (give --license <work.bin> or --zrif after it)", item.path);
+                    failed(item.path, problem.empty() ? "no licence that fits it." : problem);
                     ok = false;
                     continue;
                 }
@@ -831,15 +1042,32 @@ int run(Profile &profile, int argc, char *argv[]) {
                     ok = *mod && ok;
                 }
             }
+            note_failure();
         }
         for (const auto &id : remove_mods)
             ok = remove_packaged_mod(emuenv.vita_fs_path, id, title_ids) && ok;
         // packaged mods merged again into an archive a rePatch mod just replaced (an undub's)
         if (!install_content.empty())
             for (const auto &id : title_ids)
-                if (fs::is_directory(emuenv.vita_fs_path / "ux0" / "rePatch" / id))
-                    refresh_packaged_mods(emuenv.vita_fs_path, id);
+                if (fs::is_directory(emuenv.vita_fs_path / "ux0" / "rePatch" / id)) {
+                    std::string pack_for_id;
+                    if (!ctx.language_pack.empty()) {
+                        if (id == profile.title_id)
+                            pack_for_id = ctx.language_pack;
+                        else {
+                            const auto id_packs = valid_language_packs(profile, emuenv.vita_fs_path, id, own_languages, false);
+                            if (std::any_of(id_packs.begin(), id_packs.end(), [&](const LanguagePack &p) { return p.language == ctx.language_pack; }))
+                                pack_for_id = ctx.language_pack;
+                        }
+                    }
+                    refresh_packaged_mods(emuenv.vita_fs_path, id, pack_for_id, ctx.player == 1);
+                }
         LOG_INFO("{} {}", remove_mods.empty() || !install_content.empty() ? "Installation" : "Removal", ok ? "done" : "failed");
+        if (!ok && !problems.empty()) {
+            fs::ofstream file(step_error, std::ios::binary);
+            for (const auto &line : problems)
+                file << line << '\n';
+        }
 #ifdef _WIN32
         CoUninitialize();
 #endif
@@ -884,9 +1112,12 @@ int run(Profile &profile, int argc, char *argv[]) {
     // [game] repatch (layout::repatch; false in a game without it): mods in ux0/rePatch/<title ID>/,
     // before the game's hook, which may serve copies of the game's files made from them
     if (settings.values.get_bool("game.repatch"))
-        apply_repatch(emuenv, profile.title_id);
+        apply_repatch(emuenv, profile.title_id, ctx.language_pack, ctx.player == 1);
     else if (fs::is_directory(emuenv.vita_fs_path / "ux0" / "rePatch" / profile.title_id))
         LOG_INFO("rePatch: mods off ([game] repatch = false): the game's own files are read");
+    LOG_WARN_IF(!ctx.language_pack.empty() && !settings.values.get_bool("game.repatch"),
+        "Language: {} is a language pack, and mods are off ([game] repatch = false): the game runs in {}",
+        ctx.language_pack, ctx.base_language);
 
     if (profile.hooks.before_run)
         profile.hooks.before_run(ctx);
@@ -898,6 +1129,7 @@ int run(Profile &profile, int argc, char *argv[]) {
     {
         std::vector<std::string> touch_warnings;
         touches.configure(settings.touches, touch_warnings, profile.touch_targets);
+        sync_claimed_gamepad_buttons(emuenv, touches.claimed_gamepad_buttons());
         for (const auto &line : touch_warnings)
             LOG_WARN("{}.ini: {}", profile.id, line);
     }
@@ -909,6 +1141,7 @@ int run(Profile &profile, int argc, char *argv[]) {
     std::vector<input::PhysicalKeyCode> capture_keys;
     bool capture_wanted = false; // the player captured the cursor
     bool captured = false; // SDL's relative mouse mode is on
+    int user_marks = 0; // F5's lines in the log
     const auto configure_mouse = [&](bool report) {
         if (!has_mouse_camera)
             return;
@@ -917,7 +1150,25 @@ int run(Profile &profile, int argc, char *argv[]) {
             profile.camera_angles, profile.mouse_turn);
         std::vector<std::string> warnings;
         capture_keys = parse_keys(settings.values.get("mouse.capture_key"), "mouse.capture_key", warnings);
-        if (report)
+        if (settings.values.get_bool("mouse.camera")) {
+            const auto uses_key = [&](input::PhysicalKeyCode key, const std::string &list) {
+                std::vector<std::string> ignored;
+                const auto codes = parse_keys(list, "", ignored);
+                return std::find(codes.begin(), codes.end(), key) != codes.end();
+            };
+            std::erase_if(capture_keys, [&](input::PhysicalKeyCode key) {
+                const bool bound = std::any_of(button_bindings().begin(), button_bindings().end(), [&](const auto &button) {
+                    const auto it = settings.keyboard.find(button.name);
+                    return uses_key(key, it == settings.keyboard.end() ? button.keys : it->second);
+                }) || std::any_of(settings.touches.begin(), settings.touches.end(), [&](const auto &touch) {
+                    return uses_key(key, touch.keys);
+                });
+                if (bound)
+                    warnings.push_back("mouse.capture_key: " + key_name(key) + " already has a game binding. Middle-click can still capture the cursor.");
+                return bound;
+            });
+        }
+        if (report || !warnings.empty())
             for (const auto &line : warnings)
                 LOG_WARN("{}.ini: {}", profile.id, line);
         if (!settings.values.get_bool("mouse.camera"))
@@ -959,6 +1210,17 @@ int run(Profile &profile, int argc, char *argv[]) {
     // are written to the settings file here, on the main thread, and the live ones applied.
     app::AppSessionController *session_ptr = nullptr; // set once the session exists, below
     std::shared_ptr<SettingsMenu> menu;
+#ifdef __ANDROID__
+    bool touch_editor_requested = false;
+    bool touch_editor_open = false;
+#endif
+    const auto toggle_capture = [&](input::PhysicalKeyCode key) {
+        if (!mouse_camera_on() || menu
+            || std::find(capture_keys.begin(), capture_keys.end(), key) == capture_keys.end())
+            return false;
+        capture_wanted = !capture_wanted;
+        return true;
+    };
     bool select_held = false, select_used = false;
     std::chrono::steady_clock::time_point select_down{};
 #ifdef __ANDROID__
@@ -970,17 +1232,56 @@ int run(Profile &profile, int argc, char *argv[]) {
         for (const auto &touch : settings.touches)
             if (!profile.touch_targets.contains(touch.name))
                 spots.emplace_back(touch.x, touch.y);
+        // Sizing is managed in the touch layout editor; keep on_screen_size in settings.cpp for old ini files.
         android_configure_screen_controls(settings.values.get_bool("controls.on_screen"),
-            settings.values.get_int("controls.on_screen_size"), settings.values.get_int("controls.on_screen_opacity"), spots,
+            100, settings.values.get_int("controls.on_screen_opacity"), spots,
             profile.screen_latch.button, profile.screen_latch.label);
     };
 #endif
     const auto apply_change = [&](const SettingsMenu::Change &change) {
+#ifdef __ANDROID__
+        if (change.section == "android_action") {
+            if (change.key == "controls")
+                touch_editor_requested = true;
+            else
+                android_menu_action(change.key);
+            return;
+        }
+#endif
         std::string error;
         if (!save_setting(settings_file(ctx.exe_dir, profile.id, ctx.player), change.section, change.key, change.value, error))
             LOG_ERROR("Settings menu: {}", error);
-        settings.values.values[change.section + "." + change.key] = change.value;
         LOG_INFO("Settings menu: [{}] {} = {}", change.section, change.key, change.value);
+        // the Controls page: [keyboard], [gamepad] and [touch], applied at once
+        if (change.section == "keyboard" || change.section == "gamepad" || change.section == "touch") {
+            settings.values.free_sections[change.section][change.key] = change.value;
+            std::vector<std::string> warnings;
+            if (change.section == "touch") {
+                const bool keys = change.key.ends_with("_key");
+                const std::string name = change.key.substr(0, change.key.size() - (keys ? 4 : 8));
+                for (auto &touch : settings.touches)
+                    if (touch.name == name)
+                        (keys ? touch.keys : touch.gamepad) = change.value;
+                touches.configure(settings.touches, warnings, profile.touch_targets);
+                if (!keys)
+                    sync_claimed_gamepad_buttons(emuenv, touches.claimed_gamepad_buttons());
+            } else {
+                const bool is_keyboard = change.section == "keyboard";
+                (is_keyboard ? settings.keyboard : settings.gamepad)[change.key] = change.value;
+                const std::map<std::string, std::string> line{ { change.key, change.value } };
+                apply_bindings(emuenv, is_keyboard ? line : std::map<std::string, std::string>{},
+                    is_keyboard ? std::map<std::string, std::string>{} : line, warnings);
+                if (!is_keyboard)
+                    sync_claimed_gamepad_buttons(emuenv, touches.claimed_gamepad_buttons());
+                keyboard.refresh(emuenv);
+            }
+            if (change.section != "gamepad")
+                configure_mouse(false);
+            for (const auto &warning : warnings)
+                LOG_WARN("Settings menu: {}", warning);
+            return;
+        }
+        settings.values.values[change.section + "." + change.key] = change.value;
         const std::string key = change.section + "." + change.key;
         if (key == "display.fullscreen" && window)
             SDL_SetWindowFullscreen(window, change.value == "true");
@@ -992,8 +1293,16 @@ int run(Profile &profile, int argc, char *argv[]) {
             emuenv.renderer->set_vsync_state(change.value == "true");
         else if (key == "display.filter" && emuenv.renderer)
             emuenv.renderer->set_screen_filter(change.value);
+        else if (key == "display.fps_counter") {
+            apply_fps_counter(emuenv.cfg, change.value);
+            app::sync_perf_overlay_config(emuenv);
+        }
         else if (key == "audio.volume")
             emuenv.audio.set_global_volume(std::clamp(std::atoi(change.value.c_str()), 0, 100) / 100.f);
+        else if (key == left_stick_key)
+            apply_stick_sensitivity(key, emuenv.ctrl.left_stick_sensitivity);
+        else if (key == right_stick_key)
+            apply_stick_sensitivity(key, emuenv.ctrl.right_stick_sensitivity);
         else if (key == "multiplayer.peers" && !net_utils::local_adhoc_player())
             net_utils::set_lan_peers_text(change.value); // the next broadcast goes to them (a game's lan mode)
         else if (change.section == "mouse") {
@@ -1006,10 +1315,41 @@ int run(Profile &profile, int argc, char *argv[]) {
             configure_screen_controls();
 #endif
     };
+#ifdef __ANDROID__
+    // Refresh the [debug] gpu_driver choices from disk so packages imported via the document picker
+    // appear immediately in the settings menu without needing an extra restart.
+    const auto refresh_android_drivers = [&] {
+        std::vector<std::string> choices = { "auto", "system" };
+        std::vector<std::string> labels = { "Auto (newest package)", "Device's own" };
+        for (const auto &name : android_driver_names()) {
+            choices.push_back(name);
+            labels.push_back(name);
+        }
+        for (auto &section : profile.ini.sections) {
+            if (section.name != "debug")
+                continue;
+            for (auto &spec : section.settings) {
+                if (spec.key == "gpu_driver") {
+                    spec.choices = choices;
+                    spec.choice_labels = labels;
+                }
+            }
+        }
+        if (menu)
+            menu->set_choices("debug", "gpu_driver", std::move(choices), std::move(labels));
+    };
+#endif
     const auto open_menu = [&] {
+        if (dump_elfs_seconds > 0)
+            return;
+#ifdef __ANDROID__
+        if (touch_editor_open || touch_editor_requested)
+            return;
+        refresh_android_drivers();
+#endif
         if (menu || !session_ptr || !emuenv.overlay_manager || !emuenv.renderer)
             return;
-        menu = emuenv.overlay_manager->create<SettingsMenu>(profile.ini, settings.values, profile.name);
+        menu = emuenv.overlay_manager->create<SettingsMenu>(profile.ini, settings.values, profile.name, settings.touches, profile.default_touches);
         emuenv.renderer->hide_pause_overlay = true;
         session_ptr->set_pause_reason(app::AppSessionPauseReason::Menu, true);
         emuenv.overlay_manager->attach_thread_input("settings_menu", menu);
@@ -1017,6 +1357,10 @@ int run(Profile &profile, int argc, char *argv[]) {
         android_settings_menu_open(true);
 #endif
         LOG_INFO("Settings menu: open");
+    };
+    const auto release_menu_pause = [&] {
+        session_ptr->set_pause_reason(app::AppSessionPauseReason::Menu, false);
+        emuenv.renderer->hide_pause_overlay = false;
     };
     const auto close_menu = [&] {
         if (!menu)
@@ -1027,16 +1371,35 @@ int run(Profile &profile, int argc, char *argv[]) {
             apply_change(change);
         emuenv.overlay_manager->remove<SettingsMenu>();
         menu.reset();
-        session_ptr->set_pause_reason(app::AppSessionPauseReason::Menu, false);
-        emuenv.renderer->hide_pause_overlay = false;
 #ifdef __ANDROID__
         android_settings_menu_open(false);
+        // Retain the Menu pause across the handoff, including its Ad Hoc rules.
+        if (std::exchange(touch_editor_requested, false)) {
+            touch_editor_open = android_menu_action("controls");
+            if (touch_editor_open)
+                return;
+        }
 #endif
+        release_menu_pause();
         LOG_INFO("Settings menu: closed");
     };
 
     auto last_title = std::chrono::steady_clock::now();
     sdl_frontend::Hooks hooks;
+    // texture replacement ([display] custom_textures, [debug] export_textures): <id>/textures/
+    // import|export/<title ID>/, player 1's folder for every player. Set on each new renderer before
+    // its late_init starts the texture cache, so the first draw already uses them (the renderer's
+    // default is the player's own folder, and the app path it would add is empty then)
+    hooks.on_renderer = [&] {
+        const auto &cc = emuenv.cfg.current_config;
+        if (!emuenv.renderer || !(cc.import_textures || cc.export_textures))
+            return;
+        emuenv.renderer->texture_replacement_folder = ctx.exe_dir / profile.id / "textures";
+        emuenv.renderer->texture_replacement_game_id = profile.title_id;
+        LOG_INFO("Texture replacement: import {} from {}, export {}", cc.import_textures ? "on" : "off",
+            fs_utils::path_to_utf8(emuenv.renderer->texture_replacement_folder / "import" / profile.title_id),
+            cc.export_textures ? settings.export_textures : "off");
+    };
     hooks.on_window = [&](SDL_Window *w) {
         window = w;
         if (!window)
@@ -1109,17 +1472,42 @@ int run(Profile &profile, int argc, char *argv[]) {
                 return;
             }
         }
+        // a Controls page binding waiting for its new key or button: the input goes to it and nowhere
+        // else (releases still reach the keyboard state)
+        if (menu && menu->binding_wait()) {
+            switch (event.type) {
+            case SDL_EVENT_KEY_DOWN:
+                if (event.key.key == SDLK_F1)
+                    close_menu();
+                else if (!event.key.repeat)
+                    menu->bind_key(event.key.scancode);
+                return;
+            case SDL_EVENT_MOUSE_BUTTON_DOWN:
+                if (event.button.which != SDL_TOUCH_MOUSEID && event.button.which != SDL_PEN_MOUSEID)
+                    menu->bind_mouse(event.button.button);
+                return;
+            case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+                menu->bind_gamepad_button(event.gbutton.button);
+                return;
+            case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+                if ((event.gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || event.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) && event.gaxis.value > 16384)
+                    menu->bind_gamepad_trigger(event.gaxis.axis);
+                break;
+            default:
+                break;
+            }
+        }
         switch (event.type) {
         case SDL_EVENT_KEY_DOWN:
             if (event.key.repeat)
                 break;
             other_input_used();
-            if (mouse_camera_on() && !menu
-                && std::find(capture_keys.begin(), capture_keys.end(), key_from_scancode(event.key.scancode)) != capture_keys.end()) {
-                // the capture key captures or releases the cursor, and is no Vita button then
-                capture_wanted = !capture_wanted;
+#ifndef __ANDROID__
+            // (on Android the system's Back and a device's extra buttons arrive as keys too: no keyboard)
+            ctx.last_input = InputDevice::Keyboard;
+#endif
+            if (toggle_capture(key_from_scancode(event.key.scancode)))
                 break;
-            }
             if (event.key.key == SDLK_ESCAPE && captured)
                 capture_wanted = false; // and Esc goes on to the game, if it is bound (it closes an open menu only)
             if (event.key.key == SDLK_F1) {
@@ -1129,7 +1517,27 @@ int run(Profile &profile, int argc, char *argv[]) {
                     open_menu();
             } else if (event.key.key == SDLK_ESCAPE && menu)
                 close_menu();
-            else if (event.key.key == SDLK_F11 || (event.key.key == SDLK_RETURN && (event.key.mod & SDL_KMOD_ALT)))
+#ifndef __ANDROID__
+            else if (menu && (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER)
+                && !(event.key.mod & SDL_KMOD_ALT))
+                menu->on_button_pressed(overlay::pad_button::cross, false);
+#endif
+            else if (event.key.key == SDLK_F5) {
+                // "that just happened": a line in the log to find the moment by in a bug report. A
+                // binding on F5 still presses its button
+                LOG_INFO("User mark {} at frame {} (F5)", ++user_marks, emuenv.display.frames_set.load());
+                keyboard.key(emuenv, event.key.scancode, true);
+            } else if (event.key.key == SDLK_F9) {
+                // [display] custom_textures: the import folder is read again and every texture
+                // uploaded again (on the render thread), to see a texture pack's changes without a
+                // restart. A binding on F9 still presses its button
+                if (emuenv.renderer && emuenv.cfg.current_config.import_textures)
+                    if (renderer::TextureCache *cache = emuenv.renderer->get_texture_cache()) {
+                        cache->request_replacement_refresh();
+                        LOG_INFO("Custom textures read again (F9)");
+                    }
+                keyboard.key(emuenv, event.key.scancode, true);
+            } else if (event.key.key == SDLK_F11 || (event.key.key == SDLK_RETURN && (event.key.mod & SDL_KMOD_ALT)))
                 SDL_SetWindowFullscreen(window, !(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN));
             else if (event.key.key == SDLK_F12) {
                 const auto t = std::time(nullptr);
@@ -1157,12 +1565,29 @@ int run(Profile &profile, int argc, char *argv[]) {
         case SDL_EVENT_MOUSE_BUTTON_DOWN:
         case SDL_EVENT_MOUSE_BUTTON_UP: {
             const bool down = event.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+            const bool physical_mouse = event.button.which != SDL_TOUCH_MOUSEID && event.button.which != SDL_PEN_MOUSEID;
             mouse_used();
+#ifndef __ANDROID__
+            // a real mouse's click, not one SDL made from a touch or a pen (a touchscreen PC, the Steam Deck)
+            if (down && physical_mouse)
+                ctx.last_input = InputDevice::Keyboard;
+#endif
+            if (down && physical_mouse && toggle_capture(mouse_button_code(event.button.button)))
+                break;
             if (event.button.button == SDL_BUTTON_MIDDLE && down && mouse_camera_on() && !menu)
                 capture_wanted = !capture_wanted;
-            // the captured cursor touches nothing: it is hidden, and stays where it was captured
-            if (captured)
+            // the side buttons are bindings ([keyboard], [touch]: MouseX1, MouseX2)
+            if (event.button.button == SDL_BUTTON_X1 || event.button.button == SDL_BUTTON_X2) {
+                keyboard.mouse_button(emuenv, event.button.button, down);
                 break;
+            }
+            // the captured cursor touches nothing: it is hidden, and stays where it was captured; its left
+            // and right buttons are bindings then (MouseLeft, MouseRight)
+            if (captured) {
+                if (event.button.button == SDL_BUTTON_LEFT || event.button.button == SDL_BUTTON_RIGHT)
+                    keyboard.mouse_button(emuenv, event.button.button, down);
+                break;
+            }
             set_mouse(event.button.x, event.button.y);
             if (event.button.button == SDL_BUTTON_LEFT)
                 touch.mouse_button_left = down;
@@ -1175,16 +1600,24 @@ int run(Profile &profile, int argc, char *argv[]) {
             break;
         // a gamepad hides the cursor while the window has the focus (the cursor is the whole desktop's)
         case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
-            if (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS)
+            if (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) {
                 other_input_used();
+                ctx.last_input = InputDevice::Gamepad;
+            }
             break;
         case SDL_EVENT_GAMEPAD_AXIS_MOTION:
             // past a quarter of the way, so a resting stick's drift doesn't count
-            if (std::abs(event.gaxis.value) > 8192 && (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS))
+            if (std::abs(event.gaxis.value) > 8192 && (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS)) {
                 other_input_used();
+                ctx.last_input = InputDevice::Gamepad;
+            }
             break;
         case SDL_EVENT_WINDOW_FOCUS_GAINED:
             touch.renderer_focused = true;
+#ifdef __ANDROID__
+            if (menu)
+                refresh_android_drivers();
+#endif
             break;
         case SDL_EVENT_WINDOW_FOCUS_LOST:
             keyboard.release_all(emuenv);
@@ -1231,6 +1664,33 @@ int run(Profile &profile, int argc, char *argv[]) {
             else
                 open_menu();
         }
+        // keys the test driver pressed (v3kdrive key:<name>): down and up through SDL's queue, so they
+        // reach on_event as the window's own would; and the gamepad inputs it holds (v3kdrive gpad:)
+        std::vector<std::string> keys;
+        std::optional<std::vector<std::string>> pad_inputs;
+        {
+            const std::lock_guard<std::mutex> lock(emuenv.ctrl.mutex);
+            keys.swap(emuenv.ctrl.injected_keys);
+            pad_inputs.swap(emuenv.ctrl.injected_gamepad);
+        }
+        if (pad_inputs)
+            hold_test_gamepad(*pad_inputs);
+        for (const auto &name : keys) {
+            const SDL_Keycode key = SDL_GetKeyFromName(name.c_str());
+            if (key == SDLK_UNKNOWN) {
+                LOG_WARN("Input pipe: no key named '{}'", name);
+                continue;
+            }
+            for (const bool down : { true, false }) {
+                SDL_Event event{};
+                event.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+                event.key.windowID = window ? SDL_GetWindowID(window) : 0;
+                event.key.key = key;
+                event.key.scancode = SDL_GetScancodeFromKey(key, nullptr);
+                event.key.down = down;
+                SDL_PushEvent(&event);
+            }
+        }
         if (menu) {
             for (const auto &change : menu->take_changes())
                 apply_change(change);
@@ -1241,9 +1701,21 @@ int run(Profile &profile, int argc, char *argv[]) {
                 SDL_Event quit{};
                 quit.type = SDL_EVENT_QUIT;
                 SDL_PushEvent(&quit);
-            } else if (menu->close_requested())
+            }
+#ifdef __ANDROID__
+            else if (touch_editor_requested)
+                close_menu();
+#endif
+            else if (menu->close_requested())
                 close_menu();
         }
+#ifdef __ANDROID__
+        if (touch_editor_open && android_touch_editor_closed()) {
+            touch_editor_open = false;
+            release_menu_pause();
+            LOG_INFO("Touch layout editor: closed");
+        }
+#endif
         {
             // Select (Back, View) held for a second on any gamepad: the menu, open or closed
             bool select = false;
@@ -1269,8 +1741,14 @@ int run(Profile &profile, int argc, char *argv[]) {
         // the first ticks, before the game creates its textures
         if (!mipmaps_set && emuenv.renderer) {
             mipmaps_set = true;
-            emuenv.renderer->generate_mips = settings.values.get_bool("display.mipmaps");
-            LOG_INFO("generated mipmaps: {}", emuenv.renderer->generate_mips ? "on" : "off");
+#ifdef __ANDROID__
+            android_driver_clear_startup_guard();
+#endif
+            const bool mipmaps = settings.values.get_bool("display.mipmaps");
+            emuenv.renderer->generate_mips = mipmaps;
+            emuenv.renderer->smooth_mip_sampling = mipmaps && profile.smooth_mip_sampling;
+            LOG_INFO("generated mipmaps: {}{}", mipmaps ? "on" : "off",
+                emuenv.renderer->smooth_mip_sampling ? " (full chains, clamped LOD bias, trilinear)" : "");
             // [debug] surface_sync: which scenes wait for the GPU
             emuenv.renderer->surface_sync_wait = settings.surface_sync < 3 ? settings.surface_sync : 0;
             LOG_INFO("surface sync: {}", std::array<const char *, 4>{ "exact", "targeted", "latent", "off" }[settings.surface_sync]);
@@ -1358,8 +1836,12 @@ int run(Profile &profile, int argc, char *argv[]) {
                     // a finger the mouse held lifts
                     emuenv.touch.mouse_button_left = false;
                     emuenv.touch.mouse_button_right = false;
-                } else
+                } else {
                     mouse_camera.clear(emuenv);
+                    // and the buttons the captured mouse held as bindings let go
+                    keyboard.mouse_button(emuenv, SDL_BUTTON_LEFT, false);
+                    keyboard.mouse_button(emuenv, SDL_BUTTON_RIGHT, false);
+                }
                 LOG_INFO("Mouse camera: cursor {}", captured ? "captured" : "released");
             }
             // motion the test driver sent through the input pipe, as if the captured mouse moved
@@ -1404,6 +1886,13 @@ int run(Profile &profile, int argc, char *argv[]) {
 
     app::AppSessionController session(emuenv);
     session_ptr = &session;
+#ifdef __ANDROID__
+    // the pause in the background (android.cpp) reaches the session until run() leaves, before it goes
+    android_set_session(&session);
+    struct SessionLink {
+        ~SessionLink() { android_set_session(nullptr); }
+    } session_link;
+#endif
     const int exit_code = sdl_frontend::run(emuenv, session, AppLaunchRequest{ .app_path = profile.title_id }, hooks);
 
 #ifdef _WIN32
