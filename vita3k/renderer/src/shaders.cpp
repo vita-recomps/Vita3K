@@ -15,6 +15,7 @@
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
+#include <renderer/cache_io.h>
 #include <renderer/shaders.h>
 
 #include <renderer/vulkan/state.h>
@@ -33,21 +34,46 @@ namespace renderer {
 
 bool get_shaders_cache_hashs(State &renderer) {
     const std::string hash_file_name = fmt::format("hashs-{}.dat", (renderer.current_backend == Backend::OpenGL) ? "gl" : "vk");
+    const fs::path hash_file_path = renderer.shaders_path / hash_file_name;
 
-    fs::ifstream shaders_hashs(renderer.shaders_path / hash_file_name, std::ios::in | std::ios::binary);
+    fs::ifstream shaders_hashs(hash_file_path, std::ios::in | std::ios::binary);
     if (!shaders_hashs.is_open())
         return false;
 
+    shaders_hashs.seekg(0, fs::ifstream::end);
+    const auto end_pos = shaders_hashs.tellg();
+    shaders_hashs.seekg(0);
+    constexpr size_t header_size = sizeof(size_t) + 2 * sizeof(uint32_t);
+    if (end_pos < 0 || static_cast<size_t>(end_pos) < header_size) {
+        shaders_hashs.close();
+        LOG_WARN("Shader cache hash file is corrupted, ignoring it.");
+        if (!renderer.shader_cache_read_only) {
+            boost::system::error_code ec;
+            fs::remove(hash_file_path, ec);
+        }
+        return false;
+    }
+    const size_t file_size = static_cast<size_t>(end_pos);
+
     renderer.shaders_cache_hashs.clear();
     // Read size of hashes list
-    size_t size;
+    size_t size = 0;
     shaders_hashs.read((char *)&size, sizeof(size));
 
     // Check version of cache
-    uint32_t versionInFile;
+    uint32_t versionInFile = 0;
     shaders_hashs.read((char *)&versionInFile, sizeof(uint32_t));
-    uint32_t features_mask;
+    uint32_t features_mask = 0;
     shaders_hashs.read((char *)&features_mask, sizeof(uint32_t));
+    if (!shaders_hashs.good()) {
+        shaders_hashs.close();
+        LOG_WARN("Shader cache hash file is corrupted, ignoring it.");
+        if (!renderer.shader_cache_read_only) {
+            boost::system::error_code ec;
+            fs::remove(hash_file_path, ec);
+        }
+        return false;
+    }
     if (versionInFile != shader::CURRENT_VERSION || features_mask != renderer.get_features_mask()) {
         shaders_hashs.close();
         if (renderer.shader_cache_read_only)
@@ -61,12 +87,23 @@ bool get_shaders_cache_hashs(State &renderer) {
         return false;
     }
 
+    if (!cache_io::validate_shader_hashes_body_size(file_size, header_size, size, 2 * sizeof(Sha256Hash))) {
+        shaders_hashs.close();
+        LOG_WARN("Shader cache hash file is corrupted, ignoring it.");
+        if (!renderer.shader_cache_read_only) {
+            boost::system::error_code ec;
+            fs::remove(hash_file_path, ec);
+        }
+        return false;
+    }
+
     if (renderer.current_backend == Backend::Vulkan) {
         // Read the pipeline cache
         dynamic_cast<vulkan::VKState &>(renderer).pipeline_cache.read_pipeline_cache();
     }
 
     // Read Hashs info value
+    renderer.shaders_cache_hashs.reserve(size);
     for (size_t a = 0; a < size; a++) {
         auto read = [&shaders_hashs]() {
             Sha256Hash hash;
@@ -79,6 +116,16 @@ bool get_shaders_cache_hashs(State &renderer) {
         ShadersHash hash;
         hash.frag = read();
         hash.vert = read();
+        if (!shaders_hashs.good()) {
+            renderer.shaders_cache_hashs.clear();
+            shaders_hashs.close();
+            LOG_WARN("Shader cache hash file is corrupted, ignoring it.");
+            if (!renderer.shader_cache_read_only) {
+                boost::system::error_code ec;
+                fs::remove(hash_file_path, ec);
+            }
+            return false;
+        }
 
         renderer.shaders_cache_hashs.push_back({ hash.frag, hash.vert });
     }
@@ -91,11 +138,10 @@ bool get_shaders_cache_hashs(State &renderer) {
 void save_shaders_cache_hashs(State &renderer, std::vector<ShadersHash> &shaders_cache_hashs) {
     if (renderer.shader_cache_read_only)
         return;
-    fs::create_directories(renderer.shaders_path);
-    std::string hash_file_name = fmt::format("hashs-{}.dat", (renderer.current_backend == Backend::OpenGL) ? "gl" : "vk");
-    fs::ofstream shaders_hashs(renderer.shaders_path / hash_file_name, std::ios::out | std::ios::binary);
+    const std::string hash_file_name = fmt::format("hashs-{}.dat", (renderer.current_backend == Backend::OpenGL) ? "gl" : "vk");
+    const fs::path hash_file_path = renderer.shaders_path / hash_file_name;
 
-    if (shaders_hashs.is_open()) {
+    cache_io::write_file_atomic(hash_file_path, [&](fs::ofstream &shaders_hashs) {
         // Write Size of shaders cache hashes list
         const auto size = shaders_cache_hashs.size();
         shaders_hashs.write((const char *)&size, sizeof(size));
@@ -115,8 +161,8 @@ void save_shaders_cache_hashs(State &renderer, std::vector<ShadersHash> &shaders
             write(hash.frag);
             write(hash.vert);
         }
-        shaders_hashs.close();
-    }
+        return shaders_hashs.good();
+    });
 }
 
 static bool load_shader(const fs::path &shader_name, char **destination, std::size_t &size_read) {
