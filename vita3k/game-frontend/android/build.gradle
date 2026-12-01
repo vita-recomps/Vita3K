@@ -6,6 +6,7 @@
 //   applicationId  the Android package (io.github.vitarecomps.<game>)
 //   appName        the name under the icon
 //   versionName, versionCode
+//   setupStrings   override the setup catalogue from the sibling recomp checkout
 //   jniLibsDir     a folder holding arm64-v8a/lib<game>.so
 //   buildToolsDir  the tools that build the game's modules on the device (ss-delta D27), as
 //                  vita-recomp-kit's android-build-tools.py lays them out (jniLibs/, assets/); without
@@ -21,6 +22,7 @@ plugins {
 def prop = { String name, String fallback -> project.findProperty(name)?.toString() ?: fallback }
 def game = prop('game', 'ss-delta')
 def fork = file('../../..')
+def setupStrings = file(prop('setupStrings', new File(fork.parentFile, 'recomp/tools/setup_strings.json').path))
 
 android {
 	namespace = 'io.github.vitarecomps.frontend'
@@ -97,6 +99,7 @@ android {
 // relative paths (the frontend's static assets path is empty on Android); the system dialogs draw their
 // buttons' icons from icons/ (the desktop release has the folder beside the executable)
 def copyGameAssets = tasks.register('copyGameAssets', Sync) {
+	from(setupStrings)
 	from("${fork}/data") { into 'data' }
 	from("${fork}/vita3k/shaders-builtin") { into 'shaders-builtin' }
 	from("${fork}/vita3k/icons") { include '*.png'; into 'icons' }

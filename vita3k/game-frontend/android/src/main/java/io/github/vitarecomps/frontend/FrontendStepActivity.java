@@ -76,26 +76,26 @@ public class FrontendStepActivity extends GameActivity {
         String[] rawArgs = getIntent() != null ? getIntent().getStringArrayExtra("args") : null;
         String stepLabel = getIntent() != null ? getIntent().getStringExtra(EXTRA_STEP_LABEL) : null;
         int dumpSeconds = parseDumpSeconds(rawArgs);
+        SetupLanguage language = new SetupLanguage(this);
 
         String heading;
         String detail;
         if (dumpSeconds > 0) {
-            heading = "Setup: scanning the game's code";
-            detail = "The game runs silently in the background for about " + dumpSeconds
-                + " seconds to find its code, then setup continues automatically to build the native code.\n\n"
-                + "This is part of setup, not the full game yet. Please wait and do not close the app.";
+            heading = language.text("scan_code", "Scanning the game’s code");
+            detail = language.text("scan_detail", "The game runs without sound while setup scans its code. "
+                + "Setup will then build the native code automatically. Leave the app open.");
         } else if (hasArg(rawArgs, "--install-firmware")) {
-            heading = "Setup: installing the firmware";
-            detail = "Please wait. Setup will continue automatically.";
+            heading = language.text("install_firmware", "Installing firmware");
+            detail = language.text("wait_for_setup", "Please wait. Setup will continue automatically.");
         } else if (hasArg(rawArgs, "--install-content")) {
-            heading = stepLabel != null && !stepLabel.isEmpty() ? "Setup: " + stepLabel : "Setup: installing content";
-            detail = "Please wait. Setup will continue automatically.";
+            heading = stepLabel != null && !stepLabel.isEmpty() ? stepLabel : language.text("install_game", "Installing the game");
+            detail = language.text("wait_for_setup", "Please wait. Setup will continue automatically.");
         } else if (hasArg(rawArgs, "--import-save")) {
-            heading = "Importing Vita save";
-            detail = "Please wait.";
+            heading = language.text("import_save", "Importing Vita save");
+            detail = language.text("please_wait", "Please wait.");
         } else {
-            heading = stepLabel != null && !stepLabel.isEmpty() ? stepLabel : "Setup";
-            detail = "Please wait.";
+            heading = stepLabel != null && !stepLabel.isEmpty() ? stepLabel : language.text("setup", "Setup");
+            detail = language.text("please_wait", "Please wait.");
         }
 
         int pad = Math.round(32 * getResources().getDisplayMetrics().density);
@@ -135,10 +135,10 @@ public class FrontendStepActivity extends GameActivity {
                 public void run() {
                     long remaining = (deadline - SystemClock.elapsedRealtime() + 999L) / 1000L;
                     if (remaining > 0) {
-                        countdownView.setText("About " + remaining + (remaining == 1 ? " second" : " seconds") + " left…");
+                        countdownView.setText(language.text("scan_remaining", "Time remaining: about {seconds} s", "seconds", remaining));
                         overlayHandler.postDelayed(this, 1000);
                     } else {
-                        countdownView.setText("Finishing scan…");
+                        countdownView.setText(language.text("scan_finishing", "Finishing scan…"));
                     }
                 }
             };

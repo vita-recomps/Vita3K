@@ -34,6 +34,7 @@
 #include <app/session_controller.h>
 #include <audio/state.h>
 #include <overlay/display_manager.h>
+#include <overlay/font.h>
 #include <config/state.h>
 #include <config/version.h>
 #include <cpu/aot.h>
@@ -1349,7 +1350,7 @@ int run(Profile &profile, int argc, char *argv[]) {
 #endif
         if (menu || !session_ptr || !emuenv.overlay_manager || !emuenv.renderer)
             return;
-        menu = emuenv.overlay_manager->create<SettingsMenu>(profile.ini, settings.values, profile.name, settings.touches, profile.default_touches);
+        menu = emuenv.overlay_manager->create<SettingsMenu>(profile.ini, settings.values, profile.name, settings.touches, profile.default_touches, profile.menu_translations);
         emuenv.renderer->hide_pause_overlay = true;
         session_ptr->set_pause_reason(app::AppSessionPauseReason::Menu, true);
         emuenv.overlay_manager->attach_thread_input("settings_menu", menu);
@@ -1371,6 +1372,7 @@ int run(Profile &profile, int argc, char *argv[]) {
             apply_change(change);
         emuenv.overlay_manager->remove<SettingsMenu>();
         menu.reset();
+        overlay::fontmgr::set_system_lang(emuenv.cfg.sys_lang);
 #ifdef __ANDROID__
         android_settings_menu_open(false);
         // Retain the Menu pause across the handoff, including its Ad Hoc rules.

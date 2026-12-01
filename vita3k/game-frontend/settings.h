@@ -185,6 +185,8 @@ SettingSpec mipmaps(bool on_by_default);
 SettingSpec custom_textures();
 // [game] repatch: the frontend serves ux0/rePatch/<title ID>/ in place of the game's files (repatch.h)
 SettingSpec repatch();
+// [game] menu_language: language of the in-game settings menu overlay (auto follows [game] language)
+SettingSpec menu_language();
 IniSection audio();
 IniSection recompiled(const std::string &id);
 IniSection debug(const std::string &id);

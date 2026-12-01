@@ -234,6 +234,7 @@ void OverlayRenderer::ensure_frame_resources(uint32_t frame_count) {
     m_desc_pools.resize(frame_count);
     m_vertex_buffers.resize(frame_count);
     m_staging_garbage.resize(frame_count);
+    m_image_garbage.resize(frame_count);
 
     for (size_t index = previous_size; index < frame_count; ++index) {
         m_desc_pools[index] = device.createDescriptorPool(pool_info);
@@ -432,6 +433,13 @@ void OverlayRenderer::destroy() {
     }
     m_staging_garbage.clear();
 
+    for (auto &garbage : m_image_garbage) {
+        for (auto &img : garbage)
+            img.destroy();
+        garbage.clear();
+    }
+    m_image_garbage.clear();
+
     for (auto &img : m_icon_images)
         img.destroy();
     m_icon_images.clear();
@@ -467,7 +475,9 @@ vk::ImageView OverlayRenderer::upload_font(vk::CommandBuffer cmd, const overlay:
 
     vk::Device device = m_state->device;
 
-    entry.image.destroy();
+    if (entry.image.image)
+        m_image_garbage[m_active_frame_slot].push_back(std::move(entry.image));
+    entry.image = vkutil::Image{};
 
     vk::ImageCreateInfo image_info{
         .imageType = vk::ImageType::e2D,
@@ -964,6 +974,11 @@ void OverlayRenderer::prepare(vk::CommandBuffer cmd_buffer,
     for (auto &buf : garbage)
         buf.destroy();
     garbage.clear();
+
+    auto &img_garbage = m_image_garbage[m_active_frame_slot];
+    for (auto &img : img_garbage)
+        img.destroy();
+    img_garbage.clear();
 
     m_state->device.resetDescriptorPool(m_desc_pools[m_active_frame_slot]);
 

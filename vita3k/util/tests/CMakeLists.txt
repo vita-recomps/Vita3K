@@ -43,6 +43,15 @@ if(TARGET util AND TARGET miniz AND TARGET yaml-cpp AND NOT CMAKE_CROSSCOMPILING
     set_tests_properties(packaged_mods PROPERTIES TIMEOUT 60)
 endif()
 
+add_executable(menu_i18n_tests menu_i18n_tests.cpp ../../game-frontend/menu_i18n.cpp ../../games/ss-delta/menu_translations.cpp)
+target_compile_features(menu_i18n_tests PRIVATE cxx_std_20)
+target_include_directories(menu_i18n_tests PRIVATE ../include ../../game-frontend ../../games/ss-delta)
+if(MSVC)
+    target_compile_options(menu_i18n_tests PRIVATE /utf-8)
+endif()
+add_test(NAME menu_i18n COMMAND menu_i18n_tests)
+set_tests_properties(menu_i18n PROPERTIES TIMEOUT 60)
+
 if(TARGET util AND NOT CMAKE_CROSSCOMPILING)
     add_executable(crash_resilience_tests crash_resilience_tests.cpp)
     target_compile_features(crash_resilience_tests PRIVATE cxx_std_20)

@@ -106,17 +106,17 @@ public class SetupActivity extends Activity {
             then.run();
             return;
         }
+        SetupLanguage language = new SetupLanguage(activity);
         new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("GPU driver")
-            .setMessage("This device's own Vulkan driver (Qualcomm's) draws some of this game's effects wrong: "
-                + "black rectangles in fog and smoke.\n\n"
-                + "Turnip, the open-source Mesa driver for Adreno GPUs, draws them correctly. Download it now? "
-                + "(" + DRIVER_NAME + ", " + (DRIVER_SIZE / 100000) / 10.0 + " MB from github.com/MrPurple666/purple-turnip, "
-                + "MIT licence.) It is used by this game only, from the setup on.")
+            .setTitle(language.text("gpu_driver", "GPU driver"))
+            .setMessage(language.text("driver_offer", "Qualcomm’s Vulkan driver can draw black rectangles in fog and smoke. "
+                + "Turnip, the open-source Mesa driver for Adreno, fixes that.\n\nDownload {name} ({size} MB, MIT licence) from "
+                + "github.com/MrPurple666/purple-turnip? It will be used only by this game, starting during setup.",
+                "name", DRIVER_NAME, "size", (DRIVER_SIZE / 100000) / 10.0))
             .setCancelable(false)
-            .setPositiveButton("Download", (d, w) -> download(activity, then))
-            .setNeutralButton("Not now", (d, w) -> then.run())
-            .setNegativeButton("Don't ask again", (d, w) -> {
+            .setPositiveButton(language.text("download", "Download"), (d, w) -> download(activity, language, then))
+            .setNeutralButton(language.text("not_now", "Not now"), (d, w) -> then.run())
+            .setNegativeButton(language.text("dont_ask", "Don’t ask again"), (d, w) -> {
                 answered(activity);
                 then.run();
             })
@@ -213,10 +213,10 @@ public class SetupActivity extends Activity {
         return m.find() ? Integer.parseInt(m.group(1)) : 0;
     }
 
-    private static void download(Activity activity, Runnable then) {
+    private static void download(Activity activity, SetupLanguage language, Runnable then) {
         AlertDialog progress = new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("GPU driver")
-            .setMessage("Downloading " + DRIVER_NAME + "…")
+            .setTitle(language.text("gpu_driver", "GPU driver"))
+            .setMessage(language.text("downloading_file", "Downloading {name}…", "name", DRIVER_NAME))
             .setCancelable(false)
             .show();
         Handler main = new Handler(Looper.getMainLooper());
@@ -230,11 +230,11 @@ public class SetupActivity extends Activity {
                     return;
                 }
                 new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                    .setTitle("GPU driver")
-                    .setMessage("The download failed: " + error + "\n\nThe game runs with the device's own driver; "
-                        + "the offer comes back next time.")
+                    .setTitle(language.text("gpu_driver", "GPU driver"))
+                    .setMessage(language.text("driver_failed", "Download failed: {detail}\n\nThe game will use the device’s driver. "
+                        + "Setup will offer the download again next time.", "detail", error))
                     .setCancelable(false)
-                    .setPositiveButton("OK", (d, w) -> then.run())
+                    .setPositiveButton(android.R.string.ok, (d, w) -> then.run())
                     .show();
             });
         }).start();
