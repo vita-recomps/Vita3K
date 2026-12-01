@@ -172,9 +172,9 @@ struct TempDir {
     }
 };
 
-void make_fake_install(const fs::path &vita_fs, const std::string &stock_table) {
-    write_text(vita_fs / "ux0" / "app" / TITLE / "eboot.bin", "ELF");
-    write_lspk(vita_fs / "ux0" / "app" / TITLE / ARCHIVE, {
+void make_fake_install(const fs::path &vita_fs, const std::string &stock_table, const char *title = TITLE) {
+    write_text(vita_fs / "ux0" / "app" / title / "eboot.bin", "ELF");
+    write_lspk(vita_fs / "ux0" / "app" / title / ARCHIVE, {
         { TABLE, stock_table },
         { "resource/boot/other.csv", "header\r\nrow1\r\n" },
     });
@@ -191,7 +191,7 @@ void make_mod_dir(const fs::path &dir, const std::string &id, const std::string 
         + id + "\",\n"
                " \"version\": \""
         + version + "\",\n"
-                    " \"titles\": [\"PCSA00152\"],\n"
+                    " \"titles\": [\"PCSA00152\", \"PCSD00079\"],\n"
                     " \"archive\": \""
         + ARCHIVE + "\",\n"
                     " \"append\": [\n"
@@ -202,36 +202,29 @@ void make_mod_dir(const fs::path &dir, const std::string &id, const std::string 
     write_text(dir / "ss-delta-mod.json", manifest);
 }
 
-const std::string STOCK_TABLE =
-    "ID,Name,Sys,MagicId\r\n"
-    "1121010,FireThrowM,3,12\r\n"
-    ",ThrowPrep,0,0,0,0,0.9,0.22,0.5\r\n"
-    ",ThrowPrep,0,0,0,0.1,-0.7,-0.7,0.4\r\n"
-    ",ThrowPrep,0,0,0,0.2,-0.8,0.25,0.3\r\n"
-    ",ThrowPrep,0,0,0,0.3,0,0.55,0.4\r\n"
-    "1122010,IceThrowM,3,12\r\n"
-    ",ThrowPrep,0,0,0,0,0.9,0.22,0.5\r\n"
-    ",ThrowPrep,0,0,0,0.1,-0.7,-0.7,0.4\r\n"
-    ",ThrowPrep,0,0,0,0.2,-0.8,0.25,0.3\r\n"
-    ",ThrowPrep,0,0,0,0.3,0,0.55,0.4\r\n"
-    ";1600400,SpiritsFlameArrow,3,12\r\n"
+const std::string THROW_ROWS =
     ",ThrowPrep,0,0,0,0,0.9,0.22,0.5\r\n"
     ",ThrowPrep,0,0,0,0.1,-0.7,-0.7,0.4\r\n"
     ",ThrowPrep,0,0,0,0.2,-0.8,0.25,0.3\r\n"
     ",ThrowPrep,0,0,0,0.3,0,0.55,0.4\r\n";
 
-const std::string SPIRITS_LINES =
-    "1600400,SpiritsFlameArrow,3,12\r\n"
-    ",ThrowPrep,0,0,0,0,0.9,0.22,0.5\r\n"
-    ",ThrowPrep,0,0,0,0.1,-0.7,-0.7,0.4\r\n"
-    ",ThrowPrep,0,0,0,0.2,-0.8,0.25,0.3\r\n"
-    ",ThrowPrep,0,0,0,0.3,0,0.55,0.4\r\n";
+const std::string STOCK_TABLE =
+    "ID,Name,Sys,MagicId\r\n"
+    "1121010,FireThrowM,3,12\r\n" + THROW_ROWS
+    + "1122010,IceThrowM,3,12\r\n" + THROW_ROWS
+    + "1124010,ThrowM4,3,12\r\n" + THROW_ROWS
+    + "1125010,ThrowM5,3,12\r\n" + THROW_ROWS
+    + ";1600400,SpiritsFlameArrow,3,12\r\n" + THROW_ROWS;
+
+const std::string SPIRITS_LINES = "1600400,SpiritsFlameArrow,3,12\r\n" + THROW_ROWS;
 
 // Simulates what the buggy v3 flat-set strip_lines produced in archive_patch3.
 const std::string CORRUPTED_V3_TABLE =
     "ID,Name,Sys,MagicId\r\n"
     "1121010,FireThrowM,3,12\r\n"
     "1122010,IceThrowM,3,12\r\n"
+    "1124010,ThrowM4,3,12\r\n"
+    "1125010,ThrowM5,3,12\r\n"
     ";1600400,SpiritsFlameArrow,3,12\r\n"
     + SPIRITS_LINES;
 
@@ -267,15 +260,15 @@ void test_continuation_rows_preserved_on_install_upgrade_remove() {
 }
 
 void test_legacy_corrupted_archive_repaired_on_upgrade_and_removal() {
-    // 1. Upgrade from corrupted pre-.merged v3 archive (v0.6.0 / v0.6.1) to v4.
-    {
+    // 1. Upgrade a v3 archive to v4, with and without a merge record.
+    for (const char *title : { TITLE, "PCSD00079" }) {
         TempDir tmp("repair_upgrade_legacy");
         const fs::path vita_fs = tmp.path / "fs";
-        const fs::path repatch_archive = vita_fs / "ux0" / "rePatch" / TITLE / ARCHIVE;
-        const fs::path installed_v3 = vita_fs / "ux0" / "rePatch" / TITLE / game_frontend::PACKAGED_MODS_DIR / "spirits-offerings";
+        const fs::path repatch_archive = vita_fs / "ux0" / "rePatch" / title / ARCHIVE;
+        const fs::path installed_v3 = vita_fs / "ux0" / "rePatch" / title / game_frontend::PACKAGED_MODS_DIR / "spirits-offerings";
         const fs::path mod_v4 = tmp.path / "mod_v4";
 
-        make_fake_install(vita_fs, STOCK_TABLE);
+        make_fake_install(vita_fs, STOCK_TABLE, title);
         make_mod_dir(installed_v3, "spirits-offerings", "3", SPIRITS_LINES, "1600400,");
         make_mod_dir(mod_v4, "spirits-offerings", "4", SPIRITS_LINES, "1600400,");
         write_lspk(repatch_archive, {
@@ -283,7 +276,15 @@ void test_legacy_corrupted_archive_repaired_on_upgrade_and_removal() {
             { "resource/boot/other.csv", "header\r\ncustom_repatch_row\r\n" },
         });
 
-        auto res = game_frontend::install_packaged_mod(vita_fs, mod_v4, { TITLE });
+        // v0.7.0 records the merged archive, unlike the earlier pre-.merged installs.
+        if (std::string(title) == "PCSD00079") {
+            const auto header = with_ext(repatch_archive, ".pkh");
+            write_text(installed_v3.parent_path() / ".merged", std::string(ARCHIVE) + "\t"
+                    + std::to_string(fs::file_size(header)) + "\t" + std::to_string(fs::last_write_time(header))
+                    + "\tspirits-offerings@3\n");
+        }
+
+        auto res = game_frontend::install_packaged_mod(vita_fs, mod_v4, { title });
         CHECK(res.has_value() && *res);
         auto merged = read_lspk_member(repatch_archive, TABLE);
         CHECK(merged.has_value());
