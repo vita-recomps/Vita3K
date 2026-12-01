@@ -25,6 +25,7 @@
 #include <stb_rect_pack.h>
 #include <stb_truetype.h>
 
+#include <bitset>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -58,6 +59,8 @@ struct codepage {
 
     std::vector<stbtt_packedchar> pack_info;
     std::vector<uint8_t> glyph_data;
+    std::bitset<char_count> covered_glyphs;
+    std::bitset<char_count> unavailable_glyphs;
     char32_t glyph_base = 0;
     float sampler_z = 0.f;
 
@@ -84,7 +87,7 @@ private:
     static char32_t get_page_id(char32_t c) { return c >> 8; }
     static language_class classify(char32_t codepage_id);
     glyph_load_setup get_glyph_files(language_class class_) const;
-    codepage *initialize_codepage(char32_t c);
+    codepage *initialize_codepage(char32_t c, bool require_glyph = false);
 
 public:
     font(std::string_view ttf_name, float size, bool bold = false);
