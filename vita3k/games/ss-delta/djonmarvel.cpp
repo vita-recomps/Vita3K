@@ -152,14 +152,25 @@ bool unpack_converted(mz_zip_archive &zip, const std::string &prefix, const fs::
     return true;
 }
 
-bool confirm_install(bool russian) {
+struct ImportText {
+    std::string_view language;
+
+    const char *operator()(const char *english, const char *russian, const char *japanese) const {
+        if (language == "ja")
+            return japanese;
+        if (language == "ru")
+            return russian;
+        return english;
+    }
+};
+
+bool confirm_install(ImportText tr) {
     const SDL_MessageBoxButtonData buttons[] = {
-        {SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, russian ? "Отмена" : "Cancel"},
-        {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 1, russian ? "Установить и выбрать русский язык" : "Install and select Russian"}
+        {SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, tr("Cancel", "Отмена", "キャンセル")},
+        {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 1, tr("Install and select Russian", "Установить и выбрать русский язык", "インストールしてロシア語に切り替える")}
     };
     SDL_MessageBoxData dialog{SDL_MESSAGEBOX_INFORMATION, nullptr, "Soul Sacrifice Delta",
-        russian ? "Установить русский перевод DjonMarvel для европейской версии Soul Sacrifice Delta?"
-                : "Install the DjonMarvel Russian translation for Soul Sacrifice Delta (EU)?", 2, buttons, nullptr};
+        tr("Install the DjonMarvel Russian translation for Soul Sacrifice Delta (EU)?", "Установить русский перевод DjonMarvel для европейской версии Soul Sacrifice Delta?", "欧州版『ソウル・サクリファイス デルタ』にDjonMarvelのロシア語訳をインストールしますか？"), 2, buttons, nullptr};
     int button = -1;
     return SDL_ShowMessageBox(&dialog, &button) && button == 1;
 }
@@ -196,34 +207,34 @@ std::optional<std::string> install_djonmarvel(game_frontend::Context &ctx, const
     }
     if (!raw && !converted)
         return std::nullopt;
-    const bool russian = ctx.setup_language == "ru";
+    const ImportText tr{ctx.setup_language};
     const auto &fs_root = ctx.settings->vita_fs;
     if (!eu_130(fs_root / "ux0/app" / title))
-        return russian ? "Для русского перевода нужна европейская версия игры (PCSF00532) с обновлением 1.30." : "This Russian translation requires the European game (PCSF00532), update 1.30.";
+        return tr("This Russian translation requires the European game (PCSF00532), update 1.30.", "Для русского перевода нужна европейская версия игры (PCSF00532) с обновлением 1.30.", "このロシア語訳には欧州版（PCSF00532）のバージョン1.30が必要です。");
     if (raw && (duplicate || converted || std::find(indices.begin(), indices.end(), -1) != indices.end()))
-        return russian ? "Архив rePatch неполон или отличается от европейского выпуска перевода DjonMarvel за май 2024 года." : "The DjonMarvel rePatch ZIP is incomplete or differs from the May 2024 EU release.";
-    if (confirm && !confirm_install(russian))
-        return russian ? "Установка русского перевода отменена." : "Russian translation installation cancelled.";
+        return tr("The DjonMarvel rePatch ZIP is incomplete or differs from the May 2024 EU release.", "Архив rePatch неполон или отличается от европейского выпуска перевода DjonMarvel за май 2024 года.", "rePatchのZIPに不足があるか、内容が2024年5月公開の欧州版ロシア語訳と一致しません。");
+    if (confirm && !confirm_install(tr))
+        return tr("Russian translation installation cancelled.", "Установка русского перевода отменена.", "ロシア語訳のインストールをキャンセルしました。");
 
     try {
         Scratch work{ctx.data_dir / fs::unique_path("djonmarvel-%%%%-%%%%-%%%%")};
         fs::create_directories(work.dir);
         if (converted) {
             if (!unpack_converted(zip, *converted, work.dir))
-                return russian ? "В преобразованном пакете перевода отсутствуют нужные файлы или найдены неподдерживаемые файлы." : "The converted Russian pack is incomplete or contains unsupported files.";
+                return tr("The converted Russian pack is incomplete or contains unsupported files.", "В преобразованном пакете перевода отсутствуют нужные файлы или найдены неподдерживаемые файлы.", "変換済みのロシア語パックに必要なファイルが足りないか、非対応のファイルが含まれています。");
         } else {
             const Member *split = std::find_if(std::begin(members), std::end(members), [](const Member &m) { return m.patch; });
             for (int i = 0; i < 2; ++i) {
                 ArchiveStream stream{work.dir, {i ? split : std::begin(members), i ? std::end(members) : split}, {}};
                 if (!mz_zip_reader_extract_to_callback(&zip, indices[i], consume, &stream, 0) || !stream.pending.empty())
-                    return russian ? "Не удалось прочитать и проверить файлы перевода в архиве rePatch." : "Could not read the verified Russian assets from the rePatch ZIP.";
+                    return tr("Could not read the verified Russian assets from the rePatch ZIP.", "Не удалось прочитать и проверить файлы перевода в архиве rePatch.", "rePatchのZIPからロシア語訳のファイルを正常に読み込めませんでした。");
             }
         }
         fs::ofstream meta(work.dir / "ss-delta-mod.json", std::ios::binary);
         meta << manifest;
         meta.close();
         if (!meta || !game_frontend::install_packaged_mod(fs_root, work.dir, {title}).value_or(false))
-            return russian ? "Не удалось установить перевод. Проверьте свободное место и удалите другие пакеты русского языка." : "Could not install the Russian translation. Check free space and remove any other Russian language pack.";
+            return tr("Could not install the Russian translation. Check free space and remove any other Russian language pack.", "Не удалось установить перевод. Проверьте свободное место и удалите другие пакеты русского языка.", "ロシア語訳をインストールできませんでした。空き容量を確認し、ほかのロシア語パックがあれば削除してください。");
     } catch (const std::exception &e) {
         return e.what();
     }
@@ -232,7 +243,7 @@ std::optional<std::string> install_djonmarvel(game_frontend::Context &ctx, const
     if (!game_frontend::save_setting(ini, "paths", "preferred_title", title, error)
         || !game_frontend::save_setting(ini, "game", "repatch", "true", error)
         || !game_frontend::save_setting(ini, "game", "language", "russian", error))
-        return (russian ? "Перевод установлен, но не удалось сохранить настройки: " : "Russian translation installed, but could not save its settings: ") + error;
+        return tr("Russian translation installed, but could not save its settings: ", "Перевод установлен, но не удалось сохранить настройки: ", "ロシア語訳をインストールしましたが、設定を保存できませんでした：") + error;
     selected_languages[title] = "russian";
     LOG_INFO("DjonMarvel Russian translation installed and selected for EU 1.30 ({} assets)", std::size(members));
     return std::string{};

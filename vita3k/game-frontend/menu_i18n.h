@@ -20,7 +20,7 @@
 // Localization for the in-game settings menu (settings_menu.h).
 //
 // Translations are keyed by language code ("english", "french", "spanish", "german", "italian",
-// "portuguese", "chinese_t", "chinese_s", "korean", "russian") and stable dotted string IDs:
+// "portuguese", "chinese_t", "chinese_s", "korean", "russian", "japanese") and stable dotted string IDs:
 //   "ui.<name>"                             — chrome, headers, prompts, hints, notes
 //   "page.<section>"                        — page tab titles ("display", "audio", "exit", ...)
 //   "button.<name>"                         — Vita button names on Controls ("cross", "analog_up", ...)

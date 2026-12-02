@@ -22,7 +22,7 @@ import java.util.regex.Pattern;
 final class SetupLanguage {
     private static final String PREFS = "setup_language", KEY = "selection";
     private static final List<String> LANGUAGES = Arrays.asList(
-        "en", "fr", "es", "de", "it", "pt-BR", "zh-Hant", "zh-Hans", "ko", "ru");
+        "en", "fr", "es", "de", "it", "pt-BR", "zh-Hant", "zh-Hans", "ko", "ru", "ja");
     private static final Pattern FIELD = Pattern.compile("\\{([a-z_]+)\\}");
     private final SharedPreferences prefs;
     private final JSONObject names;
