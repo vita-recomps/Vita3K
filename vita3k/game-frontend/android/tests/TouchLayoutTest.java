@@ -27,11 +27,12 @@ final class TouchLayoutTest {
     public static void main(String[] args) {
         touchTargets();
         activation();
+        swipeCamera();
         sources();
         pointers();
         toolPlacement();
         storage();
-        System.out.println("PASS touch target mapping, analog activation, input sources, pointers, editor geometry and layout storage");
+        System.out.println("PASS touch targets, analog activation, swipe camera, input sources, pointers, editor geometry and layout storage");
     }
 
     private static void touchTargets() {
@@ -70,6 +71,29 @@ final class TouchLayoutTest {
         check(!AnalogActivation.contains(Float.NaN, 200, 100, 200, 60, 20, 2, 1.5f), "invalid finger");
         check(!AnalogActivation.contains(100, 200, Float.POSITIVE_INFINITY, 200, 60, 20, 2, 1.5f), "invalid anchor");
         check(!AnalogActivation.contains(100, 200, 100, 200, -1, 20, 2, 1.5f), "invalid radius");
+    }
+
+    private static void swipeCamera() {
+        StickInput stick = new StickInput();
+        stick.response = new StickInput.Response(StickInput.SWIPE, 60, 2, .5f, .08f, 1, 0, 0, 0, false, false, true);
+        check(!stick.swipe(20, 20, 8), "requires an owned pointer");
+        check(!stick.press(7, 100, 100, 40, 40, 60, 0), "swipe press does not schedule analog motion");
+        check(!stick.swipe(105, 103, 8), "ignore jitter before dragging");
+        check(stick.swipe(111, 106, 8), "start after touch slop");
+        near(stick.swipeDx, 22);
+        near(stick.swipeDy, -3);
+        check(stick.swipe(108, 108, 8), "track small relative moves once dragging");
+        near(stick.swipeDx, -6);
+        near(stick.swipeDy, -1);
+        check(!stick.swipe(108, 108, 8), "a stationary finger does not turn");
+        check(!stick.tick(17), "swipe does not tick the stick");
+        near(stick.x, 0);
+        near(stick.y, 0);
+        stick.release();
+        near(stick.swipeDx, 0);
+        near(stick.swipeDy, 0);
+        stick.press(9, 300, 240, 40, 40, 60, 40);
+        check(!stick.swipe(301, 241, 8), "fresh pointer starts with fresh slop and origin");
     }
 
     private static ControlElement source(String id, int mask) {

@@ -521,7 +521,7 @@ final class TouchLayoutEditor {
         if (tool == OPTIONS && selected instanceof Stick) {
             boolean left = controls.isLeftStick(selected);
             dismissDialog();
-            trackDialog(AnalogOptions.show(context, left, controls.draft().analog(left), value -> {
+            trackDialog(AnalogOptions.show(context, left, !left && controls.swipeCameraAvailable(), controls.draft().analog(left), value -> {
                 controls.draft().setAnalog(left, value);
                 controls.refreshEditingLayout();
                 dirty = true;
@@ -577,7 +577,7 @@ final class TouchLayoutEditor {
     }
 
     private void drawActivation(Canvas canvas, Stick stick) {
-        if (!stick.hidden && (stick.floatingMode() || selected == stick))
+        if (!stick.hidden && (stick.floatingMode() || stick.swipeMode() || selected == stick))
             canvas.drawCircle(stick.homeX, stick.homeY, stick.reach, paint);
     }
 
