@@ -29,7 +29,7 @@ game_frontend::MenuTranslations build_translations() {
     // -------------------------------------------------------------------------
     t["french"] = {
         { "setting.display.full_3d.title", "Résolution 3D native" },
-        { "setting.display.full_3d.help", "Résolution 3D interne : 0.5x (480x272), 0.75x (720x408, comme sur Vita) ou 1x (960x544). L'interface suit la résolution générale. Redémarrez pour appliquer." },
+        { "setting.display.full_3d.help", "720x408 est la résolution 3D d'origine sur Vita. L'interface suit la résolution générale. Redémarrez pour appliquer." },
         { "setting.display.frame_rate.title", "Fréquence d'images" },
         { "setting.display.frame_rate.help", "60 ips par défaut, 30 comme sur Vita. 40 pour écrans 40/80/120 Hz, 45 pour 90 Hz (ou VRR). 90/120 avec écran adapté ou VSync désactivée." },
 
@@ -87,7 +87,7 @@ game_frontend::MenuTranslations build_translations() {
     // -------------------------------------------------------------------------
     t["spanish"] = {
         { "setting.display.full_3d.title", "Resolución 3D nativa" },
-        { "setting.display.full_3d.help", "Resolución 3D interna: 0.5x (480x272), 0.75x (720x408, como en Vita) o 1x (960x544). Interfaz y menús siguen la escala general. Reinicia para aplicar." },
+        { "setting.display.full_3d.help", "720x408 es la resolución 3D original de Vita. La interfaz y los menús siguen la escala general. Reinicia para aplicar." },
         { "setting.display.frame_rate.title", "Tasa de fotogramas" },
         { "setting.display.frame_rate.help", "60 fps por defecto, 30 como en Vita. Usa 40 en pantallas de 40/80/120 Hz, 45 en 90 Hz (o VRR). Usa 90/120 con pantalla acorde o sin VSync." },
 
@@ -145,7 +145,7 @@ game_frontend::MenuTranslations build_translations() {
     // -------------------------------------------------------------------------
     t["german"] = {
         { "setting.display.full_3d.title", "Native 3D-Auflösung" },
-        { "setting.display.full_3d.help", "Interne 3D-Auflösung: 0.5x (480x272), 0.75x (720x408, wie auf der Vita) oder 1x (960x544). HUD und Menüs folgen der allgemeinen Auflösung. Neustart nötig." },
+        { "setting.display.full_3d.help", "720x408 ist die ursprüngliche 3D-Auflösung der Vita. HUD und Menüs folgen der allgemeinen Auflösung. Neustart nötig." },
         { "setting.display.frame_rate.title", "Bildrate" },
         { "setting.display.frame_rate.help", "Standard 60 fps, 30 wie auf der Vita. 40 für 40/80/120 Hz, 45 für 90 Hz (oder VRR). 90/120 mit passendem Bildschirm oder ohne VSync." },
 
@@ -203,7 +203,7 @@ game_frontend::MenuTranslations build_translations() {
     // -------------------------------------------------------------------------
     t["italian"] = {
         { "setting.display.full_3d.title", "Risoluzione 3D nativa" },
-        { "setting.display.full_3d.help", "Risoluzione 3D interna: 0.5x (480x272), 0.75x (720x408, come su Vita) o 1x (960x544). HUD e menu seguono la scala generale. Riavvia per applicare." },
+        { "setting.display.full_3d.help", "720x408 è la risoluzione 3D originale su Vita. HUD e menu seguono la scala generale. Riavvia per applicare." },
         { "setting.display.frame_rate.title", "Frame rate" },
         { "setting.display.frame_rate.help", "60 fps predefiniti, 30 come su Vita. 40 per schermi 40/80/120 Hz, 45 per 90 Hz (o VRR). 90/120 con schermo adatto o VSync disattivo." },
 
@@ -261,7 +261,7 @@ game_frontend::MenuTranslations build_translations() {
     // -------------------------------------------------------------------------
     t["portuguese"] = {
         { "setting.display.full_3d.title", "Resolução 3D nativa" },
-        { "setting.display.full_3d.help", "Resolução 3D interna: 0.5x (480x272), 0.75x (720x408, como no Vita) ou 1x (960x544). HUD e menus seguem a escala geral. Reinicie para aplicar." },
+        { "setting.display.full_3d.help", "720x408 é a resolução 3D original do Vita. HUD e menus seguem a escala geral. Reinicie para aplicar." },
         { "setting.display.frame_rate.title", "Taxa de quadros" },
         { "setting.display.frame_rate.help", "60 fps por padrão, 30 como no Vita. Use 40 em telas de 40/80/120 Hz, 45 em 90 Hz (ou VRR). Use 90/120 com tela compatível ou VSync desligado." },
 
@@ -319,7 +319,7 @@ game_frontend::MenuTranslations build_translations() {
     // -------------------------------------------------------------------------
     t["chinese_t"] = {
         { "setting.display.full_3d.title", "原生 3D 解析度" },
-        { "setting.display.full_3d.help", "3D 解析度：0.5x（480x272）、0.75x（720x408，Vita）、1x（960x544）。HUD 與選單沿用一般解析度倍率。重啟後生效。" },
+        { "setting.display.full_3d.help", "720x408 是 Vita 原本的 3D 解析度。HUD 與選單沿用一般解析度倍率。重啟後生效。" },
         { "setting.display.frame_rate.title", "影格率" },
         { "setting.display.frame_rate.help", "預設 60 fps，Vita 為 30 fps。40 適用於 40/80/120 Hz，45 適用於 90 Hz，兩者皆可搭配 VRR。90/120 請使用相符的更新率或關閉垂直同步。" },
 
@@ -377,7 +377,7 @@ game_frontend::MenuTranslations build_translations() {
     // -------------------------------------------------------------------------
     t["chinese_s"] = {
         { "setting.display.full_3d.title", "原生 3D 分辨率" },
-        { "setting.display.full_3d.help", "3D 分辨率：0.5x（480x272）、0.75x（720x408，Vita）、1x（960x544）。HUD 和菜单沿用常规分辨率倍率。重启后生效。" },
+        { "setting.display.full_3d.help", "720x408 是 Vita 原本的 3D 分辨率。HUD 和菜单沿用常规分辨率倍率。重启后生效。" },
         { "setting.display.frame_rate.title", "帧率" },
         { "setting.display.frame_rate.help", "默认 60 fps，Vita 为 30 fps。40 适用于 40/80/120 Hz，45 适用于 90 Hz，两者均可搭配 VRR。90/120 请使用匹配的刷新率或关闭垂直同步。" },
 
@@ -435,7 +435,7 @@ game_frontend::MenuTranslations build_translations() {
     // -------------------------------------------------------------------------
     t["korean"] = {
         { "setting.display.full_3d.title", "네이티브 3D 해상도" },
-        { "setting.display.full_3d.help", "3D 렌더링 해상도: 0.5x(480x272), 0.75x(720x408, Vita와 동일), 1x(960x544). HUD와 메뉴는 일반 해상도 배율을 따릅니다. 재시작 후 적용됩니다." },
+        { "setting.display.full_3d.help", "720x408은 Vita의 기본 3D 해상도입니다. HUD와 메뉴는 일반 해상도 배율을 따릅니다. 재시작 후 적용됩니다." },
         { "setting.display.frame_rate.title", "프레임률" },
         { "setting.display.frame_rate.help", "기본값은 60fps이며 Vita는 30fps입니다. 40fps는 40/80/120Hz, 45fps는 90Hz에 적합하며 둘 다 VRR에서 쓸 수 있습니다. 90/120fps는 주사율을 맞추거나 수직 동기화를 끄세요." },
 

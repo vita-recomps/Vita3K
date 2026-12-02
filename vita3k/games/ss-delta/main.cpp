@@ -182,11 +182,10 @@ SettingSpec language_setting() {
 }
 
 SettingSpec native_resolution_setting() {
-    SettingSpec spec{ "full_3d", Kind::Choice, "true", 0, 0, { "half", "false", "true" },
-        "Internal 3D resolution: half (480x272), false (720x408, as on the Vita), or true (960x544).\n"
-        "HUD and menus follow the general resolution scale. Restart the game to apply." };
+    SettingSpec spec{ "full_3d", Kind::Choice, "true", 0, 0, { "half", "640x368", "false", "true" },
+        "720x408 is the original Vita setting. HUD and menus follow the general resolution scale. Restart the game to apply." };
     spec.title = "Native 3D resolution";
-    spec.choice_labels = { "0.5x (480x272)", "0.75x (720x408)", "1x (960x544)" };
+    spec.choice_labels = { "0.5x (480x272)", "640x368", "0.75x (720x408)", "1x (960x544)" };
     spec.choice_aliases = {
         { "0", "false" }, { "no", "false" }, { "off", "false" },
         { "1", "true" }, { "yes", "true" }, { "on", "true" },

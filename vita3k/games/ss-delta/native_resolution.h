@@ -30,6 +30,8 @@ constexpr Mode mode_for(int mode) {
 constexpr int setting_mode(std::string_view value) {
     if (value == "half")
         return 3;
+    if (value == "640x368")
+        return 2;
     return value == "false" ? 1 : 0;
 }
 
