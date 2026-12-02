@@ -30,6 +30,7 @@ import android.view.DisplayCutout;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.WindowInsets;
 
 import org.json.JSONObject;
@@ -76,6 +77,7 @@ public class OnScreenControls extends View {
     private static final float SPOT_RADIUS = 36f;
 
     private static native void setState(int buttons, float lx, float ly, float rx, float ry);
+    private static native void swipeCamera(float dx, float dy, boolean cancel);
     private static native void toggleMenu();
 
     private static final int SYMBOL_TEXT = 0, SYMBOL_TRIANGLE = 1, SYMBOL_CIRCLE = 2, SYMBOL_CROSS = 3,
@@ -137,7 +139,10 @@ public class OnScreenControls extends View {
         }
 
         void configure(JSONObject options) {
-            int mode = Math.max(StickInput.CLASSIC, Math.min(StickInput.FLOATING, options.optInt("mode", StickInput.CLASSIC)));
+            int mode = options.optInt("mode", StickInput.CLASSIC);
+            int lastMode = this == rightStick && swipeCameraAvailable ? StickInput.SWIPE : StickInput.FLOATING;
+            if (mode < StickInput.CLASSIC || mode > lastMode)
+                mode = StickInput.CLASSIC;
             margin = option(options, "margin", 24, 0, 80);
             activationScale = option(options, "activationScale", 1.5f, 1, 3);
             input.response = new StickInput.Response(mode, option(options, "radius", 60, 20, 160) * density,
@@ -172,6 +177,10 @@ public class OnScreenControls extends View {
             return input.response.mode() == StickInput.FLOATING;
         }
 
+        boolean swipeMode() {
+            return input.response.mode() == StickInput.SWIPE;
+        }
+
         boolean region(float px, float py) {
             float dx = px - homeX, dy = py - homeY;
             return dx * dx + dy * dy <= reach * reach;
@@ -183,7 +192,14 @@ public class OnScreenControls extends View {
         }
 
         void move(float px, float py) {
-            if (input.move(px, py, radius, SystemClock.uptimeMillis()))
+            if (swipeMode()) {
+                if (input.swipe(px, py, touchSlop)) {
+                    // A drag across the fitted game width requests a half turn at 100% sensitivity.
+                    float countsPerPixel = 3.75f / TouchTargetMap.scale(getWidth(), getHeight());
+                    swipeCamera(input.swipeDx * countsPerPixel, input.swipeDy * countsPerPixel, false);
+                    swipeCameraUsed = true;
+                }
+            } else if (input.move(px, py, radius, SystemClock.uptimeMillis()))
                 scheduleAnalog();
         }
     }
@@ -212,6 +228,8 @@ public class OnScreenControls extends View {
     private boolean configured; // configure has been called (the game's first call isn't a switch)
     private boolean hiddenByGamepad;
     private boolean settingsMenuOpen;
+    private boolean swipeCameraAvailable, swipeCameraUsed;
+    private final int touchSlop;
     private int sizePercent = 100;
     private float[] spotPoints = new float[0]; // 960x544 points, x, y pairs
     private float[] spots = new float[0]; // on the screen: x, y, radius triples
@@ -256,6 +274,7 @@ public class OnScreenControls extends View {
 
     public OnScreenControls(Context context) {
         super(context);
+        touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
 
         setFocusable(false); // gamepad events stay with SDL's surface
         stroke.setStyle(Paint.Style.STROKE);
@@ -296,7 +315,8 @@ public class OnScreenControls extends View {
     }
 
     /** [controls] from the game (any thread's call is posted here by GameActivity). */
-    public void configure(boolean on, int size, int opacity, float[] points, int latchButton, String latchLabel) {
+    public void configure(boolean on, int size, int opacity, float[] points, int latchButton, String latchLabel, boolean swipeAvailable) {
+        swipeCameraAvailable = swipeAvailable;
         if (latchButton == 0 || latchLabel == null || latchLabel.isEmpty())
             latch = null;
         else if (latch == null || latch.bit != latchButton || !latch.label.equals(latchLabel)) {
@@ -364,6 +384,10 @@ public class OnScreenControls extends View {
     /** Everything held is let go (the app leaves the screen, the controls hide). */
     public void releaseControls() {
         syncTouchButtons(true);
+        if (swipeCameraUsed) {
+            swipeCamera(0, 0, true);
+            swipeCameraUsed = false;
+        }
         for (Button button : buttons) {
             button.pressed = button.toggled = button.touchHeld = false;
         }
@@ -670,8 +694,11 @@ public class OnScreenControls extends View {
                 menu.pressed = false;
             else if (owner == OWNER_LEFT_STICK)
                 leftStick.input.release();
-            else if (owner == OWNER_RIGHT_STICK)
+            else if (owner == OWNER_RIGHT_STICK) {
+                if (rightStick.swipeMode())
+                    rightStick.move(event.getX(index), event.getY(index));
                 rightStick.input.release();
+            }
             owners.delete(id);
             break;
         }
@@ -745,7 +772,7 @@ public class OnScreenControls extends View {
             inputs.update(latch.sourceSlot, latched ? latch.element.commandMask : 0, false, 0, 0, false, 0, 0);
         inputs.update(dpadSource, dpadBits, false, 0, 0, false, 0, 0);
         inputs.update(leftSource, 0, leftStick.input.pointer >= 0, leftStick.input.x, leftStick.input.y, false, 0, 0);
-        inputs.update(rightSource, 0, false, 0, 0, rightStick.input.pointer >= 0, rightStick.input.x, rightStick.input.y);
+        inputs.update(rightSource, 0, false, 0, 0, rightStick.input.pointer >= 0 && !rightStick.swipeMode(), rightStick.input.x, rightStick.input.y);
         inputs.finishFrame();
         int held = inputs.outputButtons;
         long now = SystemClock.uptimeMillis();
@@ -960,7 +987,7 @@ public class OnScreenControls extends View {
         if (stick.hidden)
             return;
         boolean held = stick.input.pointer >= 0;
-        if (editor == null && stick.floatingMode() && !held && !stick.idle)
+        if (editor == null && (stick.swipeMode() || (stick.floatingMode() && !held && !stick.idle)))
             return;
         float bx = held ? stick.input.centerX : stick.homeX, by = held ? stick.input.centerY : stick.homeY;
         setFill(false);
@@ -1098,6 +1125,9 @@ public class OnScreenControls extends View {
                 float w = Math.min(safeBounds.width(), geometry.width() * side);
                 float h = Math.min(safeBounds.height(), geometry.height() * side);
                 control.rect.set(x - w / 2, y - h / 2, x + w / 2, y + h / 2);
+            } else if (control == rightStick && rightStick.swipeMode()) {
+                control.rect.offsetTo(TouchTargetMap.pixelX(.74f, getWidth(), getHeight()) - control.rect.width() / 2,
+                    TouchTargetMap.pixelY(.52f, getWidth(), getHeight()) - control.rect.height() / 2);
             }
             clampControl(control, control.rect);
             if (control instanceof Stick stick)
@@ -1154,6 +1184,10 @@ public class OnScreenControls extends View {
 
     boolean isLeftStick(LayoutControl control) {
         return control == leftStick;
+    }
+
+    boolean swipeCameraAvailable() {
+        return swipeCameraAvailable;
     }
 
     boolean isMenu(LayoutControl control) {

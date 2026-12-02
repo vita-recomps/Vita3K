@@ -40,6 +40,8 @@ import android.view.WindowManager;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
@@ -213,11 +215,21 @@ public class BuildActivity extends Activity {
         int pad = dp(24);
         LinearLayout column = new LinearLayout(this);
         column.setOrientation(LinearLayout.VERTICAL);
-        column.setPadding(pad, pad, pad, pad);
+        column.setPadding(0, pad, 0, pad);
 
         language = new SetupLanguage(this);
+        LinearLayout header = new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView icon = new ImageView(this);
+        icon.setImageDrawable(getApplicationInfo().loadIcon(getPackageManager()));
+        icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        LinearLayout.LayoutParams iconSize = new LinearLayout.LayoutParams(dp(54), dp(54));
+        iconSize.setMarginEnd(dp(12));
+        header.addView(icon, iconSize);
         TextView title = text(tr("native_title", "Set up {game}", "game", gameName()), 26, true);
-        column.addView(title);
+        title.setTextColor(0xfffff2f4);
+        header.addView(title, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        column.addView(header);
         addLanguagePicker(column);
         rebuild = canRebuild();
         TextView intro = text(rebuild
@@ -230,6 +242,7 @@ public class BuildActivity extends Activity {
                 + "Build time is about {minutes} minutes on a fast device. Allow about 10 GB free (5 GB is temporary) and keep the "
                 + "device charging. Your game files stay on the device.", "minutes", buildMinutes()), 15, false);
         intro.setPadding(0, dp(8), 0, dp(12));
+        intro.setTextColor(0xffe3d9df);
         column.addView(intro);
         formViews.add(intro);
 
@@ -252,7 +265,9 @@ public class BuildActivity extends Activity {
         LinearLayout firmwareRow = new LinearLayout(this);
         firmwareRow.setOrientation(LinearLayout.HORIZONTAL);
         firmwareRow.setGravity(Gravity.CENTER_VERTICAL);
+        firmwareRow.setPadding(0, dp(6), 0, 0);
         firmwareButton = button(tr("pick_firmware", "Add firmware files…"), v -> pickFirmware());
+        ((LinearLayout.LayoutParams) firmwareButton.getLayoutParams()).topMargin = 0;
         firmwareView = text("", 15, false);
         firmwareRow.addView(firmwareButton);
         firmwareRow.addView(firmwareView, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
@@ -266,6 +281,9 @@ public class BuildActivity extends Activity {
             run();
         });
         playButton = button(tr("play", "Play"), v -> play());
+        buildButton.setActivated(true);
+        retryButton.setActivated(true);
+        playButton.setActivated(true);
         startOverButton = button(tr("start_over", "Start over"), v -> {
             step = PICK;
             save();
@@ -309,12 +327,22 @@ public class BuildActivity extends Activity {
         logView.setTextColor(0xffb0b0b0);
         logScroll = new ScrollView(this);
         logScroll.setFocusable(false); // the gamepad moves between the buttons only
+        logScroll.setBackgroundColor(0xff171419);
+        logScroll.setPadding(dp(12), dp(8), dp(12), dp(8));
         logScroll.addView(logView);
-        column.addView(logScroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(220)));
+        LinearLayout.LayoutParams logSize = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(190));
+        logSize.topMargin = dp(8);
+        column.addView(logScroll, logSize);
 
         ScrollView page = new ScrollView(this);
         page.setFocusable(false);
-        page.addView(column);
+        FrameLayout body = new FrameLayout(this);
+        body.setPadding(pad, 0, pad, 0);
+        int contentWidthDp = Math.max(1, getResources().getConfiguration().screenWidthDp - 48);
+        FrameLayout.LayoutParams columnSize = new FrameLayout.LayoutParams(
+            dp(Math.min(contentWidthDp, 880)), FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL);
+        body.addView(column, columnSize);
+        page.addView(body);
         setContentView(page);
         // if BuildActivity was recreated while BuildService is still running, re-attach to it so completion advances step
         synchronized (BuildService.state) {
@@ -383,8 +411,13 @@ public class BuildActivity extends Activity {
     private void addLanguagePicker(LinearLayout column) {
         if (language.choices().size() <= 2)
             return;
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
         TextView label = text(tr("language", "Setup language"), 15, false);
-        column.addView(label);
+        LinearLayout.LayoutParams labelSize = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        labelSize.setMarginEnd(dp(12));
+        row.addView(label, labelSize);
         languagePicker = new Spinner(this, Spinner.MODE_DROPDOWN);
         languagePicker.setPrompt(label.getText());
         languagePicker.setContentDescription(label.getText());
@@ -409,7 +442,8 @@ public class BuildActivity extends Activity {
             @Override
             public void onNothingSelected(AdapterView<?> view) {}
         });
-        column.addView(languagePicker);
+        row.addView(languagePicker, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        column.addView(row);
     }
 
     private void addButtons(LinearLayout row, Button... buttons) {
@@ -436,9 +470,14 @@ public class BuildActivity extends Activity {
         Button b = new Button(this);
         b.setText(label);
         b.setAllCaps(false);
+        b.setBackgroundResource(R.drawable.setup_button);
+        b.setStateListAnimator(null);
+        b.setMinHeight(dp(48));
+        b.setPadding(dp(10), dp(8), dp(10), dp(8));
         b.setOnClickListener(onClick);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         lp.setMarginEnd(dp(8));
+        lp.topMargin = dp(6);
         b.setLayoutParams(lp);
         return b;
     }
@@ -531,7 +570,9 @@ public class BuildActivity extends Activity {
         for (int i = Math.max(0, lines.size() - 60); i < lines.size(); i++)
             log.append(lines.get(i)).append('\n');
         logView.setText(log.toString());
-        logScroll.post(() -> logScroll.fullScroll(View.FOCUS_DOWN));
+        logScroll.setVisibility(lines.isEmpty() ? View.GONE : View.VISIBLE);
+        if (!lines.isEmpty())
+            logScroll.post(() -> logScroll.fullScroll(View.FOCUS_DOWN));
     }
 
     private void save() {

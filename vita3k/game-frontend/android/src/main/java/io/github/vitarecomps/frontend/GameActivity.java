@@ -99,7 +99,7 @@ public class GameActivity extends SDLActivity implements InputManager.InputDevic
      * latch button (a Vita button and a label; 0 and empty for none), from the game's thread
      * (game-frontend/android.cpp) when its window exists and when the settings menu changes them.
      */
-    public void configureOnScreenControls(boolean enabled, int size, int opacity, float[] spots, int latchButton, String latchLabel) {
+    public void configureOnScreenControls(boolean enabled, int size, int opacity, float[] spots, int latchButton, String latchLabel, boolean swipeCameraAvailable) {
         runOnUiThread(() -> {
             if (controls == null) {
                 if (mLayout == null)
@@ -109,7 +109,14 @@ public class GameActivity extends SDLActivity implements InputManager.InputDevic
                 // a handheld's built-in controls (or a gamepad already connected): not needed
                 controls.setHiddenByGamepad(gamepadConnected());
             }
-            controls.configure(enabled, size, opacity, spots, latchButton, latchLabel);
+            controls.configure(enabled, size, opacity, spots, latchButton, latchLabel, swipeCameraAvailable);
+        });
+    }
+
+    public void setGameFrameRate(int fps) {
+        runOnUiThread(() -> {
+            if (mSurface instanceof GameSurface surface)
+                surface.setGameFrameRate(fps);
         });
     }
 

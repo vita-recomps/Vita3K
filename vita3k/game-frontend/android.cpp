@@ -46,12 +46,15 @@
 
 #include <jni.h>
 
+#include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <fstream>
 #include <mutex>
 #include <set>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -65,6 +68,8 @@ EmuEnvState *s_emuenv = nullptr;
 // outside sdl_frontend::run)
 app::AppSessionController *s_session = nullptr;
 std::atomic<bool> s_touch_editor_closed{ false };
+float s_swipe_dx = 0, s_swipe_dy = 0;
+bool s_swipe_cancelled = false;
 
 // The game pauses while the app is in the background, as behind the settings menu (the session's
 // Background reason; during Ad Hoc Play it keeps running, session_controller.cpp). Without it the
@@ -267,6 +272,8 @@ void android_window_created(SDL_Window *window) {
 void android_set_emuenv(EmuEnvState *emuenv) {
     const std::lock_guard<std::mutex> lock(s_emuenv_mutex);
     s_emuenv = emuenv;
+    s_swipe_dx = s_swipe_dy = 0;
+    s_swipe_cancelled = false;
 }
 
 // the game's session, for the pause in the background (null: it is gone)
@@ -299,8 +306,8 @@ bool call_game_activity(const char *name, const char *signature, Call &&call) {
 // clear and its latch button (Profile::screen_latch: the Vita button, its label; none when empty):
 // GameActivity.configureOnScreenControls, which shows or hides them on the UI thread
 void android_configure_screen_controls(bool enabled, int size, int opacity, const std::vector<std::pair<float, float>> &spots,
-    uint32_t latch_button, const std::string &latch_label) {
-    call_game_activity("configureOnScreenControls", "(ZII[FILjava/lang/String;)V", [&](JNIEnv *env, jobject activity, jmethodID method) {
+    uint32_t latch_button, const std::string &latch_label, bool swipe_camera_available) {
+    call_game_activity("configureOnScreenControls", "(ZII[FILjava/lang/String;Z)V", [&](JNIEnv *env, jobject activity, jmethodID method) {
         std::vector<jfloat> flat;
         for (const auto &[x, y] : spots) {
             flat.push_back(x);
@@ -312,11 +319,24 @@ void android_configure_screen_controls(bool enabled, int size, int opacity, cons
         env->SetFloatArrayRegion(points, 0, static_cast<jsize>(flat.size()), flat.data());
         jstring label = env->NewStringUTF(latch_label.c_str());
         env->CallVoidMethod(activity, method, static_cast<jboolean>(enabled), static_cast<jint>(size), static_cast<jint>(opacity), points,
-            static_cast<jint>(latch_button), label);
+            static_cast<jint>(latch_button), label, static_cast<jboolean>(swipe_camera_available));
         if (label)
             env->DeleteLocalRef(label);
         env->DeleteLocalRef(points);
     });
+}
+
+void android_set_game_frame_rate(int fps) {
+    call_game_activity("setGameFrameRate", "(I)V", [&](JNIEnv *env, jobject activity, jmethodID method) {
+        env->CallVoidMethod(activity, method, static_cast<jint>(fps));
+    });
+}
+
+bool android_take_swipe_camera_motion(float &dx, float &dy) {
+    const std::lock_guard<std::mutex> lock(s_emuenv_mutex);
+    dx = std::exchange(s_swipe_dx, 0);
+    dy = std::exchange(s_swipe_dy, 0);
+    return std::exchange(s_swipe_cancelled, false);
 }
 
 // The settings menu opened or closed: the on-screen controls show while it is open even when they are
@@ -357,6 +377,21 @@ Java_io_github_vitarecomps_frontend_GameActivity_onTouchEditorClosed(JNIEnv *, j
 extern "C" JNIEXPORT void JNICALL
 Java_io_github_vitarecomps_frontend_GameSurface_setSurfaceStatus(JNIEnv *, jobject, jboolean surface_present) {
     renderer::vulkan::set_android_surface(surface_present);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_io_github_vitarecomps_frontend_OnScreenControls_swipeCamera(JNIEnv *, jclass, jfloat dx, jfloat dy, jboolean cancel) {
+    const std::lock_guard<std::mutex> lock(s_emuenv_mutex);
+    if (!s_emuenv)
+        return;
+    if (cancel) {
+        s_swipe_dx = s_swipe_dy = 0;
+        s_swipe_cancelled = true;
+    } else if (std::isfinite(dx) && std::isfinite(dy)) {
+        // Keep the remaining motion bounded if the game stops consuming input during a hitch.
+        s_swipe_dx = std::clamp(s_swipe_dx + dx, -3600.f, 3600.f);
+        s_swipe_dy = std::clamp(s_swipe_dy + dy, -3600.f, 3600.f);
+    }
 }
 
 // The on-screen controls' buttons (SceCtrlButtons as the extended functions read them: L1, R1) and

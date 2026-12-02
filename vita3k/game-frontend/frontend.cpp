@@ -103,7 +103,9 @@ void android_driver_clear_startup_guard(); // android.cpp
 void android_set_emuenv(EmuEnvState *emuenv); // android.cpp
 void android_set_session(app::AppSessionController *session); // android.cpp
 void android_configure_screen_controls(bool enabled, int size, int opacity, const std::vector<std::pair<float, float>> &spots,
-    uint32_t latch_button, const std::string &latch_label);
+    uint32_t latch_button, const std::string &latch_label, bool swipe_camera_available);
+void android_set_game_frame_rate(int fps);
+bool android_take_swipe_camera_motion(float &dx, float &dy);
 void android_settings_menu_open(bool open);
 bool android_menu_action(const std::string &action);
 bool android_touch_editor_closed();
@@ -1225,6 +1227,11 @@ int run(Profile &profile, int argc, char *argv[]) {
     bool select_held = false, select_used = false;
     std::chrono::steady_clock::time_point select_down{};
 #ifdef __ANDROID__
+    const bool swipe_camera_available = !profile.stick_response.points.empty();
+    MouseCamera swipe_camera;
+    swipe_camera.configure(profile.stick_response, profile.stick_response_y.value_or(profile.stick_response),
+        {}, profile.camera_angles, profile.mouse_turn);
+    bool swipe_camera_active = false;
     // the on-screen controls (android.cpp, OnScreenControls.java): [controls], the game's touch spots
     // they leave clear, the [touch] bindings' points (not those a game moves each frame: touch_targets),
     // and the game's latch button
@@ -1236,7 +1243,7 @@ int run(Profile &profile, int argc, char *argv[]) {
         // Sizing is managed in the touch layout editor; keep on_screen_size in settings.cpp for old ini files.
         android_configure_screen_controls(settings.values.get_bool("controls.on_screen"),
             100, settings.values.get_int("controls.on_screen_opacity"), spots,
-            profile.screen_latch.button, profile.screen_latch.label);
+            profile.screen_latch.button, profile.screen_latch.label, swipe_camera_available);
     };
 #endif
     const auto apply_change = [&](const SettingsMenu::Change &change) {
@@ -1312,6 +1319,8 @@ int run(Profile &profile, int argc, char *argv[]) {
                 set_cursor_hidden(false);
         }
 #ifdef __ANDROID__
+        else if (key == "display.frame_rate")
+            android_set_game_frame_rate(settings.values.get_int(key));
         else if (change.section == "controls")
             configure_screen_controls();
 #endif
@@ -1413,6 +1422,8 @@ int run(Profile &profile, int argc, char *argv[]) {
         // the on-screen controls, now that there is a game for them to drive
         android_set_emuenv(&emuenv);
         configure_screen_controls();
+        if (settings.values.values.contains("display.frame_rate"))
+            android_set_game_frame_rate(settings.values.get_int("display.frame_rate"));
 #endif
         // the game's own icon, from the player's installed copy. Not on macOS: there a window has no
         // icon, and SDL would replace the Dock icon, the app bundle's (shaped as a macOS icon), with
@@ -1826,6 +1837,25 @@ int run(Profile &profile, int argc, char *argv[]) {
         for (const auto &[count, dir] : records)
             record_frames(emuenv, fs_utils::utf8_to_path(dir), count);
         const bool ime = is_any_ime_active(emuenv);
+#ifdef __ANDROID__
+        if (swipe_camera_available) {
+            float dx, dy;
+            const bool cancelled = android_take_swipe_camera_motion(dx, dy);
+            const bool blocked = menu || touch_editor_open || ime;
+            if (swipe_camera_active && (cancelled || blocked)) {
+                swipe_camera.clear(emuenv);
+                swipe_camera_active = false;
+            }
+            if (!blocked) {
+                if (dx != 0 || dy != 0) {
+                    swipe_camera.motion(dx, dy);
+                    swipe_camera_active = true;
+                }
+                if (swipe_camera_active)
+                    swipe_camera.update(emuenv, SDL_GetTicksNS());
+            }
+        }
+#endif
         // the mouse camera: the cursor is captured while the player wants it and the game has the window
         // to itself (no settings menu, no text dialog)
         if (window && has_mouse_camera) {

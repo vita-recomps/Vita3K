@@ -182,7 +182,7 @@ public class FrontendStepActivity extends GameActivity {
     }
 
     @Override
-    public void configureOnScreenControls(boolean enabled, int size, int opacity, float[] spots, int latchButton, String latchLabel) {
+    public void configureOnScreenControls(boolean enabled, int size, int opacity, float[] spots, int latchButton, String latchLabel, boolean swipeCameraAvailable) {
         // never show on-screen gameplay controls during setup steps
     }
 

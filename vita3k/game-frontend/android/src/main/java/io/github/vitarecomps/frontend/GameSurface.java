@@ -19,6 +19,7 @@ package io.github.vitarecomps.frontend;
 
 import android.content.Context;
 import android.os.Build;
+import android.util.Log;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 
@@ -26,16 +27,20 @@ import org.libsdl.app.SDLSurface;
 
 /**
  * SDL's surface, which also tells the renderer when it has one to draw on (the native side is
- * game-frontend/android.cpp; the renderer skips frames while there is none), and asks the display
- * for 60 Hz: the games run at 30 or 60 fps, which a 120 Hz screen gains nothing from.
+ * game-frontend/android.cpp; the renderer skips frames while there is none), and tells Android
+ * the game's intended frame rate so it can choose a compatible display mode.
  */
 public class GameSurface extends SDLSurface {
+    private int frameRate = 60;
+    private int appliedFrameRate;
+
     public GameSurface(Context context) {
         super(context);
     }
 
     @Override
     public void surfaceCreated(SurfaceHolder holder) {
+        appliedFrameRate = 0;
         setSurfaceStatus(true);
         super.surfaceCreated(holder);
     }
@@ -43,10 +48,24 @@ public class GameSurface extends SDLSurface {
     @Override
     public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
         super.surfaceChanged(holder, format, width, height);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            Surface surface = holder.getSurface();
-            if (surface != null && surface.isValid())
-                surface.setFrameRate(60.0f, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE);
+        applyFrameRate();
+    }
+
+    void setGameFrameRate(int fps) {
+        if (fps > 0 && frameRate != fps) {
+            frameRate = fps;
+            applyFrameRate();
+        }
+    }
+
+    private void applyFrameRate() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && frameRate != appliedFrameRate) {
+            Surface surface = getHolder().getSurface();
+            if (surface != null && surface.isValid()) {
+                surface.setFrameRate(frameRate, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT);
+                appliedFrameRate = frameRate;
+                Log.i("GameSurface", "Requested " + frameRate + " fps display pacing");
+            }
         }
     }
 

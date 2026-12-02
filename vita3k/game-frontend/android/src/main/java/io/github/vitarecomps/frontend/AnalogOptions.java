@@ -38,7 +38,7 @@ import java.util.function.Consumer;
 final class AnalogOptions {
     private AnalogOptions() {}
 
-    static AlertDialog show(Context context, boolean left, JSONObject value, Consumer<JSONObject> commit) {
+    static AlertDialog show(Context context, boolean left, boolean swipeAvailable, JSONObject value, Consumer<JSONObject> commit) {
         AlertDialog.Builder dialog = new AlertDialog.Builder(context, android.R.style.Theme_DeviceDefault_Dialog_Alert);
         Context themed = dialog.getContext();
         LinearLayout body = new LinearLayout(themed);
@@ -48,8 +48,9 @@ final class AnalogOptions {
         ScrollView scroll = new ScrollView(themed);
         scroll.addView(body);
         TextView note = new TextView(themed);
-        note.setText("Classic uses the original stick response and ignores the activation and response options below. "
-            + "Fixed uses the drawn center; Floating starts where you touch inside its activation area. "
+        note.setText("Classic uses the original stick response. Fixed uses the drawn center. "
+            + "Floating starts where you touch inside its activation area. "
+            + (swipeAvailable ? "Swipe camera hides the stick and turns the camera when a drag starts inside the marked area. " : "")
             + "Buttons and Vita touch spots always take priority.");
         body.addView(note);
 
@@ -58,29 +59,36 @@ final class AnalogOptions {
         TouchLayoutStore.put(value, "visibilityVersion", 1);
         List<Runnable> save = new ArrayList<>();
         List<View> responseViews = new ArrayList<>();
+        List<View> stickViews = new ArrayList<>();
         List<View> floatingViews = new ArrayList<>();
 
-        Spinner modeSpinner = choice(body, value, save, "mode", "Mode", new String[] { "Classic", "Fixed", "Floating" }, null);
+        String[] modes = swipeAvailable
+            ? new String[] { "Classic", "Fixed", "Floating", "Swipe camera" }
+            : new String[] { "Classic", "Fixed", "Floating" };
+        Spinner modeSpinner = choice(body, value, save, "mode", "Mode", modes, null);
         number(body, value, save, "activationScale", "Activation area (%)", 150, 100, 300, 100, responseViews);
         number(body, value, save, "margin", "Activation margin (dp)", 24, 0, 80, 1, responseViews);
-        number(body, value, save, "radius", "Stick travel radius (dp)", 60, 20, 160, 1, responseViews);
+        number(body, value, save, "radius", "Stick travel radius (dp)", 60, 20, 160, 1, stickViews);
         number(body, value, save, "sx", "X sensitivity (%)", 100, 10, 300, 100, responseViews);
         number(body, value, save, "sy", "Y sensitivity (%)", 100, 10, 300, 100, responseViews);
-        number(body, value, save, "dead", "Deadzone (%)", 8, 0, 80, 100, responseViews);
-        number(body, value, save, "maximum", "Maximum output (%)", 100, 10, 100, 100, responseViews);
-        number(body, value, save, "smoothing", "Smoothing (%)", 0, 0, 100, 100, responseViews);
-        choice(body, value, save, "curve", "Response curve", new String[] { "Linear", "Precision", "Fast" }, responseViews);
-        choice(body, value, save, "restrict", "Direction lock", new String[] { "360°", "4-way", "8-way", "Horizontal", "Vertical" }, responseViews);
+        number(body, value, save, "dead", "Deadzone (%)", 8, 0, 80, 100, stickViews);
+        number(body, value, save, "maximum", "Maximum output (%)", 100, 10, 100, 100, stickViews);
+        number(body, value, save, "smoothing", "Smoothing (%)", 0, 0, 100, 100, stickViews);
+        choice(body, value, save, "curve", "Response curve", new String[] { "Linear", "Precision", "Fast" }, stickViews);
+        choice(body, value, save, "restrict", "Direction lock", new String[] { "360°", "4-way", "8-way", "Horizontal", "Vertical" }, stickViews);
         check(body, value, save, "follow", "Floating base follows finger", false, floatingViews);
         check(body, value, save, "invertX", "Invert X", false, responseViews);
         check(body, value, save, "invertY", "Invert Y", false, responseViews);
-        check(body, value, save, "base", "Show base", true, null);
-        check(body, value, save, "knob", "Show knob", true, null);
+        List<View> appearanceViews = new ArrayList<>();
+        check(body, value, save, "base", "Show base", true, appearanceViews);
+        check(body, value, save, "knob", "Show knob", true, appearanceViews);
         check(body, value, save, "idle", "Show floating stick while idle", false, floatingViews);
 
         Runnable syncEnabled = () -> {
             int mode = modeSpinner.getSelectedItemPosition();
             setGroupEnabled(responseViews, mode != StickInput.CLASSIC);
+            setGroupEnabled(stickViews, mode == StickInput.FIXED || mode == StickInput.FLOATING);
+            setGroupEnabled(appearanceViews, mode != StickInput.SWIPE);
             setGroupEnabled(floatingViews, mode == StickInput.FLOATING);
         };
         syncEnabled.run();
@@ -121,7 +129,8 @@ final class AnalogOptions {
         body.addView(label);
         Spinner spinner = new Spinner(context);
         spinner.setAdapter(new ArrayAdapter<>(context, android.R.layout.simple_spinner_dropdown_item, choices));
-        spinner.setSelection(Math.max(0, Math.min(choices.length - 1, value.optInt(key, 0))));
+        int selected = value.optInt(key, 0);
+        spinner.setSelection(selected >= 0 && selected < choices.length ? selected : 0);
         body.addView(spinner);
         if (group != null) {
             group.add(label);
