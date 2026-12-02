@@ -20,7 +20,7 @@
 // Localization for the in-game settings menu (settings_menu.h).
 //
 // Translations are keyed by language code ("english", "french", "spanish", "german", "italian",
-// "portuguese", "chinese_t", "chinese_s", "korean") and stable dotted string IDs:
+// "portuguese", "chinese_t", "chinese_s", "korean", "russian") and stable dotted string IDs:
 //   "ui.<name>"                             — chrome, headers, prompts, hints, notes
 //   "page.<section>"                        — page tab titles ("display", "audio", "exit", ...)
 //   "button.<name>"                         — Vita button names on Controls ("cross", "analog_up", ...)
@@ -56,10 +56,10 @@ bool is_menu_language(std::string_view lang);
 // Unknown values (such as a third-party language pack without built-in menu strings) fall back to "english".
 std::string resolve_menu_language(std::string_view menu_setting, std::string_view game_language);
 
-// SceSystemParamLang code for overlay font selection (11 TC, 10 SC, 9 KR, 1 EN default).
+// SceSystemParamLang code for overlay font selection.
 int menu_language_font_hint(std::string_view lang);
 
-// Shared frontend translations (all 8 non-English languages).
+// Shared frontend translations for the built-in languages.
 const MenuTranslations &frontend_menu_translations();
 
 // Looks up `key` for `lang` in `game_translations` first, then `frontend_menu_translations()`.

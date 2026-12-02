@@ -588,6 +588,7 @@ if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux" OR APPLE OR ANDROID)
 
 	# Soul Sacrifice Delta (PCSA00152)
 	add_game(ss-delta games/ss-delta/main.cpp games/ss-delta/frame_pacing.h
+		games/ss-delta/djonmarvel.cpp games/ss-delta/djonmarvel.h games/ss-delta/djonmarvel_members.inc
 		games/ss-delta/menu_translations.cpp games/ss-delta/menu_translations.h
 		games/ss-delta/saves.cpp games/ss-delta/saves.h
 		games/ss-delta/dlc.cpp games/ss-delta/dlc.h games/ss-delta/allies.cpp games/ss-delta/allies.h

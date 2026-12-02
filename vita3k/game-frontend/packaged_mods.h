@@ -70,7 +70,7 @@ bool remove_packaged_mod(const fs::path &vita_fs, const std::string &id, const s
 // installed over the archive, or the archive deleted), with the language pack of key `language`
 // (none: "") and without the others. may_write false (players 2 and up): only logs what is out of
 // date, as player 1 merges it.
-void refresh_packaged_mods(const fs::path &vita_fs, const std::string &title_id, const std::string &language = {},
+bool refresh_packaged_mods(const fs::path &vita_fs, const std::string &title_id, const std::string &language = {},
     bool may_write = true);
 
 // An installed language pack of title_id.

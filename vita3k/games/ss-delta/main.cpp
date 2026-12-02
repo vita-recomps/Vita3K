@@ -23,6 +23,7 @@
 #include "../../game-frontend/profile.h"
 #include "allies.h"
 #include "dlc.h"
+#include "djonmarvel.h"
 #include "frame_pacing.h"
 #include "guest_layout.h"
 #include "menu_translations.h"
@@ -341,10 +342,13 @@ game_frontend::IniLayout ini_layout() {
         "experiments; they win over the settings above. The installed file is not changed." };
     boot_config.free_keys = boot_config.keep_case = true;
     boot_config.body = ";FPS = 30\n";
+    auto paths = layout::paths("PCSA00152 for the US game, PCSF00532 for the EU one, PCSD00079 for the AS one", id, exe);
+    paths.settings.push_back({ "preferred_title", Kind::Text, "", 0, 0, {},
+        "Preferred installed region. Set when installing a regional translation; --title-id overrides it.", true });
     return {
         "ss-delta settings. Lines starting with ; are comments; delete the ; to use a line.",
         {
-            layout::paths("PCSA00152 for the US game, PCSF00532 for the EU one, PCSD00079 for the AS one", id, exe),
+            paths,
             display,
             layout::audio(),
             game,
@@ -1091,6 +1095,7 @@ int main(int argc, char *argv[]) {
                     "                              (.gxt) in <in>, as PNGs in <out>; then quit\n";
 
     auto &hooks = profile.hooks;
+    hooks.install_addon = install_djonmarvel;
     hooks.parse_arg = [&](game_frontend::Context &, const std::vector<std::string> &args, size_t &i) {
         const std::string &arg = args[i];
         const bool has_value = i + 1 < args.size();

@@ -556,6 +556,9 @@ int run(Profile &profile, int argc, char *argv[]) {
     std::vector<std::string> overrides; // --set
     std::vector<std::string> android_options; // --android's, passed on to the importer
     bool open_importer = false, add_to_steam = false, help = false, build_only = false, android = false;
+    bool confirm_addons = std::getenv("VITA_RECOMP_CONFIRM_ADDONS") != nullptr;
+    if (const char *locale = std::getenv("VITA_RECOMP_SETUP_LANGUAGE"))
+        ctx.setup_language = locale;
     std::string download_only; // --download-only <folder>: the importer's downloads into it, then quit
     bool last_part_is_dump = false; // a --license or --zrif belongs to the part before it
     std::vector<std::string> unknown_args;
@@ -564,6 +567,10 @@ int run(Profile &profile, int argc, char *argv[]) {
         const bool has_value = i + 1 < ctx.args.size();
         if (arg == "--install-firmware" && has_value)
             install_firmware.push_back(ctx.args[++i]);
+        else if (arg == "--confirm-addons")
+            confirm_addons = true;
+        else if (arg == "--setup-language" && has_value)
+            ctx.setup_language = ctx.args[++i];
         else if (arg == "--install-content" && has_value) {
             install_content.push_back({ ctx.args[++i] });
             last_part_is_dump = false;
@@ -787,6 +794,8 @@ int run(Profile &profile, int argc, char *argv[]) {
                 profile.title_id = title_id_override;
             else
                 LOG_WARN("--title-id {}: not one of this game's title IDs; {} stays", title_id_override, profile.title_id);
+        } else if (const auto &preferred = settings.values.get("paths.preferred_title"); known(preferred) && installed(preferred)) {
+            profile.title_id = preferred;
         } else if (!installed(profile.title_id)) {
             for (const auto &id : profile.other_title_ids) {
                 if (installed(id)) {
@@ -993,6 +1002,7 @@ int run(Profile &profile, int argc, char *argv[]) {
                 LOG_INFO("Firmware installation: {}%", progress);
             });
         }
+        std::map<std::string, std::string> selected_languages;
         for (const auto &item : install_content) {
             const fs::path path = fs_utils::utf8_to_path(item.path);
             LOG_INFO("Installing {}", item.path);
@@ -1006,6 +1016,16 @@ int run(Profile &profile, int argc, char *argv[]) {
             // a dump that carries a rePatch mod beside the game's own content: the content first (below),
             // then the mod (after it), rather than the mod alone
             const bool content_and_mod = holds_game_content(path);
+            if (!content_and_mod && profile.hooks.install_addon) {
+                if (const auto result = profile.hooks.install_addon(ctx, path, confirm_addons, selected_languages)) {
+                    if (!result->empty()) {
+                        LOG_ERROR("{}", *result);
+                        failed(item.path, *result);
+                        ok = false;
+                    }
+                    continue;
+                }
+            }
             // a packaged mod (packaged_mods.h): merged into the archive it changes
             if (const auto mod = install_packaged_mod(emuenv.vita_fs_path, path, title_ids)) {
                 LOG_ERROR_IF(!*mod, "{}: the mod could not be installed", item.path);
@@ -1073,7 +1093,12 @@ int run(Profile &profile, int argc, char *argv[]) {
                                 pack_for_id = ctx.language_pack;
                         }
                     }
-                    refresh_packaged_mods(emuenv.vita_fs_path, id, pack_for_id, ctx.player == 1);
+                    if (const auto selected = selected_languages.find(id); selected != selected_languages.end())
+                        pack_for_id = selected->second;
+                    if (!refresh_packaged_mods(emuenv.vita_fs_path, id, pack_for_id, ctx.player == 1)) {
+                        failed(id, "Could not merge the installed mods into the game archive. Check free space and retry.");
+                        ok = false;
+                    }
                 }
         LOG_INFO("{} {}", remove_mods.empty() || !install_content.empty() ? "Installation" : "Removal", ok ? "done" : "failed");
         if (!ok && !problems.empty()) {

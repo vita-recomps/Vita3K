@@ -22,7 +22,7 @@ import java.util.regex.Pattern;
 final class SetupLanguage {
     private static final String PREFS = "setup_language", KEY = "selection";
     private static final List<String> LANGUAGES = Arrays.asList(
-        "en", "fr", "es", "de", "it", "pt-BR", "zh-Hant", "zh-Hans", "ko");
+        "en", "fr", "es", "de", "it", "pt-BR", "zh-Hant", "zh-Hans", "ko", "ru");
     private static final Pattern FIELD = Pattern.compile("\\{([a-z_]+)\\}");
     private final SharedPreferences prefs;
     private final JSONObject names;
@@ -102,9 +102,12 @@ final class SetupLanguage {
         prefs.edit().putString(KEY, language).apply();
     }
 
+    String effectiveLanguage() {
+        return "auto".equals(selection) ? detected : selection;
+    }
+
     String text(String key, String english, Object... fields) {
-        String language = "auto".equals(selection) ? detected : selection;
-        JSONObject strings = catalog == null ? null : catalog.optJSONObject(language);
+        JSONObject strings = catalog == null ? null : catalog.optJSONObject(effectiveLanguage());
         String template = strings == null ? english : strings.optString(key, english);
         if (fields.length == 0)
             return template;

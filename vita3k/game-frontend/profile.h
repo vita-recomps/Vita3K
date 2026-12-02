@@ -66,9 +66,13 @@ struct Context {
     // the setting names a pack), and the pack's key ("" when it names one of the game's own)
     std::string base_language;
     std::string language_pack;
+    std::string setup_language; // UI locale of the importer that launched this step
 };
 
 struct Hooks {
+    // Recognize a game-specific add-on before generic rePatch import. nullopt: unrelated input;
+    // otherwise an empty string on success or the reason for the setup screen on failure.
+    std::function<std::optional<std::string>(Context &, const fs::path &, bool confirm, std::map<std::string, std::string> &selected_languages)> install_addon;
     // extra command-line options; returns true when it took args[i] (and moves i past any value)
     std::function<bool(Context &, const std::vector<std::string> &args, size_t &i)> parse_arg;
     // after the settings and the log are ready, before the emulator starts; a value ends the

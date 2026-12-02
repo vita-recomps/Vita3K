@@ -896,6 +896,9 @@ public class BuildActivity extends Activity {
                 break;
             }
             List<String> args = new ArrayList<>();
+            args.add("--confirm-addons");
+            args.add("--setup-language");
+            args.add(language.effectiveLanguage());
             args.add("--install-content");
             args.add(addon.optString("uri"));
             if (!addon.optString("license").isEmpty()) {

@@ -1179,7 +1179,8 @@ bool remove_packaged_mod(const fs::path &vita_fs, const std::string &id, const s
     return false;
 }
 
-void refresh_packaged_mods(const fs::path &vita_fs, const std::string &title_id, const std::string &language, bool may_write) {
+bool refresh_packaged_mods(const fs::path &vita_fs, const std::string &title_id, const std::string &language, bool may_write) {
+    bool ok = true;
     const auto mods = installed_mods(vita_fs, title_id);
     const auto state = read_state(vita_fs, title_id);
     std::set<std::string> archives;
@@ -1228,8 +1229,10 @@ void refresh_packaged_mods(const fs::path &vita_fs, const std::string &title_id,
             continue;
         }
         LOG_INFO("Mods: merging the packaged mods into {} again ({})", archive, why);
-        rebuild(vita_fs, title_id, archive, keep, strip);
+        if (!rebuild(vita_fs, title_id, archive, keep, strip))
+            ok = false;
     }
+    return ok;
 }
 
 std::vector<LanguagePack> language_packs(const fs::path &vita_fs, const std::string &title_id) {

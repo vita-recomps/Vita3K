@@ -128,7 +128,7 @@ int main() {
     using namespace game_frontend;
 
     // 1. Language list & native labels alignment
-    expect(menu_languages().size() == 9, "expected 9 built-in languages");
+    expect(menu_languages().size() == 10, "expected 10 built-in languages");
     expect(menu_languages().size() == menu_language_native_labels().size(), "native labels count mismatch");
     for (const auto &label : menu_language_native_labels())
         expect(is_valid_utf8(label) && !label.empty(), "invalid native language label");
@@ -136,7 +136,9 @@ int main() {
     // 2. Language resolution
     expect(resolve_menu_language("auto", "french") == "french", "auto should follow french");
     expect(resolve_menu_language("auto", "CHINESE_T") == "chinese_t", "auto should handle case-insensitive game language");
-    expect(resolve_menu_language("auto", "russian") == "english", "auto should fall back to english for language packs");
+    expect(resolve_menu_language("auto", "russian") == "russian", "auto follows Russian game content");
+    expect(resolve_menu_language("russian", "english") == "russian", "Russian menu is independent of installed game content");
+    expect(resolve_menu_language("auto", "unknown_pack") == "english", "unknown pack uses English menu");
     expect(resolve_menu_language("", "korean") == "korean", "empty menu_language should behave like auto");
     expect(resolve_menu_language("german", "korean") == "german", "explicit override should win over game language");
     expect(resolve_menu_language("english", "chinese_s") == "english", "explicit english override should win");
@@ -147,6 +149,7 @@ int main() {
     expect(menu_language_font_hint("chinese_s") == SCE_SYSTEM_PARAM_LANG_CHINESE_S, "chinese_s font hint");
     expect(menu_language_font_hint("korean") == SCE_SYSTEM_PARAM_LANG_KOREAN, "korean font hint");
     expect(menu_language_font_hint("english") == SCE_SYSTEM_PARAM_LANG_ENGLISH_US, "english font hint");
+    expect(menu_language_font_hint("russian") == SCE_SYSTEM_PARAM_LANG_RUSSIAN, "Russian font hint");
 
     // 4. UTF-8 codepoint pop
     {
