@@ -110,12 +110,13 @@ namespace game_frontend {
 // <game_dir>/drivers/: unpacked into the app's internal files/driver/<name>/, where the driver loader
 // takes them from ([debug] gpu_driver = <name>), when the zip is new or changed. A release APK can't
 // be reached there from a PC (no run-as), so this is how a driver gets in (ss-delta 09-android).
-void android_install_driver_packages(const fs::path &game_dir) {
+std::string android_install_driver_packages(const fs::path &game_dir) {
     const fs::path source_dir = game_dir / "drivers";
     if (!fs::is_directory(source_dir))
-        return;
+        return {};
     const fs::path driver_root = fs::path(SDL_GetAndroidInternalStoragePath()) / "driver";
     boost::system::error_code ec;
+    std::string installed_last;
     for (const auto &entry : fs::directory_iterator(source_dir)) {
         const fs::path zip_path = entry.path();
         if (zip_path.extension() != ".zip")
@@ -162,8 +163,10 @@ void android_install_driver_packages(const fs::path &game_dir) {
             continue;
         }
         std::ofstream(fs_utils::path_to_utf8(marker)) << stamp;
+        installed_last = name;
         LOG_INFO("Driver package {} unpacked: [debug] gpu_driver = {} uses it", zip_path.filename(), name);
     }
+    return installed_last;
 }
 
 // The driver packages on the device, by the name [debug] gpu_driver takes: those unpacked into
@@ -196,13 +199,16 @@ std::vector<std::string> android_driver_names() {
 std::string android_gpu_driver(const std::string &setting) {
     if (setting.empty() || setting == "system")
         return {};
-    if (setting != "auto")
-        return setting;
     const fs::path driver_root = fs::path(SDL_GetAndroidInternalStoragePath()) / "driver";
+    boost::system::error_code ec;
+    if (setting != "auto") {
+        if (fs::exists(driver_root / setting / ".package", ec))
+            return setting;
+        LOG_WARN("Configured Vulkan driver '{}' is not installed; falling back to auto", setting);
+    }
     std::string newest;
     std::time_t newest_time = 0;
-    boost::system::error_code ec;
-    if (fs::is_directory(driver_root)) {
+    if (fs::is_directory(driver_root, ec)) {
         for (const auto &entry : fs::directory_iterator(driver_root)) {
             const fs::path marker = entry.path() / ".package";
             if (!fs::exists(marker))

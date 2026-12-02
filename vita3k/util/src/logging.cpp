@@ -57,7 +57,7 @@ static char s_terminate_reason[256]{};
 static void register_log_exception_handler();
 static void rebuild_default_logger();
 
-static void flush() {
+void flush() {
     spdlog::details::registry::instance().flush_all();
 }
 

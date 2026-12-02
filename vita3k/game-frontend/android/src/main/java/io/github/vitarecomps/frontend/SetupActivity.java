@@ -56,13 +56,43 @@ public class SetupActivity extends Activity {
     private static final String PREFS = "setup";
     private static final String KEY_DRIVER_ANSWERED = "driver_offer_answered";
 
+    private static final class DriverOffer {
+        final String name;
+        final String file;
+        final String url;
+        final String sha256;
+        final int size;
+        final boolean experimental;
+
+        DriverOffer(String name, String file, String url, String sha256, int size, boolean experimental) {
+            this.name = name;
+            this.file = file;
+            this.url = url;
+            this.sha256 = sha256;
+            this.size = size;
+            this.experimental = experimental;
+        }
+    }
+
     // Eden's recommendation for Adreno 711-799, tested on the Adreno 740 (AYN Thor)
-    private static final String DRIVER_NAME = "Turnip T23 (Mr. Purple, Mesa 26.0.0)";
-    private static final String DRIVER_FILE = "turnip_mrpurple_T23-toasted.adpkg.zip";
-    private static final String DRIVER_URL =
-        "https://github.com/MrPurple666/purple-turnip/releases/download/vturnip_mrpurple_T23-toasted.adpkg/turnip_mrpurple_T23-toasted.adpkg.zip";
-    private static final String DRIVER_SHA256 = "5d290bc1421af9fbe30ca35afa9e28bb27f03daf3648203afe83a34e56620b82";
-    private static final int DRIVER_SIZE = 3558070;
+    private static final DriverOffer TURNIP_T23 = new DriverOffer(
+        "Turnip T23 (Mr. Purple, Mesa 26.0.0)",
+        "turnip_mrpurple_T23-toasted.adpkg.zip",
+        "https://github.com/MrPurple666/purple-turnip/releases/download/vturnip_mrpurple_T23-toasted.adpkg/turnip_mrpurple_T23-toasted.adpkg.zip",
+        "5d290bc1421af9fbe30ca35afa9e28bb27f03daf3648203afe83a34e56620b82",
+        3558070,
+        false
+    );
+
+    // Unified Mesa 26.3.0 Turnip with experimental Adreno 8xx support (ss-delta #58)
+    private static final DriverOffer TURNIP_T30_8XX = new DriverOffer(
+        "Turnip T30 (Mr. Purple, Mesa 26.3.0, experimental for Adreno 8xx)",
+        "turnip_mrpurple_T30-toasted.adpkg.zip",
+        "https://github.com/MrPurple666/purple-turnip/releases/download/vturnip_mrpurple_T30-toasted.adpkg/turnip_mrpurple_T30-toasted.adpkg.zip",
+        "f65b2d3353fd4aa7190bb5426b94468e99ffea7a58a830bc0c4651db89353227",
+        3713730,
+        true
+    );
 
     private final Handler main = new Handler(Looper.getMainLooper());
 
@@ -95,26 +125,36 @@ public class SetupActivity extends Activity {
     }
 
     /**
-     * The Turnip offer when it applies (an Adreno 711-799, no package yet, not declined for good), then
-     * `then` on the main thread, whatever the answer. The setup asks it before its first run of the game
-     * (the module dump), which then runs on the downloaded driver too: Qualcomm's driver on an Adreno 735
-     * (Android 16) crashed there (ss-delta #25), so the game never got built. Play asks it again when it
-     * wasn't answered then.
+     * The Turnip offer when it applies (an Adreno 711-799 or experimental 800-899, no package yet,
+     * not declined for good), then `then` on the main thread, whatever the answer. The setup asks it
+     * before its first run of the game (the module dump), which then runs on the downloaded driver
+     * too: Qualcomm's driver on an Adreno 735 (Android 16, ss-delta #25) and Adreno 830 (Android 16,
+     * ss-delta #58) crashed there, so the game never got built. Play asks it again when it wasn't
+     * answered then.
      */
     static void offerDriver(Activity activity, Runnable then) {
-        if (!shouldOffer(activity)) {
+        DriverOffer offer = selectOffer(activity);
+        if (offer == null) {
             then.run();
             return;
         }
         SetupLanguage language = new SetupLanguage(activity);
-        new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle(language.text("gpu_driver", "GPU driver"))
-            .setMessage(language.text("driver_offer", "Qualcomm’s Vulkan driver can draw black rectangles in fog and smoke. "
+        String message = offer.experimental
+            ? language.text("driver_offer_experimental",
+                "Qualcomm’s stock Vulkan driver can crash during setup on Adreno 8xx GPUs. "
+                + "Turnip, the open-source Mesa driver, has experimental Adreno 8xx support.\n\n"
+                + "Download {name} ({size} MB, MIT licence) from github.com/MrPurple666/purple-turnip? "
+                + "If it fails to start, the app falls back to the system driver automatically.",
+                "name", offer.name, "size", (offer.size / 100000) / 10.0)
+            : language.text("driver_offer", "Qualcomm’s Vulkan driver can draw black rectangles in fog and smoke. "
                 + "Turnip, the open-source Mesa driver for Adreno, fixes that.\n\nDownload {name} ({size} MB, MIT licence) from "
                 + "github.com/MrPurple666/purple-turnip? It will be used only by this game, starting during setup.",
-                "name", DRIVER_NAME, "size", (DRIVER_SIZE / 100000) / 10.0))
+                "name", offer.name, "size", (offer.size / 100000) / 10.0);
+        new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(language.text("gpu_driver", "GPU driver"))
+            .setMessage(message)
             .setCancelable(false)
-            .setPositiveButton(language.text("download", "Download"), (d, w) -> download(activity, language, then))
+            .setPositiveButton(language.text("download", "Download"), (d, w) -> download(activity, language, offer, then))
             .setNeutralButton(language.text("not_now", "Not now"), (d, w) -> then.run())
             .setNegativeButton(language.text("dont_ask", "Don’t ask again"), (d, w) -> {
                 answered(activity);
@@ -123,19 +163,23 @@ public class SetupActivity extends Activity {
             .show();
     }
 
-    private static boolean shouldOffer(Context context) {
+    private static DriverOffer selectOffer(Context context) {
         if (context.getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(KEY_DRIVER_ANSWERED, false))
-            return false;
+            return null;
         File drivers = driversDir(context);
         String[] present = drivers.list();
         if (present != null) {
             for (String name : present)
                 if (name.endsWith(".zip"))
-                    return false; // a package is there already (the PC setup, or an earlier download)
+                    return null; // a package is there already (the PC setup, or an earlier download)
         }
         int model = adrenoModel();
         Log.i(TAG, "Adreno model " + model);
-        return model >= 711 && model <= 799;
+        if ((model >= 618 && model <= 699) || (model >= 711 && model <= 799) || model == 32)
+            return TURNIP_T23;
+        if ((model >= 800 && model <= 899) || model == 33 || model == 22)
+            return TURNIP_T30_8XX;
+        return null;
     }
 
     private static File driversDir(Context context) {
@@ -210,18 +254,22 @@ public class SetupActivity extends Activity {
         if (renderer == null)
             return 0;
         Matcher m = Pattern.compile("Adreno[^0-9]*([0-9]{3})").matcher(renderer);
-        return m.find() ? Integer.parseInt(m.group(1)) : 0;
+        if (m.find())
+            return Integer.parseInt(m.group(1));
+        // Snapdragon G-series handheld GPUs ("Adreno (TM) A32", "A33", "A22")
+        Matcher g = Pattern.compile("Adreno.*\\bA([0-9]{2})\\b").matcher(renderer);
+        return g.find() ? Integer.parseInt(g.group(1)) : 0;
     }
 
-    private static void download(Activity activity, SetupLanguage language, Runnable then) {
+    private static void download(Activity activity, SetupLanguage language, DriverOffer offer, Runnable then) {
         AlertDialog progress = new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle(language.text("gpu_driver", "GPU driver"))
-            .setMessage(language.text("downloading_file", "Downloading {name}…", "name", DRIVER_NAME))
+            .setMessage(language.text("downloading_file", "Downloading {name}…", "name", offer.name))
             .setCancelable(false)
             .show();
         Handler main = new Handler(Looper.getMainLooper());
         new Thread(() -> {
-            String error = fetch(activity);
+            String error = fetch(activity, offer);
             main.post(() -> {
                 progress.dismiss();
                 if (error == null) {
@@ -241,13 +289,13 @@ public class SetupActivity extends Activity {
     }
 
     // The pinned package into drivers/, checked; null, or what went wrong
-    private static String fetch(Context context) {
+    private static String fetch(Context context, DriverOffer offer) {
         File dir = driversDir(context);
-        File part = new File(dir, DRIVER_FILE + ".part");
+        File part = new File(dir, offer.file + ".part");
         try {
             if (!dir.isDirectory() && !dir.mkdirs())
                 return "no folder " + dir;
-            HttpURLConnection connection = (HttpURLConnection) new URL(DRIVER_URL).openConnection();
+            HttpURLConnection connection = (HttpURLConnection) new URL(offer.url).openConnection();
             connection.setConnectTimeout(20000);
             connection.setReadTimeout(30000);
             connection.setInstanceFollowRedirects(true);
@@ -259,7 +307,7 @@ public class SetupActivity extends Activity {
                     out.write(buffer, 0, n);
                     sha.update(buffer, 0, n);
                     total += n;
-                    if (total > DRIVER_SIZE)
+                    if (total > offer.size)
                         break;
                 }
             } finally {
@@ -268,11 +316,11 @@ public class SetupActivity extends Activity {
             StringBuilder hex = new StringBuilder();
             for (byte b : sha.digest())
                 hex.append(String.format("%02x", b));
-            if (total != DRIVER_SIZE || !hex.toString().equals(DRIVER_SHA256)) {
+            if (total != offer.size || !hex.toString().equals(offer.sha256)) {
                 part.delete();
                 return "the file is not the expected one (" + total + " bytes)";
             }
-            File done = new File(dir, DRIVER_FILE);
+            File done = new File(dir, offer.file);
             if (!part.renameTo(done))
                 return "could not save " + done;
             return null;

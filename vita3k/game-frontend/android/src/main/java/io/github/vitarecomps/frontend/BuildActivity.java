@@ -115,7 +115,7 @@ public class BuildActivity extends Activity {
     private TextView partsView, firmwareView, stepView, hintView, errorView, logView;
     private ProgressBar progressBar;
     private final List<View> formViews = new ArrayList<>(); // the intro and the file picking: hidden while setting up
-    private Button addButton, licenseButton, clearButton, firmwareButton, buildButton, retryButton, playButton, startOverButton, addonButton;
+    private Button addButton, licenseButton, clearButton, firmwareButton, buildButton, retryButton, playButton, startOverButton, addonButton, driverButton;
     private volatile String importing; // the firmware file being read and checked (null: none)
     private String firmwareReport = ""; // what the last firmware files picked turned out to be
     private ScrollView logScroll;
@@ -298,7 +298,9 @@ public class BuildActivity extends Activity {
         column.addView(actions);
 
         LinearLayout diagnostics = new LinearLayout(this);
+        driverButton = button(tr("install_gpu_driver", "Install GPU driver…"), v -> DriverImport.pick(this));
         addButtons(diagnostics,
+            driverButton,
             button(tr("view_diagnostics", "View diagnostics"), v -> ImportDiagnostics.show(this)),
             button(tr("share_diagnostics", "Share diagnostics"), v -> ImportDiagnostics.share(this)));
         column.addView(diagnostics);
@@ -521,6 +523,7 @@ public class BuildActivity extends Activity {
         licenseButton.setEnabled(idle && lastIsPkg);
         clearButton.setEnabled(idle && parts.length() > 0);
         firmwareButton.setEnabled(idle);
+        driverButton.setEnabled(!running && !waitingForStep && importing == null);
         buildButton.setEnabled(idle && (parts.length() > 0 || rebuild));
         firmwareView.setText(firmwareStatus());
         // built: Play (or Build, to build again); setting up: the progress, and the files it uses (none

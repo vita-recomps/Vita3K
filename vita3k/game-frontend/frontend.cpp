@@ -95,7 +95,7 @@ namespace game_frontend {
 
 #ifdef __ANDROID__
 void android_window_created(SDL_Window *window); // android.cpp
-void android_install_driver_packages(const fs::path &game_dir); // android.cpp
+std::string android_install_driver_packages(const fs::path &game_dir); // android.cpp
 std::vector<std::string> android_driver_names(); // android.cpp
 std::string android_gpu_driver(const std::string &setting); // android.cpp
 std::string android_driver_check_and_arm_startup(const std::string &driver_name); // android.cpp
@@ -823,7 +823,7 @@ int run(Profile &profile, int argc, char *argv[]) {
 
 #ifdef __ANDROID__
     // Vulkan driver packages a PC put in drivers/, into the app's internal storage ([debug] gpu_driver)
-    android_install_driver_packages(ctx.exe_dir);
+    const std::string new_driver_package = android_install_driver_packages(ctx.exe_dir);
     apply_android_env(ctx.exe_dir);
 #endif
     // --dump-elfs: no recompiled modules, everything on the JIT, as the desktop setup has always run it
@@ -880,6 +880,16 @@ int run(Profile &profile, int argc, char *argv[]) {
     cfg.disable_surface_sync = settings.surface_sync == 3;
     cfg.memory_mapping = "double-buffer";
 #ifdef __ANDROID__
+    // If a new or updated driver package was just installed while gpu_driver was stuck on system
+    // (for example, after an earlier startup crash guard fallback), switch back to auto so it takes effect.
+    if (!new_driver_package.empty() && settings.gpu_driver == "system") {
+        LOG_INFO("New Vulkan driver package '{}' installed; switching [debug] gpu_driver from system back to auto", new_driver_package);
+        settings.gpu_driver = "auto";
+        settings.values.values["debug.gpu_driver"] = "auto";
+        std::string error;
+        if (!save_setting(settings_file(ctx.exe_dir, profile.id, ctx.player), "debug", "gpu_driver", "auto", error))
+            LOG_ERROR("Settings: {}", error);
+    }
     // a Turnip build or another libadrenotools package in the app's files/driver/ (ss-delta 09-android)
     cfg.custom_driver_name = android_gpu_driver(settings.gpu_driver);
     if (const std::string crashed = android_driver_check_and_arm_startup(cfg.custom_driver_name); !crashed.empty()) {
