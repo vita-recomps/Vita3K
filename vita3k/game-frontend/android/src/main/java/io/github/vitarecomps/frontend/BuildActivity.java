@@ -74,7 +74,7 @@ import java.util.List;
  *              service the player may leave)
  *
  * SetupActivity opens it while the game isn't built here, or when the modules were built by an older
- * version of the app (android-build.json's stamp: the APK's version and its tools). Once the game is
+ * version of the native build inputs (android-build.json's stamp). Once the game is
  * built, the launcher's "Add an add-on" shortcut opens it for one more step on its own:
  *
  *   add-on     an add-on (DLC) or a rePatch mod (a .zip) the player picks installed into the game built
@@ -135,11 +135,11 @@ public class BuildActivity extends Activity {
         return base != null ? base : context.getFilesDir();
     }
 
-    /** What built the modules: this APK's version and its build tools. */
+    /** The native build inputs and the runtime ABI expected by this APK. */
     static String stamp(Context context) {
-        String tools = "";
+        JSONObject tools = new JSONObject();
         try (InputStream in = context.getAssets().open("buildtools.json")) {
-            tools = new JSONObject(new String(readAll(in), StandardCharsets.UTF_8)).optString("zip_sha256");
+            tools = new JSONObject(new String(readAll(in), StandardCharsets.UTF_8));
         } catch (Exception e) {
             Log.w(TAG, "buildtools.json", e);
         }
@@ -149,7 +149,7 @@ public class BuildActivity extends Activity {
         } catch (PackageManager.NameNotFoundException e) {
             Log.w(TAG, "version", e);
         }
-        return version + "-" + tools;
+        return NativeBuildRecord.stamp(tools, context.getString(R.string.native_aot_abi), version);
     }
 
     /**
@@ -175,7 +175,8 @@ public class BuildActivity extends Activity {
         if (!record.isFile())
             return false;
         try (InputStream in = new FileInputStream(record)) {
-            return !new JSONObject(new String(readAll(in), StandardCharsets.UTF_8)).optString("stamp").equals(stamp(context));
+            JSONObject contents = new JSONObject(new String(readAll(in), StandardCharsets.UTF_8));
+            return !NativeBuildRecord.canReuse(game, contents, stamp(context));
         } catch (Exception e) {
             return true;
         }
