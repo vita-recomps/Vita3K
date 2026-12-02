@@ -60,7 +60,7 @@ void check_mode(int id, Mode expected) {
 }
 
 int main() {
-    check(setting_mode("true") == 0 && setting_mode("false") == 1 && setting_mode("half") == 3, "display choices");
+    check(setting_mode("true") == 0 && setting_mode("false") == 1 && setting_mode("640x368") == 2 && setting_mode("half") == 3, "display choices");
     constexpr std::array expected = { Mode{ 960, 544 }, Mode{ 720, 408 }, Mode{ 640, 368 }, Mode{ 480, 272 } };
     for (size_t i = 0; i < expected.size(); ++i)
         check_mode(static_cast<int>(i), expected[i]);

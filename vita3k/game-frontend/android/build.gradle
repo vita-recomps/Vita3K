@@ -26,6 +26,11 @@ def setupStrings = file(prop('setupStrings', new File(fork.parentFile, 'recomp/t
 def gameAndroid = new File(fork, "vita3k/games/${game}/android")
 def gameRes = new File(gameAndroid, 'res')
 def gameManifest = new File(gameAndroid, 'AndroidManifest.xml')
+def aotAbiSource = new File(fork, 'vita3k/cpu/include/cpu/aot_abi.h')
+def aotAbi = aotAbiSource.getText('UTF-8') =~ /AOT_ABI_VERSION\s*=\s*(\d+)\s*;/
+if (!aotAbi.find())
+	throw new GradleException("Missing AOT_ABI_VERSION in ${aotAbiSource}")
+def aotAbiVersion = aotAbi.group(1)
 
 android {
 	namespace = 'io.github.vitarecomps.frontend'
@@ -41,6 +46,7 @@ android {
 		versionCode = prop('versionCode', '1').toInteger()
 		versionName = prop('versionName', '0.0.0')
 		resValue 'string', 'app_name', prop('appName', game)
+		resValue 'string', 'native_aot_abi', aotAbiVersion
 		manifestPlaceholders = [gameLibrary: game]
 		ndk {
 			abiFilters 'arm64-v8a'
