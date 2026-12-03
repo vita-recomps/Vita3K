@@ -82,5 +82,25 @@ int main() {
         }
     }
     check(patch_literals(nullptr, 128, 0, 8, mode_for(3)) == 0, "null input");
-    std::cout << "PASS native modes, display choices, per-mode depth UVs, table-only changes, idempotency and " << cases << " bounds cases\n";
+
+    // graphics_pool fallback: mode 0 (960x544) falls back to retail mode 1 (720x408) when absent
+    check(effective_mode(0, true) == 0, "mode 0 kept with graphics_pool");
+    check(effective_mode(0, false) == 1, "mode 0 falls back to mode 1 without graphics_pool");
+    check(effective_mode(1, true) == 1 && effective_mode(1, false) == 1, "mode 1 unchanged");
+    check(effective_mode(2, true) == 2 && effective_mode(2, false) == 2, "mode 2 unchanged");
+    check(effective_mode(3, true) == 3 && effective_mode(3, false) == 3, "mode 3 unchanged");
+
+    // feature list parsing and missing eboot feature detection
+    check(!feature_list_has("", "graphics_pool"), "empty feature list");
+    check(!feature_list_has("graphics_pool", ""), "empty query");
+    check(!feature_list_has("graphics_pool_extra my_graphics_pool", "graphics_pool"), "exact token match only");
+    check(feature_list_has("blitz_frame_time\tgraphics_pool\n", "graphics_pool"), "whitespace delimiters");
+    check(missing_eboot_features("").size() == expected_eboot_features.size(), "stale pre-features eboot misses all");
+    const auto partial_missing = missing_eboot_features("blitz_frame_time loading_race");
+    check(partial_missing.size() == 2 && partial_missing[0] == "short_teleport_frame_time" && partial_missing[1] == "graphics_pool",
+        "partial missing features");
+    check(missing_eboot_features("blitz_frame_time short_teleport_frame_time loading_race graphics_pool").empty(),
+        "up-to-date eboot has no missing features");
+
+    std::cout << "PASS native modes, display choices, graphics_pool fallback, eboot features, per-mode depth UVs, table-only changes, idempotency and " << cases << " bounds cases\n";
 }

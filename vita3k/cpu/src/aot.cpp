@@ -123,6 +123,8 @@ void stats_thread(std::string path) {
     }
 }
 
+std::once_flag modules_loaded;
+
 void load_modules() {
     const char *const count = std::getenv("SSD_AOT_COUNT");
     registry.count_jit_insns = count && *count == '1';
@@ -211,11 +213,31 @@ bool verify(LoadedModule &m) {
     return true;
 }
 
+void ensure_modules_loaded() {
+    std::call_once(modules_loaded, load_modules);
+}
+
+bool module_stem_matches(const LoadedModule &m, const std::string &module_stem) {
+    if (m.module && m.module->name) {
+        std::string name = m.module->name;
+        if (const auto dot = name.rfind('.'); dot != std::string::npos)
+            name.resize(dot);
+        return name == module_stem;
+    }
+    const auto slash = m.path.find_last_of("/\\");
+    std::string name = slash == std::string::npos ? m.path : m.path.substr(slash + 1);
+    if (const auto dot = name.rfind('.'); dot != std::string::npos)
+        name.resize(dot);
+    constexpr std::string_view prefix = "ssd_aot_";
+    if (name.starts_with(prefix))
+        name.erase(0, prefix.size());
+    return name == module_stem;
+}
+
 } // namespace
 
 void aot_init(MemState &mem, Address sentinel) {
-    static std::once_flag loaded;
-    std::call_once(loaded, load_modules);
+    ensure_modules_loaded();
     registry.enabled = false;
     registry.functions.clear();
     registry.resumes.clear();
@@ -458,22 +480,39 @@ Address aot_preferred_base(const std::string &module_stem) {
     return 0;
 }
 
+bool aot_feature_list_has(std::string_view features, std::string_view feature) {
+    if (feature.empty())
+        return false;
+    size_t pos = 0;
+    while (pos < features.size()) {
+        while (pos < features.size() && (features[pos] == ' ' || features[pos] == '\t' || features[pos] == '\r' || features[pos] == '\n'))
+            ++pos;
+        const size_t start = pos;
+        while (pos < features.size() && features[pos] != ' ' && features[pos] != '\t' && features[pos] != '\r' && features[pos] != '\n')
+            ++pos;
+        if (pos > start && features.substr(start, pos - start) == feature)
+            return true;
+    }
+    return false;
+}
+
+std::optional<std::string> aot_loaded_module_features(const std::string &module_stem) {
+    ensure_modules_loaded();
+    for (const auto &m : registry.modules) {
+        if (module_stem_matches(*m, module_stem))
+            return m->features;
+    }
+    return std::nullopt;
+}
+
 bool aot_module_has_feature(const std::string &module_stem, const std::string &feature) {
     if (!registry.enabled)
         return false;
     for (const auto &m : registry.modules) {
         if (!m->module || !m->module->name || m->verified != Verified::yes)
             continue;
-        std::string name = m->module->name;
-        if (const auto dot = name.rfind('.'); dot != std::string::npos)
-            name.resize(dot);
-        if (name != module_stem)
-            continue;
-        std::stringstream list{ m->features };
-        std::string item;
-        while (list >> item)
-            if (item == feature)
-                return true;
+        if (module_stem_matches(*m, module_stem) && aot_feature_list_has(m->features, feature))
+            return true;
     }
     return false;
 }

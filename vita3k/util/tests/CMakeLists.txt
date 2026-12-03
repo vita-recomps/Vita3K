@@ -31,6 +31,12 @@ target_include_directories(frame_pacing_tests PRIVATE ../../games/ss-delta)
 add_test(NAME frame_pacing COMMAND frame_pacing_tests)
 set_tests_properties(frame_pacing PROPERTIES TIMEOUT 60)
 
+add_executable(native_resolution_tests ../../games/ss-delta/tests/native_resolution_tests.cpp)
+target_compile_features(native_resolution_tests PRIVATE cxx_std_20)
+target_include_directories(native_resolution_tests PRIVATE ../../games/ss-delta)
+add_test(NAME native_resolution COMMAND native_resolution_tests)
+set_tests_properties(native_resolution PROPERTIES TIMEOUT 60)
+
 if(TARGET util AND TARGET miniz AND TARGET yaml-cpp AND NOT CMAKE_CROSSCOMPILING)
     add_executable(packaged_mods_tests packaged_mods_tests.cpp ../../game-frontend/packaged_mods.cpp)
     target_compile_features(packaged_mods_tests PRIVATE cxx_std_20)

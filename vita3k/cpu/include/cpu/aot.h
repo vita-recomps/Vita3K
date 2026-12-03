@@ -24,7 +24,9 @@
 #include <mem/util.h>
 
 #include <cstdint>
+#include <optional>
 #include <string>
+#include <string_view>
 
 struct MemState;
 
@@ -54,6 +56,12 @@ std::string aot_load_failures();
 // memory, and was generated with an override feature of the game project (aot_abi.h
 // ARMRECOMP_AOT_FEATURES; ss-delta docs/decisions.md D30). False until the module's first native call.
 bool aot_module_has_feature(const std::string &module_stem, const std::string &feature);
+// Whether a space-separated ARMRECOMP_AOT_FEATURES string contains `feature`.
+bool aot_feature_list_has(std::string_view features, std::string_view feature);
+// Features exported by a loaded module (by stem, e.g. "eboot") via ARMRECOMP_AOT_FEATURES,
+// available as soon as SSD_AOT is set (before aot_init and before guest verification).
+// Returns std::nullopt if no module with that stem is loaded, or "" if the module lacks the export.
+std::optional<std::string> aot_loaded_module_features(const std::string &module_stem);
 
 // Where a module's native code expects its code segment: the page of its first function, found by
 // the name of the ELF it was generated from without the extension (e.g. "adhoc_matching"), or 0.

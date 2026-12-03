@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <string>
 #include <string_view>
+#include <vector>
 
 namespace ss_delta::native_resolution {
 struct Mode {
@@ -33,6 +36,47 @@ constexpr int setting_mode(std::string_view value) {
     if (value == "640x368")
         return 2;
     return value == "false" ? 1 : 0;
+}
+
+// Mode 0 (960x544) uses ~4.6 MB more of the game's Graphics pool than the Vita's 720x408.
+// Without the recompiled eboot's `graphics_pool` override (56 -> 64 MB), journal/Librom
+// scenes can exhaust the pool and crash with a null memcpy (ss-delta #62). Fall back to
+// retail 720x408 (mode 1) when `graphics_pool` is absent.
+constexpr int effective_mode(int requested_mode, bool has_graphics_pool) {
+    return (requested_mode == 0 && !has_graphics_pool) ? 1 : requested_mode;
+}
+
+// Current override features in ss-delta's overrides/eboot.json.
+inline constexpr std::array<std::string_view, 4> expected_eboot_features = {
+    "blitz_frame_time",
+    "short_teleport_frame_time",
+    "loading_race",
+    "graphics_pool",
+};
+
+inline bool feature_list_has(std::string_view features, std::string_view feature) {
+    if (feature.empty())
+        return false;
+    size_t pos = 0;
+    while (pos < features.size()) {
+        while (pos < features.size() && (features[pos] == ' ' || features[pos] == '\t' || features[pos] == '\r' || features[pos] == '\n'))
+            ++pos;
+        const size_t start = pos;
+        while (pos < features.size() && features[pos] != ' ' && features[pos] != '\t' && features[pos] != '\r' && features[pos] != '\n')
+            ++pos;
+        if (pos > start && features.substr(start, pos - start) == feature)
+            return true;
+    }
+    return false;
+}
+
+inline std::vector<std::string_view> missing_eboot_features(std::string_view loaded_features) {
+    std::vector<std::string_view> missing;
+    for (const auto feature : expected_eboot_features) {
+        if (!feature_list_has(loaded_features, feature))
+            missing.push_back(feature);
+    }
+    return missing;
 }
 
 inline size_t patch_literals(uint8_t *bytes, size_t size, size_t table, size_t count, Mode mode) {

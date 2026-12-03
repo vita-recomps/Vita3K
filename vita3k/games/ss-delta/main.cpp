@@ -1200,10 +1200,43 @@ int main(int argc, char *argv[]) {
             } else
                 LOG_WARN("Add-ons: not unlocked, the installed game lacks them ({})", why);
         }
+        // Check whether a loaded recompiled eboot has the current overrides/eboot.json fixes.
+        // Stale DLLs kept across an in-place update lack `graphics_pool` (56 -> 64 MB) and crash
+        // in journal/Librom scenes at 960x544 (ss-delta #62).
+        const auto eboot_features = aot_loaded_module_features("eboot");
+        if (eboot_features) {
+            const auto missing = ss_delta::native_resolution::missing_eboot_features(*eboot_features);
+            if (!missing.empty()) {
+                std::string list;
+                for (size_t i = 0; i < missing.size(); ++i) {
+                    if (i > 0)
+                        list += ", ";
+                    list += missing[i];
+                }
+#ifdef __ANDROID__
+                constexpr const char *rebuild_hint = "reinstall/rebuild in setup or run --android from a PC";
+#else
+                constexpr const char *rebuild_hint = "start ss-delta with --install";
+#endif
+                LOG_WARN("AOT: recompiled eboot is out of date (missing project fixes: {}); rebuild the game ({}) to apply them",
+                    list, rebuild_hint);
+            }
+        }
+        const bool has_graphics_pool = eboot_features && aot_feature_list_has(*eboot_features, "graphics_pool");
+
         // the game's own engine settings that ss-delta.ini changes
         const int requested_mode = ss_delta::native_resolution::setting_mode(values.get("display.full_3d"));
-        std::map<std::string, std::string> boot_config{ { "ResoDown", std::to_string(requested_mode) } };
-        for (const auto &[key, value] : values.section("boot_config"))
+        const auto boot_config_overrides = values.section("boot_config");
+        const bool explicit_resodown = boot_config_overrides.contains("ResoDown");
+        const int active_mode = explicit_resodown ? requested_mode
+                                                  : ss_delta::native_resolution::effective_mode(requested_mode, has_graphics_pool);
+        if (active_mode != requested_mode) {
+            LOG_WARN("3D resolution: 960x544 requires the recompiled eboot's graphics_pool fix (64 MB Graphics pool); "
+                     "falling back to 720x408 (mode 1) to prevent journal-scene crashes.{}",
+                eboot_features ? " Rebuild the game with --install to re-enable 960x544." : "");
+        }
+        std::map<std::string, std::string> boot_config{ { "ResoDown", std::to_string(active_mode) } };
+        for (const auto &[key, value] : boot_config_overrides)
             boot_config[key] = value;
 
         emuenv.gxm.on_program_registered = nullptr;
