@@ -65,16 +65,23 @@ using Kind = game_frontend::SettingSpec::Kind;
 
 constexpr const char *TITLE_ID = "PCSE00015";
 constexpr const char *ASIA_TITLE_ID = "PCSH00001";
+constexpr const char *EU_TITLE_ID = "PCSB00049";
 
 struct GuestLayout {
     Address application;
     Address hud;
+    Address opening_scene_vtable;
 };
 
-const GuestLayout &guest_layout(bool asia) {
-    static constexpr GuestLayout US{ 0x8146c2b0, 0x8146c308 };
-    static constexpr GuestLayout ASIA{ 0x8146c2a4, 0x8146c2fc };
-    return asia ? ASIA : US;
+const GuestLayout &guest_layout(std::string_view title_id) {
+    static constexpr GuestLayout US{ 0x8146c2b0, 0x8146c308, 0x81441534 };
+    static constexpr GuestLayout ASIA{ 0x8146c2a4, 0x8146c2fc, 0x814411dc };
+    static constexpr GuestLayout EU{ 0x8146c2b0, 0x8146c308, 0x8144154c };
+    if (title_id == ASIA_TITLE_ID)
+        return ASIA;
+    if (title_id == EU_TITLE_ID)
+        return EU;
+    return US;
 }
 
 // [audio]: the shared volume, and the sound effects Vita3K long left out (ngs::State::Effects),
@@ -89,21 +96,21 @@ game_frontend::IniSection audio_layout() {
     return section;
 }
 
-// The game reads the Vita language once at boot. US supports French and Spanish as well as
-// English. Asia uses English or Traditional Chinese (guest language 6).
+// The game reads the Vita language once at boot. Each title offers its own set below.
 const std::map<std::string, SceSystemParamLang> LANGUAGES{
     { "english", SCE_SYSTEM_PARAM_LANG_ENGLISH_US },
     { "french", SCE_SYSTEM_PARAM_LANG_FRENCH },
     { "spanish", SCE_SYSTEM_PARAM_LANG_SPANISH },
+    { "german", SCE_SYSTEM_PARAM_LANG_GERMAN },
+    { "italian", SCE_SYSTEM_PARAM_LANG_ITALIAN },
     { "chinese_t", SCE_SYSTEM_PARAM_LANG_CHINESE_T },
 };
 
 game_frontend::IniSection game_layout() {
-    game_frontend::SettingSpec language{ "language", Kind::Choice, "english", 0, 0, { "english", "french", "spanish", "chinese_t" },
-        "Language for game text and Vita dialogs. US supports English, French and Spanish.\n"
-        "Asia supports English and Traditional Chinese. Restart to apply." };
+    game_frontend::SettingSpec language{ "language", Kind::Choice, "english", 0, 0, { "english", "french", "spanish", "german", "italian", "chinese_t" },
+        "Language for game text and Vita dialogs. The available languages depend on your edition. Restart to apply." };
     language.title = "Language";
-    language.choice_labels = { "English", "French", "Spanish", "Traditional Chinese" };
+    language.choice_labels = { "English", "French", "Spanish", "German", "Italian", "Traditional Chinese" };
     game_frontend::SettingSpec skip_intro{ "skip_intro", Kind::Bool, "false", 0, 0, {},
         "Skip the company logos at start: the opening movie follows the loading screen at once (Start\n"
         "skips that, as on the Vita)." };
@@ -130,7 +137,8 @@ game_frontend::IniSection cheats_layout() {
                 "In missions, your health is refilled to its maximum as soon as it drops. A hit that takes\n"
                 "it all at once can still bring you down." },
             { "infinite_tools", Kind::Bool, "false", 0, 0, {},
-                "In missions, ninja tools and items don't run out: each one used is given back at once." },
+                "In missions, ninja tools and items are replenished after use. A single item gets a spare\n"
+                "so its stack stays available. The spare is removed when switched off or the mission ends." },
             { "one_hit_kills", Kind::Bool, "false", 0, 0, {},
                 "In missions, every other character falls to one hit: their health is kept at 1. Allies too,\n"
                 "in a mission that has them." },
@@ -416,8 +424,8 @@ void update_frame_rate(EmuEnvState &emuenv, const GuestLayout &guest, FrameRate 
     LOG_INFO("frame_rate: {} fps ({})", fps, fps != 30 ? "mission" : menus ? "menus (no mission)" : "event scene after a load");
 }
 
-// [game] skip_intro (utakata docs/01-research.md, "Boot logos"): the opening scene (vtable 0x81441534,
-// update 0x810040ae) steps through its states: 0-1 the Bandai Namco picture (3 s), 2-3 Spike's logo
+// [game] skip_intro (utakata docs/01-research.md, "Boot logos"): the opening scene (update 0x810040ae
+// on US and EU) steps through its states: 0-1 the Bandai Namco picture (3 s), 2-3 Spike's logo
 // movie, 4-5 Acquire's, 6-7 the Havok picture (1.5 s), 8-9 the opening movie, 10 the title. A state
 // is entered when the byte at +0xc is set, with +0x10 its timer. The application (*0x8146c2b0) keeps
 // its scene manager at +0x1e4, and the manager the current scene at +4. While the first picture is
@@ -451,12 +459,11 @@ void skip_intro_logos(EmuEnvState &emuenv, const GuestLayout &guest, bool asia, 
         }
         return;
     }
-    constexpr Address OPENING_SCENE_VTABLE = 0x81441534;
     constexpr Address MOVIE_PLAYER = 0x81512598;
     const int64_t app = read_guest(emuenv, guest.application, 4);
     const int64_t manager = app > 0 ? read_guest(emuenv, static_cast<Address>(app) + 0x1e4, 4) : -1;
     const int64_t scene = manager > 0 ? read_guest(emuenv, static_cast<Address>(manager) + 4, 4) : -1;
-    if (scene <= 0 || read_guest(emuenv, static_cast<Address>(scene), 4) != OPENING_SCENE_VTABLE) {
+    if (scene <= 0 || read_guest(emuenv, static_cast<Address>(scene), 4) != guest.opening_scene_vtable) {
         if (state.writes)
             state.done = true; // the opening scene has ended (the title)
         return;
@@ -530,15 +537,31 @@ constexpr uint32_t ITEMS = 0x1bfb4, EQUIPPED = 0x2a3b4, ITEM_SIZE = 0xc0;
 constexpr int ITEM_SLOTS = 304, EQUIPPED_SLOTS = 8;
 
 struct CheatState {
+    struct ToolStock {
+        uint16_t item;
+        uint16_t count;
+        bool reserve;
+    };
     std::set<std::string> logged;
     // the item and count seen per item record, while Infinite ninja tools is on
-    std::map<Address, std::pair<uint16_t, uint16_t>> counts;
+    std::map<Address, ToolStock> counts;
 };
 
 uint32_t *guest_u32(EmuEnvState &emuenv, Address address) {
     if (!address || !is_valid_addr(emuenv.mem, address) || !is_valid_addr(emuenv.mem, address + 3))
         return nullptr;
     return Ptr<uint32_t>(address).get(emuenv.mem);
+}
+
+void release_tool_reserves(EmuEnvState &emuenv, CheatState &state) {
+    for (const auto &[address, stock] : state.counts) {
+        if (!stock.reserve)
+            continue;
+        auto *item = reinterpret_cast<uint16_t *>(guest_u32(emuenv, address));
+        if (item && item[0] == stock.item && item[1] > 1 && item[1] <= 999)
+            --item[1];
+    }
+    state.counts.clear();
 }
 
 // a character's health record (current, maximum), when it looks like one
@@ -580,7 +603,7 @@ void apply_cheats(EmuEnvState &emuenv, const game_frontend::Values &values, Chea
     const uint32_t *const flag = player ? guest_u32(emuenv, player + 0x18) : nullptr;
     const bool mission = flag && *flag == 1;
     if (!mission) {
-        state.counts.clear();
+        release_tool_reserves(emuenv, state);
         return;
     }
     if (values.get_bool("cheats.infinite_health"))
@@ -612,14 +635,23 @@ void apply_cheats(EmuEnvState &emuenv, const game_frontend::Values &values, Chea
             for (int i = 0; i < slots; i++) {
                 const Address entry = RECORD + table + i * ITEM_SIZE;
                 uint16_t *const item = reinterpret_cast<uint16_t *>(guest_u32(emuenv, entry));
-                if (!item || item[0] == 0 || item[1] == 0 || item[1] > 999)
+                if (!item || item[0] == 0 || item[1] > 999) {
+                    state.counts.erase(entry);
                     continue;
-                // another item in this record (the list closed up): start from its count
-                auto [seen, added] = state.counts.try_emplace(entry, item[0], item[1]);
-                if (added || seen->second.first != item[0] || item[1] > seen->second.second)
-                    seen->second = { item[0], item[1] };
-                else if (item[1] < seen->second.second) {
-                    item[1] = seen->second.second;
+                }
+                auto [seen, added] = state.counts.try_emplace(entry, CheatState::ToolStock{ item[0], item[1], false });
+                auto &stock = seen->second;
+                if (added || stock.item != item[0]) {
+                    // The game removes and compacts a stack as soon as its last item is used.
+                    // Keep a spare so ordinary consumption always leaves a slot to refill.
+                    const bool reserve = item[1] == 1;
+                    if (reserve)
+                        ++item[1];
+                    stock = { item[0], item[1], reserve };
+                } else if (item[1] > stock.count) {
+                    stock.count = item[1];
+                } else if (item[1] < stock.count) {
+                    item[1] = stock.count;
                     log_once("ninja tools and items given back");
                 }
             }
@@ -627,7 +659,7 @@ void apply_cheats(EmuEnvState &emuenv, const game_frontend::Values &values, Chea
         keep(ITEMS, ITEM_SLOTS);
         keep(EQUIPPED, EQUIPPED_SLOTS);
     } else
-        state.counts.clear();
+        release_tool_reserves(emuenv, state);
 }
 
 // The camera's angles, for the mouse camera (utakata docs/01-research.md, "Mouse camera"): its world
@@ -815,8 +847,12 @@ int main(int argc, char *argv[]) {
     SaveCommand save;
     game_frontend::Profile profile;
     profile.title_id = TITLE_ID;
-    profile.other_title_ids = { ASIA_TITLE_ID };
-    profile.title_languages = { { TITLE_ID, { "english", "french", "spanish" } }, { ASIA_TITLE_ID, { "english", "chinese_t" } } };
+    profile.other_title_ids = { ASIA_TITLE_ID, EU_TITLE_ID };
+    profile.title_languages = {
+        { TITLE_ID, { "english", "french", "spanish" } },
+        { ASIA_TITLE_ID, { "english", "chinese_t" } },
+        { EU_TITLE_ID, { "english", "french", "spanish", "german", "italian" } },
+    };
     profile.restrict_language_choices_to_title = true;
     profile.name = "Shinobido 2: Revenge of Zen";
     profile.id = "shinobido2";
@@ -834,7 +870,7 @@ int main(int argc, char *argv[]) {
     // it also speeds up while the stick is held (0.27 degrees a frame more each frame, at 30 fps), so the
     // mouse camera counts what it really turned
     profile.camera_angles = [&](EmuEnvState &emuenv) {
-        return camera_angles(emuenv, guest_layout(profile.title_id == ASIA_TITLE_ID));
+        return camera_angles(emuenv, guest_layout(profile.title_id));
     };
     // with the eboot's overrides the camera takes the mouse's motion itself, with no speed limit
     profile.mouse_turn = mouse_turn;
@@ -927,7 +963,7 @@ int main(int argc, char *argv[]) {
             }
         }
         const bool asia = profile.title_id == ASIA_TITLE_ID;
-        const auto &guest = guest_layout(asia);
+        const auto &guest = guest_layout(profile.title_id);
         apply_cheats(*ctx.emuenv, ctx.settings->values, cheats);
         if (target_fps != 30)
             update_frame_rate(*ctx.emuenv, guest, frame_rate, target_fps);
