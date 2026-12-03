@@ -210,6 +210,25 @@ void keep_previous_logs(const fs::path &dir, int kept) {
     }
 }
 
+bool has_recompiled_modules(const fs::path &dir) {
+#ifdef _WIN32
+    constexpr const char *extension = ".dll";
+#elif defined(__APPLE__)
+    constexpr const char *extension = ".dylib";
+#else
+    constexpr const char *extension = ".so";
+#endif
+    boost::system::error_code ec;
+    if (!fs::is_directory(dir, ec))
+        return false;
+    for (const auto &entry : fs::directory_iterator(dir, ec)) {
+        const auto name = entry.path().filename().string();
+        if (name.starts_with("ssd_aot_") && entry.path().extension() == extension)
+            return true;
+    }
+    return false;
+}
+
 // SSD_AOT (the fork's list of recompiled modules) from the libraries in `dir` (ssd_aot_*.dll on
 // Windows, .dylib on macOS, .so elsewhere), unless it is set already
 std::string select_recompiled_modules(const fs::path &dir) {
@@ -720,10 +739,16 @@ int run(Profile &profile, int argc, char *argv[]) {
     // importer's own runs of this executable (--install-content, --dump-elfs) never get here.
     if (install_firmware.empty() && install_content.empty() && remove_mods.empty() && dump_elfs_seconds <= 0) {
         const auto built = [&] {
-            if (fs::exists(settings.vita_fs / "ux0" / "app" / profile.title_id / "eboot.bin"))
-                return true;
-            return std::any_of(profile.other_title_ids.begin(), profile.other_title_ids.end(),
-                [&](const std::string &id) { return fs::exists(settings.vita_fs / "ux0" / "app" / id / "eboot.bin"); });
+            const bool has_eboot = fs::exists(settings.vita_fs / "ux0" / "app" / profile.title_id / "eboot.bin")
+                || std::any_of(profile.other_title_ids.begin(), profile.other_title_ids.end(),
+                    [&](const std::string &id) { return fs::exists(settings.vita_fs / "ux0" / "app" / id / "eboot.bin"); });
+            if (!has_eboot)
+                return false;
+            // In a release folder with setup/, a failed build can leave eboot.bin behind without
+            // finishing recompilation; require build.json or recompiled modules before skipping setup.
+            if (has_importer(game_dir))
+                return fs::exists(ctx.exe_dir / profile.id / "build.json") || has_recompiled_modules(game_dir);
+            return true;
         };
         if (!download_only.empty()) {
             // everything the importer downloads, into a folder it uses later without the network
