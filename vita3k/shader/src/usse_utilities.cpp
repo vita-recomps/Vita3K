@@ -1406,12 +1406,26 @@ void store(spv::Builder &b, const SpirvShaderParameters &params, SpirvUtilFuncti
     nearest_swizz_on = nearest_swizz_on / num_comp_in_float * num_comp_in_float;
 
     if (dest.type != DataType::F32) {
+        if ((dest_mask & 0b1111) == 0) {
+            return;
+        }
+
         std::vector<spv::Id> composites;
         spv::Id vec_comp_type = utils::unwrap_type(b, b.getTypeId(source));
         int source_value_taken_count = 0;
+        std::uint8_t packed_dest_mask = 0;
 
         // We need to pack source
         for (auto i = 0; i < 4 - nearest_swizz_on; i += num_comp_in_float) {
+            // Skip any 32-bit register whose packed lanes are all masked off:
+            // round-tripping an untouched neighbor through unpack/pack can corrupt
+            // non-F16 values (e.g. flushing small integer loop counters to 0 on Adreno).
+            const std::uint8_t slot_mask = static_cast<std::uint8_t>(((1u << num_comp_in_float) - 1u) << (nearest_swizz_on + i));
+            if ((dest_mask & slot_mask) == 0) {
+                continue;
+            }
+            packed_dest_mask |= static_cast<std::uint8_t>(1u << (i / num_comp_in_float));
+
             // Shuffle to get the type out
             std::vector<spv::Id> ops;
             for (auto j = 0; j < num_comp_in_float; j++) {
@@ -1445,6 +1459,10 @@ void store(spv::Builder &b, const SpirvShaderParameters &params, SpirvUtilFuncti
             elem = spv::NoResult;
         }
 
+        if (composites.empty()) {
+            return;
+        }
+
         if (composites.size() == 1) {
             // A single package
             source = composites[0];
@@ -1457,8 +1475,7 @@ void store(spv::Builder &b, const SpirvShaderParameters &params, SpirvUtilFuncti
             total_comp_source = static_cast<std::uint8_t>(composites.size());
         }
 
-        // Replace it with a full mask, since we have already pre-process this into storable F32
-        dest_mask = 0b1111;
+        dest_mask = packed_dest_mask;
     }
 
     // Now we do store!
