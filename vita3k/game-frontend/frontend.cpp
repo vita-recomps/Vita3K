@@ -25,6 +25,7 @@
 
 #include "../archive.h"
 #include "input.h"
+#include "native_build_check.h"
 #include "packaged_mods.h"
 #include "repatch.h"
 #include "settings.h"
@@ -38,6 +39,7 @@
 #include <config/state.h>
 #include <config/version.h>
 #include <cpu/aot.h>
+#include <cpu/aot_abi.h>
 #include <ctrl/state.h>
 #include <display/state.h>
 #include <emuenv/state.h>
@@ -496,8 +498,9 @@ your own dump of the game, then the game starts. Everything stays in the game's 
                               play. With the game built, add-ons and mods alone are installed,
                               without building again; the same dump it was built from: nothing
                               to do (a launcher's setup step run again)
-  --rebuild                   with --dump: build again even from the same dump
-  --build-only               build the game if it isn't (or with --install, --dump), then quit
+  --rebuild                   with --dump or --update: build again even if up to date
+  --update                    rebuild outdated compiled code from the installed game, then play
+  --build-only               build or update the game if needed (or with --install, --dump), then quit
                               instead of playing (exit code 0: built)
   --add-to-steam              Linux and the Steam Deck: add the game to Steam (Steam must be
                               running), then quit
@@ -574,7 +577,7 @@ int run(Profile &profile, int argc, char *argv[]) {
     std::vector<std::string> importer_options; // the importer's own options, passed on to it
     std::vector<std::string> overrides; // --set
     std::vector<std::string> android_options; // --android's, passed on to the importer
-    bool open_importer = false, add_to_steam = false, help = false, build_only = false, android = false;
+    bool open_importer = false, run_update = false, add_to_steam = false, help = false, build_only = false, android = false;
     bool confirm_addons = std::getenv("VITA_RECOMP_CONFIRM_ADDONS") != nullptr;
     if (const char *locale = std::getenv("VITA_RECOMP_SETUP_LANGUAGE"))
         ctx.setup_language = locale;
@@ -605,6 +608,8 @@ int run(Profile &profile, int argc, char *argv[]) {
             (arg == "--license" ? install_content.back().license : install_content.back().zrif) = ctx.args[++i];
         else if (arg == "--install")
             open_importer = true;
+        else if (arg == "--update")
+            run_update = true;
         else if (arg == "--accept-microsoft-license" || arg == "--shortcut" || arg == "--steam" || arg == "--progress" || arg == "--rebuild")
             importer_options.push_back(arg);
         else if ((arg == "--cache" || arg == "--jobs" || arg == "--offline" || arg == "--for") && has_value)
@@ -725,19 +730,21 @@ int run(Profile &profile, int argc, char *argv[]) {
     };
     Settings settings = read_settings();
 
-    // Not built yet (or --install, --dump, --add-to-steam): the importer in setup/, waited for. The
+    // Not built yet (or --install, --update, --dump, --add-to-steam): the importer in setup/, waited for. The
     // importer's own runs of this executable (--install-content, --dump-elfs) never get here.
     if (install_firmware.empty() && install_content.empty() && remove_mods.empty() && dump_elfs_seconds <= 0) {
-        const auto built = [&] {
-            const bool has_eboot = fs::exists(settings.vita_fs / "ux0" / "app" / profile.title_id / "eboot.bin")
+        const auto has_installed_eboot = [&] {
+            return fs::exists(settings.vita_fs / "ux0" / "app" / profile.title_id / "eboot.bin")
                 || std::any_of(profile.other_title_ids.begin(), profile.other_title_ids.end(),
                     [&](const std::string &id) { return fs::exists(settings.vita_fs / "ux0" / "app" / id / "eboot.bin"); });
-            if (!has_eboot)
+        };
+        const auto built = [&] {
+            if (!has_installed_eboot())
                 return false;
             // In a release folder with setup/, a failed build can leave eboot.bin behind without
             // finishing recompilation; require build.json or recompiled modules before skipping setup.
             if (has_importer(game_dir))
-                return fs::exists(ctx.exe_dir / profile.id / "build.json") || has_recompiled_modules(game_dir);
+                return fs::exists(game_dir / profile.id / "build.json") || has_recompiled_modules(game_dir);
             return true;
         };
         if (!download_only.empty()) {
@@ -753,7 +760,35 @@ int run(Profile &profile, int argc, char *argv[]) {
             const int code = run_importer(game_dir, own_executable(), args, true);
             return code < 0 ? 1 : code;
         }
-        if (add_to_steam || android || open_importer || !importer_args.empty() || !built()) {
+        const bool is_built = built();
+        const bool auto_update = is_built && !open_importer && !add_to_steam && !android && importer_args.empty()
+            && has_importer(game_dir)
+            && check_native_build(game_dir, profile.id, armrecomp::AOT_ABI_VERSION) == NativeBuildStatus::NeedsUpdate;
+        if (run_update || auto_update) {
+            if (!has_importer(game_dir)) {
+                fail(fmt::format("{} has no importer (setup/): download the release again to update the game.",
+                    fs_utils::path_to_utf8(game_dir)));
+                return 1;
+            }
+            const bool has_progress = std::find(importer_options.begin(), importer_options.end(), "--progress") != importer_options.end();
+            const bool console = build_only || has_progress;
+            if (console)
+                attach_parent_console();
+            std::vector<std::string> args{ "--update" };
+            if (console)
+                args.push_back("--console");
+            args.insert(args.end(), importer_options.begin(), importer_options.end());
+            const int code = run_importer(game_dir, own_executable(), args, console);
+            if (code != 0) {
+                if (code < 0)
+                    fail(fmt::format("The importer in {} could not be started.", fs_utils::path_to_utf8(game_dir / "setup")));
+                // 2: updated, but the window was closed without Play
+                return code == 2 ? 0 : code < 0 ? 1 : code;
+            }
+            if (build_only)
+                return 0;
+            settings = read_settings();
+        } else if (add_to_steam || android || open_importer || !importer_args.empty() || !is_built) {
             if (has_importer(game_dir)) {
                 // --android's device options (anything but --apk and --push-only) mean no window
                 const bool device_given = std::any_of(android_options.begin(), android_options.end(), [](const std::string &o) {

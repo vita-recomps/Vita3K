@@ -97,9 +97,10 @@ int main() {
     check(feature_list_has("blitz_frame_time\tgraphics_pool\n", "graphics_pool"), "whitespace delimiters");
     check(missing_eboot_features("").size() == expected_eboot_features.size(), "stale pre-features eboot misses all");
     const auto partial_missing = missing_eboot_features("blitz_frame_time loading_race");
-    check(partial_missing.size() == 2 && partial_missing[0] == "short_teleport_frame_time" && partial_missing[1] == "graphics_pool",
+    check(partial_missing.size() == 3 && partial_missing[0] == "short_teleport_frame_time"
+            && partial_missing[1] == "graphics_pool" && partial_missing[2] == "high_fps_physics_and_result",
         "partial missing features");
-    check(missing_eboot_features("blitz_frame_time short_teleport_frame_time loading_race graphics_pool").empty(),
+    check(missing_eboot_features("blitz_frame_time short_teleport_frame_time loading_race graphics_pool high_fps_physics_and_result").empty(),
         "up-to-date eboot has no missing features");
 
     std::cout << "PASS native modes, display choices, graphics_pool fallback, eboot features, per-mode depth UVs, table-only changes, idempotency and " << cases << " bounds cases\n";

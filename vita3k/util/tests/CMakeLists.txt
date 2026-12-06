@@ -47,6 +47,16 @@ if(TARGET util AND TARGET miniz AND TARGET yaml-cpp AND NOT CMAKE_CROSSCOMPILING
     endif()
     add_test(NAME packaged_mods COMMAND packaged_mods_tests)
     set_tests_properties(packaged_mods PROPERTIES TIMEOUT 60)
+
+    add_executable(native_build_check_tests native_build_check_tests.cpp ../../game-frontend/native_build_check.cpp)
+    target_compile_features(native_build_check_tests PRIVATE cxx_std_20)
+    target_include_directories(native_build_check_tests PRIVATE ../../game-frontend)
+    target_link_libraries(native_build_check_tests PRIVATE util yaml-cpp)
+    if(MSVC)
+        target_compile_options(native_build_check_tests PRIVATE /utf-8)
+    endif()
+    add_test(NAME native_build_check COMMAND native_build_check_tests)
+    set_tests_properties(native_build_check PROPERTIES TIMEOUT 60)
 endif()
 
 add_executable(menu_i18n_tests menu_i18n_tests.cpp ../../game-frontend/menu_i18n.cpp ../../games/ss-delta/menu_translations.cpp)
