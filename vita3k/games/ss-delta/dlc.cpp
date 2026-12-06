@@ -141,15 +141,18 @@ std::optional<std::vector<std::string>> read_lines(const fs::path &app_dir, cons
 //     Delta's own fang arms' punches are (GitHub issue #18: the thrust crashed or missed);
 //   * the falcon columns of arms rows that have 0 there taken from Delta's arm of the same model, as
 //     the Spirit swords already have them;
+//   * Spirits' Flamebulb (1601300), whose gimmick type Delta moved from 5 to 35 before commenting it
+//     out without updating its Delta type-35 bulb parameters, combo subskills, effect slots or pack
+//     spawn delay (GitHub issue #65): those columns taken from Delta's Blaze Bulb (S) (1251000),
+//     keeping 1601300's own explosion subskill (1601301);
 //   * Spirits' Falconfeather (601800), "test" in Delta's western item text, named as in the original.
 // grant_addon_gifts then gives each offering once a save.
 namespace {
 
 constexpr const char *SPIRITS_ID = "spirits-offerings";
-// Version 4: triggers a clean re-merge so installs damaged by v3's flat-set line stripping
-// (GitHub issue #49: missing ",投擲準備,..." continuation rows in magic_eff_pack_param_ply.csv)
-// automatically restore the stripped stock rows on next launch.
-constexpr const char *SPIRITS_VERSION = "4";
+// Version 5: updates Spirits' Flamebulb (1601300) to Delta's type-35 bulb parameters, effect slots
+// and spawn delay from Blaze Bulb (S) (1251000) (GitHub issue #65).
+constexpr const char *SPIRITS_VERSION = "5";
 constexpr const char *SPIRITS_ARCHIVE = "resource/data/pack/mount/retail/archive_patch3";
 
 struct SpiritTable {
@@ -170,6 +173,13 @@ constexpr std::array<SpiritTable, 9> SPIRIT_TABLES{ {
 } };
 // arms_param.csv columns: model, falcon motion, falcon pierce skill, derived skills (normal, greed)
 constexpr size_t ARMS_MODEL = 3, ARMS_FALCON_MOTION = 8, ARMS_PIERCE = 16, ARMS_DERIVED_NORMAL = 17, ARMS_DERIVED_GREED = 18;
+// Spirits' Flamebulb (1601300) and Delta's Blaze Bulb (S) (1251000)
+constexpr const char *SPIRITS_FLAMEBULB = "1601300";
+constexpr const char *BLAZE_BULB_S = "1251000";
+constexpr size_t EFF_PACK_DELAY = 5;
+constexpr size_t GIMMICK_PARAM_FIRST = 6, GIMMICK_PARAM_LAST = 15;
+constexpr size_t GIMMICK_COMBO_FIRST = 26, GIMMICK_COMBO_LAST = 28;
+constexpr size_t GIMMICK_EFP_FIRST = 61, GIMMICK_EFP_LAST = 65;
 // the fang arms' punch rows in chara_motion_combo_param.csv (motion, branch, level, skill, param),
 // as Delta 1.30 has them, and as they are made
 constexpr const char *COMBO_MEMBER = "resource/boot/chara_motion_combo_param.csv";
@@ -232,6 +242,51 @@ void fix_arms(std::vector<std::string> &rows, const std::vector<std::string> &ta
             if (c[ARMS_PIERCE].empty() || c[ARMS_PIERCE] == "0")
                 c[ARMS_PIERCE] = own->second[ARMS_PIERCE];
         }
+        row = join(c, ',');
+    }
+}
+
+std::optional<std::vector<std::string>> find_active_row(const std::vector<std::string> &table, const std::string &id) {
+    const std::string prefix = id + ",";
+    for (const auto &l : table)
+        if (l.starts_with(prefix))
+            return split(l, ',');
+    return std::nullopt;
+}
+
+void fix_flamebulb_pack(std::vector<std::string> &rows, const std::vector<std::string> &table) {
+    const auto bulb = find_active_row(table, BLAZE_BULB_S);
+    if (!bulb || bulb->size() <= EFF_PACK_DELAY)
+        return;
+    const std::string prefix = std::string(SPIRITS_FLAMEBULB) + ",";
+    for (auto &row : rows) {
+        if (!row.starts_with(prefix))
+            continue;
+        auto c = split(row, ',');
+        if (c.size() > EFF_PACK_DELAY && (c[EFF_PACK_DELAY].empty() || c[EFF_PACK_DELAY] == "0")) {
+            c[EFF_PACK_DELAY] = (*bulb)[EFF_PACK_DELAY];
+            row = join(c, ',');
+        }
+    }
+}
+
+void fix_flamebulb_gimmick(std::vector<std::string> &rows, const std::vector<std::string> &table) {
+    const auto bulb = find_active_row(table, BLAZE_BULB_S);
+    if (!bulb || bulb->size() <= GIMMICK_EFP_LAST)
+        return;
+    const std::string prefix = std::string(SPIRITS_FLAMEBULB) + ",";
+    for (auto &row : rows) {
+        if (!row.starts_with(prefix))
+            continue;
+        auto c = split(row, ',');
+        if (c.size() <= GIMMICK_EFP_LAST)
+            continue;
+        for (size_t col = GIMMICK_PARAM_FIRST; col <= GIMMICK_PARAM_LAST; col++)
+            c[col] = (*bulb)[col];
+        for (size_t col = GIMMICK_COMBO_FIRST; col <= GIMMICK_COMBO_LAST; col++)
+            c[col] = (*bulb)[col];
+        for (size_t col = GIMMICK_EFP_FIRST; col <= GIMMICK_EFP_LAST; col++)
+            c[col] = (*bulb)[col];
         row = join(c, ',');
     }
 }
@@ -335,6 +390,10 @@ bool make_spirits_package(const fs::path &app_dir, const fs::path &dir, std::str
         const std::string name = member.substr(member.rfind('/') + 1);
         if (name == "arms_param.csv")
             fix_arms(rows, *table);
+        else if (name == "magic_eff_pack_param_ply.csv")
+            fix_flamebulb_pack(rows, *table);
+        else if (name == "magic_gimmick_param_ply.csv")
+            fix_flamebulb_gimmick(rows, *table);
         std::string lines, conflicts;
         std::set<std::string> ids;
         for (const auto &r : rows) {
