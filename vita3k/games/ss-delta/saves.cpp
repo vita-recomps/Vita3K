@@ -106,9 +106,31 @@ bool read_zip(const fs::path &zip_path, Found &found, std::string &message) {
 }
 
 bool write_file(const fs::path &path, const void *data, size_t size) {
-    fs::ofstream out(path, std::ios::binary | std::ios::trunc);
-    out.write(static_cast<const char *>(data), static_cast<std::streamsize>(size));
-    return static_cast<bool>(out);
+    boost::system::error_code ec;
+    const fs::path temp = path.parent_path() / (path.filename().string() + ".tmp");
+    {
+        fs::ofstream out(temp, std::ios::binary | std::ios::trunc);
+        out.write(static_cast<const char *>(data), static_cast<std::streamsize>(size));
+        out.flush();
+        if (!out) {
+            out.close();
+            fs::remove(temp, ec);
+            return false;
+        }
+    }
+#ifdef _WIN32
+    if (fs::exists(path, ec)) {
+        fs::permissions(path, fs::perms::add_perms | fs::perms::owner_write, ec);
+        ec.clear();
+    }
+#endif
+    fs::rename(temp, path, ec);
+    if (ec) {
+        boost::system::error_code rm_ec;
+        fs::remove(temp, rm_ec);
+        return false;
+    }
+    return true;
 }
 
 std::string timestamp() {
@@ -130,7 +152,7 @@ SceAppUtilSaveDataSlotParam slot_param(int slot) {
     SceAppUtilSaveDataSlotParam param{};
     std::strncpy(param.title, fmt::format("Save data {}", slot).c_str(), sizeof(param.title) - 1);
     std::strncpy(param.subTitle, "Imported", sizeof(param.subTitle) - 1);
-    const char *icon = save_title == "PCSD00079" ? "app0:/resource/data/icon/tw/icon_G_tw.png" : "app0:/resource/data/icon/us/icon_g_us.png";
+    const char *icon = save_title == "PCSD00079" ? "app0:/resource/data/icon/tw/icon_G_tw.png" : "app0:/resource/data/icon/us/icon_G_us.png";
     std::strncpy(param.iconPath, icon, sizeof(param.iconPath) - 1);
     param.sizeKiB = static_cast<SceSize>((DATA_SIZE * 2 + SYSTEM_FILE_SIZE * 2 + 1023) / 1024);
     const auto t = std::time(nullptr);
