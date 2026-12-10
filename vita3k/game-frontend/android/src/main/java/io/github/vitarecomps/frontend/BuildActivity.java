@@ -547,6 +547,19 @@ public class BuildActivity extends Activity {
     }
 
     /**
+     * Whether a picked file can still be opened: one deleted or moved since it was picked stays in the list
+     * (the steps are remembered across restarts) and would fail the front end's install with a line only its
+     * log explains (#6). Said in the log and left out before the install runs.
+     */
+    private boolean readable(Uri uri) {
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            return in != null;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /**
      * Reads each file picked (through the picker's grant, as the dump is read), hashing it as it is copied,
      * and keeps it under its firmware name when its size and SHA-256 are one of FIRMWARE_FILES'. On a
      * thread of its own: the two files take a few seconds.
@@ -716,7 +729,14 @@ public class BuildActivity extends Activity {
                 startAddon();
                 return;
             } else if (requestCode == REQUEST_PICK_PART) {
-                parts.put(new JSONObject().put("uri", uri.toString()).put("name", displayName(uri)));
+                String name = displayName(uri);
+                boolean twice = false;
+                for (int i = 0; i < parts.length(); i++)
+                    twice |= uri.toString().equals(parts.optJSONObject(i).optString("uri"));
+                if (twice)
+                    BuildService.append(this, name + " is already in the list.");
+                else
+                    parts.put(new JSONObject().put("uri", uri.toString()).put("name", name));
             } else if (requestCode == REQUEST_PICK_LICENSE && parts.length() > 0) {
                 JSONObject last = parts.getJSONObject(parts.length() - 1);
                 last.put("license", uri.toString()).put("license_name", displayName(uri));
@@ -767,14 +787,37 @@ public class BuildActivity extends Activity {
         }
         case INSTALL_GAME: {
             List<String> args = new ArrayList<>();
+            List<String> given = new ArrayList<>();
+            JSONArray kept = new JSONArray();
             for (int i = 0; i < parts.length(); i++) {
                 JSONObject p = parts.optJSONObject(i);
-                args.add("--install-content");
-                args.add(p.optString("uri"));
-                if (!p.optString("license").isEmpty()) {
-                    args.add("--license");
-                    args.add(p.optString("license"));
+                String uri = p.optString("uri"), licence = p.optString("license");
+                if (!readable(Uri.parse(uri)) || (!licence.isEmpty() && !readable(Uri.parse(licence)))) {
+                    BuildService.append(this, p.optString("name") + (licence.isEmpty() ? ""
+                        : " (its licence, " + p.optString("license_name") + ")")
+                        + " is no longer on the phone: left out of the install; pick it again if you need it.");
+                    continue;
                 }
+                if (given.contains(uri))
+                    continue; // the same file picked twice: installed once
+                given.add(uri);
+                kept.put(p);
+                args.add("--install-content");
+                args.add(uri);
+                if (!licence.isEmpty()) {
+                    args.add("--license");
+                    args.add(licence);
+                }
+            }
+            if (kept.length() != parts.length()) {
+                parts = kept;
+                save();
+            }
+            if (args.isEmpty()) {
+                // nothing left to install: back to the picker, the log above saying why
+                step = PICK;
+                save();
+                break;
             }
             frontend(args.toArray(new String[0]));
             break;
