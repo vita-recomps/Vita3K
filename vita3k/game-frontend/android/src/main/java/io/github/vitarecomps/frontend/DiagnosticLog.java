@@ -29,6 +29,23 @@ final class DiagnosticLog {
             Pattern.compile(
                     ".*(zrif|license.?key|licence.?key|rif.?key).*",
                     Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+    // The Ad Hoc logs carry the player's own addresses at the default log level: resolved and
+    // learned peers as IPv4 (net_utils.cpp, p2psocket.cpp), and a peer that did not resolve as
+    // the hostname it was typed with. A report is meant for a public issue, so any line holding
+    // an IPv4 goes, and so does any network-context line with a hostname-like token or naming
+    // an unresolved peer.
+    private static final Pattern NETWORK_CONTEXT =
+            Pattern.compile(
+                    ".*(ad hoc|adhoc|peer|p2p|multiplayer|broadcast).*",
+                    Pattern.CASE_INSENSITIVE);
+    private static final Pattern IPV4 =
+            Pattern.compile(".*\\b\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}\\b.*");
+    private static final Pattern HOSTNAME =
+            Pattern.compile(".*\\b[A-Za-z0-9][A-Za-z0-9-]*(\\.[A-Za-z0-9-]+)+\\b.*");
+    // "Ad Hoc Play: peer <host> doesn't resolve to an IPv4 address": the host may be a bare
+    // name without a dot, which HOSTNAME would not catch.
+    private static final Pattern UNRESOLVED_PEER =
+            Pattern.compile(".*\\bpeer\\b\\s+\\S+.*doesn't resolve.*", Pattern.CASE_INSENSITIVE);
 
     static String tail(File file, int limit) throws IOException {
         if (limit <= 0) throw new IllegalArgumentException("limit must be positive");
@@ -52,12 +69,19 @@ final class DiagnosticLog {
         }
     }
 
-    /** Omits the lines that could carry a licence key, wherever the text came from. */
+    /** Omits the lines that could carry a licence key or an Ad Hoc address, wherever the text came from. */
     static String redact(String text) {
         StringBuilder redacted = new StringBuilder();
         for (String line : text.split("\n")) {
-            redacted.append(KEY_LINE.matcher(line).matches() ? "[key line omitted]" : line)
-                    .append('\n');
+            String replacement = line;
+            if (KEY_LINE.matcher(line).matches())
+                replacement = "[key line omitted]";
+            else if (IPV4.matcher(line).matches()
+                    || (NETWORK_CONTEXT.matcher(line).matches()
+                            && (HOSTNAME.matcher(line).matches()
+                                    || UNRESOLVED_PEER.matcher(line).matches())))
+                replacement = "[network line omitted]";
+            redacted.append(replacement).append('\n');
         }
         return redacted.toString();
     }

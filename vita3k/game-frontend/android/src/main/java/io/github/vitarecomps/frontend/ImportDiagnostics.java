@@ -34,6 +34,7 @@ import android.os.BatteryManager;
 import android.os.Build;
 import android.os.PowerManager;
 import android.os.StatFs;
+import android.system.OsConstants;
 import android.util.Log;
 import android.view.Display;
 import android.view.WindowManager;
@@ -256,8 +257,10 @@ public final class ImportDiagnostics {
 
     /** Why Android says the app's earlier processes ended: crashes, system kills, ANRs. A freeze that
      *  ended with a reboot leaves no record here, which is itself a signal. The setup's step process
-     *  ends by design after every step, so its routine exits are left out before the cap applies;
-     *  every line says which process it is. */
+     *  ends by design after every step — it sends SIGKILL to itself, which Android records as
+     *  signaled with signal 9 (or, should it ever exit normally, as exit-self) — so only that
+     *  identifiable routine exit is left out, before the cap applies; a crash, an ANR or a system
+     *  kill during a setup step is a failure too and stays. Every line says which process it is. */
     private static void appendExitReasons(StringBuilder text, Context context) {
         text.append("\n--- previous process exits ---\n");
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
@@ -272,11 +275,19 @@ public final class ImportDiagnostics {
             int shown = 0;
             if (exits != null)
                 for (ApplicationExitInfo exit : exits) {
-                    if (exit == null || stepProcess.equals(exit.getProcessName()))
+                    if (exit == null)
+                        continue;
+                    if (stepProcess.equals(exit.getProcessName())
+                            && ((exit.getReason() == ApplicationExitInfo.REASON_SIGNALED
+                                    && exit.getStatus() == OsConstants.SIGKILL)
+                                    || exit.getReason() == ApplicationExitInfo.REASON_EXIT_SELF))
                         continue;
                     text.append(new Date(exit.getTimestamp())).append(": ")
                             .append(exit.getProcessName() != null ? exit.getProcessName() : "?")
                             .append(": reason ").append(exit.getReason());
+                    if (exit.getReason() == ApplicationExitInfo.REASON_SIGNALED
+                            && exit.getStatus() > 0)
+                        text.append(", signal ").append(exit.getStatus());
                     if (exit.getDescription() != null)
                         text.append(", ").append(exit.getDescription());
                     text.append('\n');
@@ -363,9 +374,12 @@ public final class ImportDiagnostics {
         appendSettings(text, context, id);
         append(text, new File(root, "import-access.log"));
         append(text, new File(root, "setup.log"));
-        // the run before this one: a report exported after a relaunch still carries the session that
-        // failed, which the frontend rotated to vita3k.1.log when the game started again
-        append(text, new File(gameDir, "vita3k.1.log"));
+        // The frontend keeps the last five runs: this run's vita3k.log plus the rotated
+        // vita3k.1.log to vita3k.4.log, and setup launches rotate them too. A report exported
+        // after retries — or after a setup step ran since the failure — can find the session
+        // that failed several rotations back, so every retained run goes in, oldest first.
+        for (int i = 4; i >= 1; i--)
+            append(text, new File(gameDir, "vita3k." + i + ".log"));
         append(text, new File(gameDir, "vita3k.log"));
         String body = text.toString();
         return new Snapshot(DiagnosticStore.create(reportDirectory(context), body), body);

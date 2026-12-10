@@ -36,9 +36,30 @@ public class DiagnosticLogTest {
                 throw new AssertionError("redact helper");
             if (!DiagnosticLog.redact("").equals("\n"))
                 throw new AssertionError("redact empty text");
+            // peer addresses stay out of a report meant for a public issue
+            if (!DiagnosticLog.redact("Ad Hoc Play: peers 10.0.0.5, 192.168.1.9 ([multiplayer] peers)\n")
+                    .equals("[network line omitted]\n"))
+                throw new AssertionError("resolved peers");
+            if (!DiagnosticLog.redact("Ad Hoc Play: peer myhost.tailnet.ts.net doesn't resolve to an IPv4 address\n")
+                    .equals("[network line omitted]\n"))
+                throw new AssertionError("dotted unresolved peer");
+            if (!DiagnosticLog.redact("Ad Hoc Play: peer psp1 doesn't resolve to an IPv4 address\n")
+                    .equals("[network line omitted]\n"))
+                throw new AssertionError("bare unresolved peer");
+            if (!DiagnosticLog.redact("P2P send socket 3: 512 bytes to 10.0.0.5:9000 (peer): aabbcc\n")
+                    .equals("[network line omitted]\n"))
+                throw new AssertionError("p2p address");
+            if (!DiagnosticLog.redact("Ad Hoc Play: a packet from 10.0.0.7, which now also gets this copy's broadcasts\n")
+                    .equals("[network line omitted]\n"))
+                throw new AssertionError("learned peer");
+            if (!DiagnosticLog.redact("Ad Hoc Play: every packet sent and received is logged ([debug] net_trace)\n"
+                            + "Triggering adhoc thread\nLoaded module app0:ux0:test/eboot.bin\n")
+                    .equals("Ad Hoc Play: every packet sent and received is logged ([debug] net_trace)\n"
+                            + "Triggering adhoc thread\nLoaded module app0:ux0:test/eboot.bin\n"))
+                throw new AssertionError("address-free lines kept");
             System.out.println(
                     "PASS: bounded tail, key-line redaction, input preserved, partial-line"
-                            + " handling, invalid limit, redact helper");
+                            + " handling, invalid limit, redact helper, peer-address redaction");
         } finally {
             Files.deleteIfExists(f);
         }
