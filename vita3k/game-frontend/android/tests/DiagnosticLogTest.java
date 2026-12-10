@@ -32,9 +32,13 @@ public class DiagnosticLogTest {
                 throw new AssertionError("accepted invalid limit");
             } catch (IllegalArgumentException expected) {
             }
+            if (!DiagnosticLog.redact("a\nZRiF=secret\nb\n").equals("a\n[key line omitted]\nb\n"))
+                throw new AssertionError("redact helper");
+            if (!DiagnosticLog.redact("").equals("\n"))
+                throw new AssertionError("redact empty text");
             System.out.println(
                     "PASS: bounded tail, key-line redaction, input preserved, partial-line"
-                            + " handling, invalid limit");
+                            + " handling, invalid limit, redact helper");
         } finally {
             Files.deleteIfExists(f);
         }

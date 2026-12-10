@@ -48,12 +48,17 @@ final class DiagnosticLog {
                 int newline = text.indexOf('\n');
                 text = newline >= 0 ? text.substring(newline + 1) : "";
             }
-            StringBuilder redacted = new StringBuilder();
-            for (String line : text.split("\n")) {
-                redacted.append(KEY_LINE.matcher(line).matches() ? "[key line omitted]" : line)
-                        .append('\n');
-            }
-            return redacted.toString();
+            return redact(text);
         }
+    }
+
+    /** Omits the lines that could carry a licence key, wherever the text came from. */
+    static String redact(String text) {
+        StringBuilder redacted = new StringBuilder();
+        for (String line : text.split("\n")) {
+            redacted.append(KEY_LINE.matcher(line).matches() ? "[key line omitted]" : line)
+                    .append('\n');
+        }
+        return redacted.toString();
     }
 }
