@@ -15,7 +15,7 @@
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
-// The game's saves on the PC: ux0:user/00/savedata/PCSE00015/ in the Vita file system holds one
+// The game's saves on the PC: ux0:user/00/savedata/<title ID>/ in the Vita file system holds one
 // data<NNNN>.bin per save slot (slots 0-9, unencrypted), and Vita3K's record of each slot
 // (SlotParam_<N>.bin: the title, play time and day the Load dialog shows). A save decrypted on a
 // Vita (VitaShell, Apollo) has the data files; the slot records are Vita3K's own.
@@ -32,9 +32,9 @@ namespace shinobido2 {
 // file there is (or data<slot> among several) into that slot. The save folder as it was goes to
 // `backup_dir`/<date and time>/ first. A slot without a record gets one ("Imported"; the game
 // writes its own at the next save). Returns false with the reason in `message`.
-bool import_save(const fs::path &vita_fs, const fs::path &source, int slot, const fs::path &backup_dir, std::string &message);
+bool import_save(const fs::path &dir, const fs::path &source, int slot, const fs::path &backup_dir, std::string &message);
 
 // Copies the save in slot `slot` (or every slot, -1) to the folder `dest`, with its record.
-bool export_save(const fs::path &vita_fs, const fs::path &dest, int slot, std::string &message);
+bool export_save(const fs::path &dir, const fs::path &dest, int slot, std::string &message);
 
 } // namespace shinobido2

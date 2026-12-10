@@ -15,7 +15,7 @@
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
-// shinobido2.exe: Shinobido 2: Revenge of Zen (US, PCSE00015) on the shared single-game frontend
+// shinobido2.exe: Shinobido 2: Revenge of Zen on the shared single-game frontend
 // (game-frontend/profile.h). The utakata project's docs describe the port.
 
 #include "../../game-frontend/button_labels.h"
@@ -64,6 +64,25 @@ namespace layout = game_frontend::layout;
 using Kind = game_frontend::SettingSpec::Kind;
 
 constexpr const char *TITLE_ID = "PCSE00015";
+constexpr const char *ASIA_TITLE_ID = "PCSH00001";
+constexpr const char *EU_TITLE_ID = "PCSB00049";
+
+struct GuestLayout {
+    Address application;
+    Address hud;
+    Address opening_scene_vtable;
+};
+
+const GuestLayout &guest_layout(std::string_view title_id) {
+    static constexpr GuestLayout US{ 0x8146c2b0, 0x8146c308, 0x81441534 };
+    static constexpr GuestLayout ASIA{ 0x8146c2a4, 0x8146c2fc, 0x814411dc };
+    static constexpr GuestLayout EU{ 0x8146c2b0, 0x8146c308, 0x8144154c };
+    if (title_id == ASIA_TITLE_ID)
+        return ASIA;
+    if (title_id == EU_TITLE_ID)
+        return EU;
+    return US;
+}
 
 // [audio]: the shared volume, and the sound effects Vita3K long left out (ngs::State::Effects),
 // on for this game: its reverb buss (filled from the reverb's preset 0) and the fade-outs its
@@ -77,27 +96,34 @@ game_frontend::IniSection audio_layout() {
     return section;
 }
 
-// [game] language: the Vita's system language, which the game reads once at boot (0x8114ce00): French
-// and Spanish give its languages 3 and 4, anything else English (1), kept at +0x1e0 of the
-// application object (utakata docs/01-research.md, "Text language"). It has no language option of
-// its own.
+// The game reads the Vita language once at boot. Each title offers its own set below.
 const std::map<std::string, SceSystemParamLang> LANGUAGES{
     { "english", SCE_SYSTEM_PARAM_LANG_ENGLISH_US },
     { "french", SCE_SYSTEM_PARAM_LANG_FRENCH },
     { "spanish", SCE_SYSTEM_PARAM_LANG_SPANISH },
+    { "german", SCE_SYSTEM_PARAM_LANG_GERMAN },
+    { "italian", SCE_SYSTEM_PARAM_LANG_ITALIAN },
+    { "chinese_t", SCE_SYSTEM_PARAM_LANG_CHINESE_T },
 };
 
 game_frontend::IniSection game_layout() {
-    game_frontend::SettingSpec language{ "language", Kind::Choice, "english", 0, 0, { "english", "french", "spanish" },
-        "The game's language, also in the system dialogs: english, french or spanish. Read when the game\n"
-        "starts." };
+    game_frontend::SettingSpec language{ "language", Kind::Choice, "english", 0, 0, { "english", "french", "spanish", "german", "italian", "chinese_t" },
+        "Language for game text and Vita dialogs. The available languages depend on your edition. Restart to apply." };
     language.title = "Language";
-    language.choice_labels = { "English", "French", "Spanish" };
+    language.choice_labels = { "English", "French", "Spanish", "German", "Italian", "Traditional Chinese" };
     game_frontend::SettingSpec skip_intro{ "skip_intro", Kind::Bool, "false", 0, 0, {},
         "Skip the company logos at start: the opening movie follows the loading screen at once (Start\n"
         "skips that, as on the Vita)." };
     skip_intro.title = "Skip intro logos";
-    return { "game", "", { language, skip_intro, game_frontend::button_labels_setting(), layout::repatch() } };
+    game_frontend::SettingSpec left_stick{ "left_stick_sensitivity", Kind::Float, "1", 0.7, 2.0, {},
+        "Scale the left gamepad stick (movement). Takes effect immediately." };
+    left_stick.title = "Left stick sensitivity";
+    left_stick.live = true;
+    game_frontend::SettingSpec right_stick{ "right_stick_sensitivity", Kind::Float, "1", 0.7, 2.0, {},
+        "Scale the right gamepad stick (camera). Takes effect immediately." };
+    right_stick.title = "Right stick sensitivity";
+    right_stick.live = true;
+    return { "game", "", { language, skip_intro, game_frontend::button_labels_setting(), left_stick, right_stick, layout::repatch() } };
 }
 
 // [cheats]: switched in the settings menu while the game runs (apply_cheats)
@@ -111,7 +137,8 @@ game_frontend::IniSection cheats_layout() {
                 "In missions, your health is refilled to its maximum as soon as it drops. A hit that takes\n"
                 "it all at once can still bring you down." },
             { "infinite_tools", Kind::Bool, "false", 0, 0, {},
-                "In missions, ninja tools and items don't run out: each one used is given back at once." },
+                "In missions, ninja tools and items are replenished after use. A single item gets a spare\n"
+                "so its stack stays available. The spare is removed when switched off or the mission ends." },
             { "one_hit_kills", Kind::Bool, "false", 0, 0, {},
                 "In missions, every other character falls to one hit: their health is kept at 1. Allies too,\n"
                 "in a mission that has them." },
@@ -138,10 +165,9 @@ game_frontend::IniLayout ini_layout() {
             layout::paths(TITLE_ID, id, exe),
             { "display", "",
                 { layout::scale(), layout::window_scale(), layout::fullscreen(id, exe), layout::vsync(),
-                    { "frame_rate", Kind::Choice, "30", 0, 0, { "30", "60" },
-                        "The game's frame rate: 30 as on the Vita, or 60 in missions (the title, menus, hub and\n"
-                        "the scenes after a loading screen stay at 30; the pause menu and HUD animate twice as\n"
-                        "fast). Read when the game starts." },
+                    { "frame_rate", Kind::Choice, "30", 0, 0, { "30", "40", "45", "60", "90", "120" },
+                        "The mission frame rate. Menus, the hub and scenes after a load stay at 30 fps.\n"
+                        "The mission HUD and pause menu animate faster at higher rates. Restart to apply." },
                     layout::filter(),
                     layout::fps_counter(),
                     layout::mipmaps(true), layout::custom_textures() } },
@@ -299,20 +325,17 @@ std::optional<std::pair<float, float>> caution_eye(EmuEnvState &emuenv) {
 // The frame rate (docs/03-plan.md, 60 fps). main (0x81000016) creates the application (its
 // pointer at 0x8146c2b0) and sets its frame rate [app+8] to 30; the run loop (0x8114d024) reads
 // it once, on entry, for both the frame period and the minimum vblanks between frames, and keeps
-// them in registers. So 60 is written before the run loop starts, while the game initialises
+// them in registers. The higher timer rate is written before the run loop starts, while the game initialises
 // (init takes far longer than a front-end tick: GXM setup and the first loads); the loop stores
 // the vcount at [app+0x1d8] on entry, which the constructor zeroed, so a non-zero value there
 // means it is too late and the rate is left at 30.
 // The game's time module (0x81054b6e, every frame) measures the frame time (an average over 8
 // frames, at most [0x81468998]) and stores the step every update uses at 0x81468978, unless it is
 // in fixed-step mode ([0x81538370] != 0), where the step is [0x81468998] itself, 1/30 s.
-// Application init and scripted scenes select fixed mode, and play can stay in it, so a fixed
-// 1/30 step becomes 1/60 at 60 fps. But some scripted scenes step per frame elsewhere too: two
-// mid-mission story scenes ran twice as fast at 60 with the step made 1/60 (owner, 2026-10-14).
-// So scripted scenes run at 30 fps as on the Vita, with the 1/30 step: the run loop waits for one
-// vblank per frame (sceDisplayWaitVblankStartCB), which then waits for two
-// (DisplayState::vblank_start_count). Which state is a scene came from the owner's tests of the
-// last missions' boss fights (2026-10-14), with these signals logged:
+// Application init and scripted scenes select fixed mode, and play can stay in it. In missions,
+// use the configured FPS for both vblank and the fixed step. Scenes that also step per frame
+// elsewhere need the Vita's 1/30 step and two vblanks at 60 Hz. The owner's tests of the last
+// missions' boss fights (2026-10-14) identified these signals:
 // - the script controller (*0x8146ac74) holds an event scene at +0x10 (0x8112e4fc builds one):
 //   0 in play, 1 in a scene, but also through a boss fight, which is part of its event;
 // - the scene flag [0x815399f8]: set when the controller's scene start freezes the player (2),
@@ -326,11 +349,11 @@ std::optional<std::pair<float, float>> caution_eye(EmuEnvState &emuenv) {
 // (the owner's suggestion, checked on the second-to-last mission); that is also the second or two
 // while any scene loads, before its flag is set. Outside missions there is no script controller
 // (the title, its menus and the hub): those run at 30 too, where menu animations step by a literal
-// 1/30 (the owner's request). In play, boss fights and other scenes, 60 fps.
+// 1/30 (the owner's request). Play, boss fights and other scenes use the mission preset.
 struct FrameRate {
     enum class Boot { Waiting, Set, TooLate };
     Boot boot = Boot::Waiting;
-    int scene = -1; // a scripted scene at 30 fps, as last set (-1: not yet)
+    int applied_fps = 0;
     std::array<int64_t, 4> signals{ -9, -9, -9, -9 }; // as last logged
     int logged = 0; // logged signal changes
 };
@@ -344,12 +367,12 @@ int64_t read_guest(EmuEnvState &emuenv, Address address, int size) {
     return v;
 }
 
-void update_frame_rate(EmuEnvState &emuenv, FrameRate &state) {
+void update_frame_rate(EmuEnvState &emuenv, const GuestLayout &guest, FrameRate &state, int target_fps) {
     auto &mem = emuenv.mem;
     const auto ptr = [&](Address a, uint32_t size) -> uint8_t * { return is_valid_addr(mem, a) && is_valid_addr(mem, a + size - 1) ? Ptr<uint8_t>(a).get(mem) : nullptr; };
     const auto read32 = [](const uint8_t *p) { uint32_t v; std::memcpy(&v, p, 4); return v; };
     if (state.boot == FrameRate::Boot::Waiting) {
-        const uint8_t *const holder = ptr(0x8146c2b0, 4);
+        const uint8_t *const holder = ptr(guest.application, 4);
         const uint32_t app_addr = holder ? read32(holder) : 0;
         uint8_t *const app = app_addr ? ptr(app_addr, 0x1e0) : nullptr;
         if (!app || read32(app + 8) != 30)
@@ -359,10 +382,11 @@ void update_frame_rate(EmuEnvState &emuenv, FrameRate &state) {
             LOG_WARN("frame_rate: the game's run loop had already started; it stays at 30 fps");
             return;
         }
-        const uint32_t sixty = 60;
-        std::memcpy(app + 8, &sixty, 4);
+        // The wait loop paces 40 and 45 fps with vblank. Its timer must expire before that vblank.
+        const uint32_t timer_rate = std::max(60, target_fps);
+        std::memcpy(app + 8, &timer_rate, 4);
         state.boot = FrameRate::Boot::Set;
-        LOG_INFO("frame_rate: 60 fps (application at {:#x})", app_addr);
+        LOG_INFO("frame_rate: {} fps target (application at {:#x})", target_fps, app_addr);
     }
     if (state.boot != FrameRate::Boot::Set)
         return;
@@ -371,7 +395,7 @@ void update_frame_rate(EmuEnvState &emuenv, FrameRate &state) {
     if (!fixed_flag || !step)
         return;
     const int64_t controller = read_guest(emuenv, 0x8146ac74, 4);
-    const int64_t hud = read_guest(emuenv, 0x8146c308, 4);
+    const int64_t hud = read_guest(emuenv, guest.hud, 4);
     const std::array<int64_t, 4> signals = {
         controller > 0 ? (read_guest(emuenv, static_cast<Address>(controller) + 0x10, 4) > 0 ? 1 : 0) : -1, // event scene
         controller > 0 ? read_guest(emuenv, static_cast<Address>(controller) + 0x58, 4) : -1, // controller state
@@ -382,25 +406,26 @@ void update_frame_rate(EmuEnvState &emuenv, FrameRate &state) {
         LOG_INFO("frame_rate: event scene {}, controller state {}, scene flag {}, HUD shown {}", signals[0], signals[1], signals[2], signals[3]);
     state.signals = signals;
     const bool menus = controller <= 0;
-    const int scene = (signals[0] == 1 && signals[2] == 0) || menus ? 1 : 0;
+    const int fps = (signals[0] == 1 && signals[2] == 0) || menus ? 30 : target_fps;
     if (*fixed_flag) {
-        // the fixed step: 1/60 in play at 60 fps, 1/30 in a scene at 30 (only values we know)
-        const double from = static_cast<double>(scene ? 1.0f / 60.0f : 1.0f / 30.0f);
-        const double to = static_cast<double>(scene ? 1.0f / 30.0f : 1.0f / 60.0f);
+        // Only change the two values we expect: the game's stock step or the configured mission step.
+        const double from = static_cast<double>(1.0f / (fps == 30 ? target_fps : 30));
+        const double to = static_cast<double>(1.0f / fps);
         double value;
         std::memcpy(&value, step, 8);
         if (value == from)
             std::memcpy(step, &to, 8);
     }
-    if (scene == state.scene)
+    if (fps == state.applied_fps)
         return;
-    state.scene = scene;
-    emuenv.display.vblank_start_count = scene ? 2 : 1;
-    LOG_INFO("frame_rate: {}", !scene ? "60 fps" : menus ? "menus (no mission): 30 fps" : "an event scene after a load: 30 fps");
+    state.applied_fps = fps;
+    emuenv.display.vblank_rate.store(fps == 30 ? 60 : fps, std::memory_order_relaxed);
+    emuenv.display.vblank_start_count = fps == 30 ? 2 : 1;
+    LOG_INFO("frame_rate: {} fps ({})", fps, fps != 30 ? "mission" : menus ? "menus (no mission)" : "event scene after a load");
 }
 
-// [game] skip_intro (utakata docs/01-research.md, "Boot logos"): the opening scene (vtable 0x81441534,
-// update 0x810040ae) steps through its states: 0-1 the Bandai Namco picture (3 s), 2-3 Spike's logo
+// [game] skip_intro (utakata docs/01-research.md, "Boot logos"): the opening scene (update 0x810040ae
+// on US and EU) steps through its states: 0-1 the Bandai Namco picture (3 s), 2-3 Spike's logo
 // movie, 4-5 Acquire's, 6-7 the Havok picture (1.5 s), 8-9 the opening movie, 10 the title. A state
 // is entered when the byte at +0xc is set, with +0x10 its timer. The application (*0x8146c2b0) keeps
 // its scene manager at +0x1e4, and the manager the current scene at +4. While the first picture is
@@ -412,9 +437,6 @@ void update_frame_rate(EmuEnvState &emuenv, FrameRate &state) {
 // scene waits on a black screen forever (seen at 60 fps, where the scene runs twice as often). So the
 // skip checks its result: in state 8 with the entry taken and the player still idle (status 0), it
 // asks for the entry again.
-constexpr Address OPENING_SCENE_VTABLE = 0x81441534;
-constexpr Address MOVIE_PLAYER = 0x81512598;
-
 struct IntroSkip {
     bool done = false;
     int writes = 0;
@@ -422,13 +444,26 @@ struct IntroSkip {
     int reentries = 0;
 };
 
-void skip_intro_logos(EmuEnvState &emuenv, IntroSkip &state) {
+void skip_intro_logos(EmuEnvState &emuenv, const GuestLayout &guest, bool asia, IntroSkip &state) {
     if (state.done)
         return;
-    const int64_t app = read_guest(emuenv, 0x8146c2b0, 4);
+    if (asia) {
+        // Asia starts with a movie. Its native scene constructor reads this request in the eboot's
+        // spare page (overrides/eboot.json), before any movie player is running.
+        constexpr Address REQUEST = 0x819f6f10;
+        constexpr uint32_t MAGIC = 0x49535455; // UTSI
+        if (aot_module_has_feature("eboot", "asia_skip_intro") && is_valid_addr(emuenv.mem, REQUEST + 3)) {
+            std::memcpy(Ptr<uint8_t>(REQUEST).get(emuenv.mem), &MAGIC, 4);
+            state.done = true;
+            LOG_INFO("skip_intro: requested the Asia opening movie");
+        }
+        return;
+    }
+    constexpr Address MOVIE_PLAYER = 0x81512598;
+    const int64_t app = read_guest(emuenv, guest.application, 4);
     const int64_t manager = app > 0 ? read_guest(emuenv, static_cast<Address>(app) + 0x1e4, 4) : -1;
     const int64_t scene = manager > 0 ? read_guest(emuenv, static_cast<Address>(manager) + 4, 4) : -1;
-    if (scene <= 0 || read_guest(emuenv, static_cast<Address>(scene), 4) != OPENING_SCENE_VTABLE) {
+    if (scene <= 0 || read_guest(emuenv, static_cast<Address>(scene), 4) != guest.opening_scene_vtable) {
         if (state.writes)
             state.done = true; // the opening scene has ended (the title)
         return;
@@ -502,15 +537,31 @@ constexpr uint32_t ITEMS = 0x1bfb4, EQUIPPED = 0x2a3b4, ITEM_SIZE = 0xc0;
 constexpr int ITEM_SLOTS = 304, EQUIPPED_SLOTS = 8;
 
 struct CheatState {
+    struct ToolStock {
+        uint16_t item;
+        uint16_t count;
+        bool reserve;
+    };
     std::set<std::string> logged;
     // the item and count seen per item record, while Infinite ninja tools is on
-    std::map<Address, std::pair<uint16_t, uint16_t>> counts;
+    std::map<Address, ToolStock> counts;
 };
 
 uint32_t *guest_u32(EmuEnvState &emuenv, Address address) {
     if (!address || !is_valid_addr(emuenv.mem, address) || !is_valid_addr(emuenv.mem, address + 3))
         return nullptr;
     return Ptr<uint32_t>(address).get(emuenv.mem);
+}
+
+void release_tool_reserves(EmuEnvState &emuenv, CheatState &state) {
+    for (const auto &[address, stock] : state.counts) {
+        if (!stock.reserve)
+            continue;
+        auto *item = reinterpret_cast<uint16_t *>(guest_u32(emuenv, address));
+        if (item && item[0] == stock.item && item[1] > 1 && item[1] <= 999)
+            --item[1];
+    }
+    state.counts.clear();
 }
 
 // a character's health record (current, maximum), when it looks like one
@@ -552,7 +603,7 @@ void apply_cheats(EmuEnvState &emuenv, const game_frontend::Values &values, Chea
     const uint32_t *const flag = player ? guest_u32(emuenv, player + 0x18) : nullptr;
     const bool mission = flag && *flag == 1;
     if (!mission) {
-        state.counts.clear();
+        release_tool_reserves(emuenv, state);
         return;
     }
     if (values.get_bool("cheats.infinite_health"))
@@ -584,14 +635,23 @@ void apply_cheats(EmuEnvState &emuenv, const game_frontend::Values &values, Chea
             for (int i = 0; i < slots; i++) {
                 const Address entry = RECORD + table + i * ITEM_SIZE;
                 uint16_t *const item = reinterpret_cast<uint16_t *>(guest_u32(emuenv, entry));
-                if (!item || item[0] == 0 || item[1] == 0 || item[1] > 999)
+                if (!item || item[0] == 0 || item[1] > 999) {
+                    state.counts.erase(entry);
                     continue;
-                // another item in this record (the list closed up): start from its count
-                auto [seen, added] = state.counts.try_emplace(entry, item[0], item[1]);
-                if (added || seen->second.first != item[0] || item[1] > seen->second.second)
-                    seen->second = { item[0], item[1] };
-                else if (item[1] < seen->second.second) {
-                    item[1] = seen->second.second;
+                }
+                auto [seen, added] = state.counts.try_emplace(entry, CheatState::ToolStock{ item[0], item[1], false });
+                auto &stock = seen->second;
+                if (added || stock.item != item[0]) {
+                    // The game removes and compacts a stack as soon as its last item is used.
+                    // Keep a spare so ordinary consumption always leaves a slot to refill.
+                    const bool reserve = item[1] == 1;
+                    if (reserve)
+                        ++item[1];
+                    stock = { item[0], item[1], reserve };
+                } else if (item[1] > stock.count) {
+                    stock.count = item[1];
+                } else if (item[1] < stock.count) {
+                    item[1] = stock.count;
                     log_once("ninja tools and items given back");
                 }
             }
@@ -599,14 +659,14 @@ void apply_cheats(EmuEnvState &emuenv, const game_frontend::Values &values, Chea
         keep(ITEMS, ITEM_SLOTS);
         keep(EQUIPPED, EQUIPPED_SLOTS);
     } else
-        state.counts.clear();
+        release_tool_reserves(emuenv, state);
 }
 
 // The camera's angles, for the mouse camera (utakata docs/01-research.md, "Mouse camera"): its world
 // matrix is at +0xc0 of the application, row 0 the right vector (sin yaw, 0, -cos yaw), row 2 the
 // forward vector, whose y is sin pitch. Both grow with the right stick pushed right and down.
-std::optional<std::array<float, 2>> camera_angles(EmuEnvState &emuenv) {
-    const int64_t app = read_guest(emuenv, 0x8146c2b0, 4);
+std::optional<std::array<float, 2>> camera_angles(EmuEnvState &emuenv, const GuestLayout &guest) {
+    const int64_t app = read_guest(emuenv, guest.application, 4);
     if (app <= 0)
         return std::nullopt;
     const Address m = static_cast<Address>(app) + 0xc0;
@@ -787,6 +847,13 @@ int main(int argc, char *argv[]) {
     SaveCommand save;
     game_frontend::Profile profile;
     profile.title_id = TITLE_ID;
+    profile.other_title_ids = { ASIA_TITLE_ID, EU_TITLE_ID };
+    profile.title_languages = {
+        { TITLE_ID, { "english", "french", "spanish" } },
+        { ASIA_TITLE_ID, { "english", "chinese_t" } },
+        { EU_TITLE_ID, { "english", "french", "spanish", "german", "italian" } },
+    };
+    profile.restrict_language_choices_to_title = true;
     profile.name = "Shinobido 2: Revenge of Zen";
     profile.id = "shinobido2";
     profile.ini = ini_layout();
@@ -802,7 +869,9 @@ int main(int argc, char *argv[]) {
     profile.stick_response_y = game_frontend::StickResponse{ { { 76.0f / 127.0f, 0.0f }, { 77.0f / 127.0f, 60.0f }, { 1.0f, 60.0f } } };
     // it also speeds up while the stick is held (0.27 degrees a frame more each frame, at 30 fps), so the
     // mouse camera counts what it really turned
-    profile.camera_angles = camera_angles;
+    profile.camera_angles = [&](EmuEnvState &emuenv) {
+        return camera_angles(emuenv, guest_layout(profile.title_id));
+    };
     // with the eboot's overrides the camera takes the mouse's motion itself, with no speed limit
     profile.mouse_turn = mouse_turn;
     profile.usage = "Saves (then quit):\n"
@@ -829,11 +898,11 @@ int main(int argc, char *argv[]) {
     profile.hooks.before_init = [&](game_frontend::Context &ctx) -> std::optional<int> {
         if (save.import_from.empty() && save.export_to.empty())
             return std::nullopt;
-        const auto &vita_fs = ctx.settings->vita_fs;
+        const auto save_dir = ctx.settings->vita_fs / "ux0" / "user" / "00" / "savedata" / profile.title_id;
         std::string message;
         const bool ok = !save.import_from.empty()
-            ? shinobido2::import_save(vita_fs, fs_utils::utf8_to_path(save.import_from), save.slot, ctx.data_dir / "save-backups", message)
-            : shinobido2::export_save(vita_fs, fs_utils::utf8_to_path(save.export_to), save.slot, message);
+            ? shinobido2::import_save(save_dir, fs_utils::utf8_to_path(save.import_from), save.slot, ctx.data_dir / "save-backups", message)
+            : shinobido2::export_save(save_dir, fs_utils::utf8_to_path(save.export_to), save.slot, message);
         if (ok)
             LOG_INFO("Save: {}", message);
         else
@@ -843,13 +912,18 @@ int main(int argc, char *argv[]) {
                 ("Save: " + message).c_str(), nullptr);
         return ok ? 0 : 1;
     };
-    profile.hooks.configure = [](game_frontend::Context &ctx, Config &cfg) {
+    int target_fps = 30;
+    profile.hooks.configure = [&](game_frontend::Context &ctx, Config &cfg) {
+        target_fps = ctx.settings->values.get_int("display.frame_rate");
         // COLOR0/COLOR1 clamped to [0, 1]: without it the first mission's walls are near black and the
         // scene is tinted blue; with it the colours match the Vita's (as ss-delta's fog)
         cfg.clamp_color_varyings = true;
         // [game] language: the system language the game asks SceAppUtil for at boot
-        const auto lang_it = LANGUAGES.find(ctx.base_language.empty() ? ctx.settings->values.get("game.language") : ctx.base_language);
-        cfg.sys_lang = lang_it != LANGUAGES.end() ? lang_it->second : SCE_SYSTEM_PARAM_LANG_ENGLISH_US;
+        const auto language = LANGUAGES.find(ctx.base_language);
+        cfg.sys_lang = language != LANGUAGES.end() ? language->second : SCE_SYSTEM_PARAM_LANG_ENGLISH_US;
+        // The Asia game's menus confirm with Circle. Use it in Vita system dialogs too.
+        if (profile.title_id == ASIA_TITLE_ID)
+            cfg.sys_button = SCE_SYSTEM_PARAM_ENTER_BUTTON_CIRCLE;
     };
     profile.hooks.before_run = [](game_frontend::Context &ctx) {
         const bool effects = ctx.settings->values.get_bool("audio.effects");
@@ -874,8 +948,7 @@ int main(int argc, char *argv[]) {
                     cache->refresh_texture_override();
                 }
             } else {
-                // auto: the device used last, and the first connected gamepad's own labels (both may change
-            // while the game runs)
+                // Auto follows the last input device and the first connected gamepad's labels.
                 std::string style = ctx.settings->values.get("game.button_labels");
                 std::map<std::string, std::string> face;
                 if (style == "auto")
@@ -889,11 +962,13 @@ int main(int argc, char *argv[]) {
                     cache->refresh_texture_override();
             }
         }
+        const bool asia = profile.title_id == ASIA_TITLE_ID;
+        const auto &guest = guest_layout(profile.title_id);
         apply_cheats(*ctx.emuenv, ctx.settings->values, cheats);
-        if (ctx.settings->values.get_int("display.frame_rate") == 60)
-            update_frame_rate(*ctx.emuenv, frame_rate);
+        if (target_fps != 30)
+            update_frame_rate(*ctx.emuenv, guest, frame_rate, target_fps);
         if (ctx.settings->values.get_bool("game.skip_intro"))
-            skip_intro_logos(*ctx.emuenv, intro_skip);
+            skip_intro_logos(*ctx.emuenv, guest, asia, intro_skip);
     };
     return game_frontend::run(profile, argc, argv);
 }

@@ -48,10 +48,6 @@ std::string param_name(int slot) {
     return fmt::format("slotparam_{}.bin", slot); // lower case, as names are compared
 }
 
-fs::path save_dir(const fs::path &vita_fs) {
-    return vita_fs / "ux0" / "user" / "00" / "savedata" / "PCSE00015";
-}
-
 std::string lower_name(const std::string &path) {
     const auto slash = path.find_last_of("/\\");
     return string_utils::tolower(slash == std::string::npos ? path : path.substr(slash + 1));
@@ -151,7 +147,7 @@ SceAppUtilSaveDataSlotParam slot_param() {
 
 } // namespace
 
-bool import_save(const fs::path &vita_fs, const fs::path &source, int slot, const fs::path &backup_dir, std::string &message) {
+bool import_save(const fs::path &dir, const fs::path &source, int slot, const fs::path &backup_dir, std::string &message) {
     if (slot < -1 || slot >= SLOTS) {
         message = fmt::format("there is no slot {}: the game has slots 0 to {}", slot, SLOTS - 1);
         return false;
@@ -189,7 +185,6 @@ bool import_save(const fs::path &vita_fs, const fs::path &source, int slot, cons
         return false;
     }
 
-    const fs::path dir = save_dir(vita_fs);
     // the save folder as it is goes to the backup folder first
     if (fs::exists(dir) && !fs::is_empty(dir)) {
         // a folder of its own, also for a second import in the same second
@@ -225,12 +220,11 @@ bool import_save(const fs::path &vita_fs, const fs::path &source, int slot, cons
     return true;
 }
 
-bool export_save(const fs::path &vita_fs, const fs::path &dest, int slot, std::string &message) {
+bool export_save(const fs::path &dir, const fs::path &dest, int slot, std::string &message) {
     if (slot < -1 || slot >= SLOTS) {
         message = fmt::format("there is no slot {}: the game has slots 0 to {}", slot, SLOTS - 1);
         return false;
     }
-    const fs::path dir = save_dir(vita_fs);
     std::vector<int> slots;
     for (int s = 0; s < SLOTS; s++)
         if ((slot < 0 || s == slot) && fs::exists(dir / data_name(s)))
