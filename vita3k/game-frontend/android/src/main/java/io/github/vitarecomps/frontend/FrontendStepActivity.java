@@ -18,11 +18,14 @@
 package io.github.vitarecomps.frontend;
 
 import android.app.Activity;
+import android.app.ActivityManager;
 import android.content.Intent;
 import android.graphics.Typeface;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.Process;
 import android.os.SystemClock;
 import android.util.Log;
 import android.util.TypedValue;
@@ -37,6 +40,9 @@ import android.widget.TextView;
 
 import org.libsdl.app.SDLActivity;
 
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+
 /**
  * One of the front end's own setup steps, run as the desktop setup runs the executable (ss-delta D27):
  * --install-firmware PUP, --install-content dump [--license ...], --dump-elfs seconds. Started for a
@@ -48,6 +54,8 @@ import org.libsdl.app.SDLActivity;
  */
 public class FrontendStepActivity extends GameActivity {
     private static final String TAG = "FrontendStep";
+    private static final byte[] COMPLETED_STEP_SUMMARY =
+            "frontend-step-completed".getBytes(StandardCharsets.US_ASCII);
     public static final String EXTRA_EXIT_CODE = "exit_code";
     public static final String EXTRA_STEP_LABEL = "step_label";
     // picked files up to this size (licences, a small mod) are copied into the cache, bigger ones linked
@@ -57,6 +65,7 @@ public class FrontendStepActivity extends GameActivity {
     private final java.util.List<android.os.ParcelFileDescriptor> picked = new java.util.ArrayList<>();
     private final Handler overlayHandler = new Handler(Looper.getMainLooper());
     private Runnable countdownTick;
+    private volatile boolean completedSuccessfully;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -288,6 +297,7 @@ public class FrontendStepActivity extends GameActivity {
         // set before SDL's thread calls finish(), which hands the result to the caller
         setResult(code == 0 ? Activity.RESULT_OK : Activity.RESULT_FIRST_USER + code,
             new Intent().putExtra(EXTRA_EXIT_CODE, code));
+        completedSuccessfully = code == 0;
     }
 
     @Override
@@ -297,7 +307,26 @@ public class FrontendStepActivity extends GameActivity {
         super.onDestroy();
         if (isFinishing()) {
             // the result is with the system once finish() returned; a fresh process for the next step
-            new Handler(Looper.getMainLooper()).postDelayed(() -> android.os.Process.killProcess(android.os.Process.myPid()), 300);
+            new Handler(Looper.getMainLooper()).postDelayed(this::terminateStepProcess, 300);
         }
+    }
+
+    private void terminateStepProcess() {
+        // Android can report both deliberate termination and a low-memory kill as SIGKILL.
+        // Mark only successful steps immediately before the deliberate kill.
+        if (completedSuccessfully && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                ActivityManager manager = getSystemService(ActivityManager.class);
+                if (manager != null)
+                    manager.setProcessStateSummary(COMPLETED_STEP_SUMMARY);
+            } catch (RuntimeException error) {
+                Log.w(TAG, "Cannot record successful setup exit", error);
+            }
+        }
+        Process.killProcess(Process.myPid());
+    }
+
+    static boolean hasCompletedStepSummary(byte[] summary) {
+        return Arrays.equals(COMPLETED_STEP_SUMMARY, summary);
     }
 }

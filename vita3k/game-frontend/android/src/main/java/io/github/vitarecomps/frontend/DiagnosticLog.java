@@ -34,18 +34,19 @@ final class DiagnosticLog {
     // the hostname it was typed with. A report is meant for a public issue, so any line holding
     // an IPv4 goes, and so does any network-context line with a hostname-like token or naming
     // an unresolved peer.
+    // Vita3K's native log prefix includes milliseconds, which can look like part of a hostname.
+    private static final Pattern NATIVE_LOG_PREFIX =
+            Pattern.compile("^\\[\\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\] \\|[A-Z]\\| \\[[^\\]]*\\]: ");
     private static final Pattern NETWORK_CONTEXT =
-            Pattern.compile(
-                    ".*(ad hoc|adhoc|peer|p2p|multiplayer|broadcast).*",
-                    Pattern.CASE_INSENSITIVE);
+            Pattern.compile("ad hoc|adhoc|peer|p2p|multiplayer|broadcast", Pattern.CASE_INSENSITIVE);
     private static final Pattern IPV4 =
-            Pattern.compile(".*\\b\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}\\b.*");
+            Pattern.compile("\\b\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}\\b");
     private static final Pattern HOSTNAME =
-            Pattern.compile(".*\\b[A-Za-z0-9][A-Za-z0-9-]*(\\.[A-Za-z0-9-]+)+\\b.*");
+            Pattern.compile("\\b[A-Za-z0-9][A-Za-z0-9-]*(?:\\.[A-Za-z0-9-]+)+\\b");
     // "Ad Hoc Play: peer <host> doesn't resolve to an IPv4 address": the host may be a bare
     // name without a dot, which HOSTNAME would not catch.
     private static final Pattern UNRESOLVED_PEER =
-            Pattern.compile(".*\\bpeer\\b\\s+\\S+.*doesn't resolve.*", Pattern.CASE_INSENSITIVE);
+            Pattern.compile("\\bpeer\\s+\\S+\\s+doesn't resolve\\b", Pattern.CASE_INSENSITIVE);
 
     static String tail(File file, int limit) throws IOException {
         if (limit <= 0) throw new IllegalArgumentException("limit must be positive");
@@ -76,13 +77,18 @@ final class DiagnosticLog {
             String replacement = line;
             if (KEY_LINE.matcher(line).matches())
                 replacement = "[key line omitted]";
-            else if (IPV4.matcher(line).matches()
-                    || (NETWORK_CONTEXT.matcher(line).matches()
-                            && (HOSTNAME.matcher(line).matches()
-                                    || UNRESOLVED_PEER.matcher(line).matches())))
+            else if (hasNetworkAddress(line))
                 replacement = "[network line omitted]";
             redacted.append(replacement).append('\n');
         }
         return redacted.toString();
+    }
+
+    private static boolean hasNetworkAddress(String line) {
+        if (IPV4.matcher(line).find())
+            return true;
+        String message = NATIVE_LOG_PREFIX.matcher(line).replaceFirst("");
+        return NETWORK_CONTEXT.matcher(message).find()
+                && (HOSTNAME.matcher(message).find() || UNRESOLVED_PEER.matcher(message).find());
     }
 }

@@ -257,10 +257,9 @@ public final class ImportDiagnostics {
 
     /** Why Android says the app's earlier processes ended: crashes, system kills, ANRs. A freeze that
      *  ended with a reboot leaves no record here, which is itself a signal. The setup's step process
-     *  ends by design after every step — it sends SIGKILL to itself, which Android records as
-     *  signaled with signal 9 (or, should it ever exit normally, as exit-self) — so only that
-     *  identifiable routine exit is left out, before the cap applies; a crash, an ANR or a system
-     *  kill during a setup step is a failure too and stays. Every line says which process it is. */
+     *  ends by design after every step. Only a SIGKILL with the worker's successful completion
+     *  marker is treated as routine. Android can also report low-memory kills as SIGKILL.
+     *  Every line says which process it is. */
     private static void appendExitReasons(StringBuilder text, Context context) {
         text.append("\n--- previous process exits ---\n");
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
@@ -278,9 +277,9 @@ public final class ImportDiagnostics {
                     if (exit == null)
                         continue;
                     if (stepProcess.equals(exit.getProcessName())
-                            && ((exit.getReason() == ApplicationExitInfo.REASON_SIGNALED
-                                    && exit.getStatus() == OsConstants.SIGKILL)
-                                    || exit.getReason() == ApplicationExitInfo.REASON_EXIT_SELF))
+                            && exit.getReason() == ApplicationExitInfo.REASON_SIGNALED
+                            && exit.getStatus() == OsConstants.SIGKILL
+                            && FrontendStepActivity.hasCompletedStepSummary(exit.getProcessStateSummary()))
                         continue;
                     text.append(new Date(exit.getTimestamp())).append(": ")
                             .append(exit.getProcessName() != null ? exit.getProcessName() : "?")

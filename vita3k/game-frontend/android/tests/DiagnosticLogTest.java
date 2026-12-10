@@ -52,11 +52,18 @@ public class DiagnosticLogTest {
             if (!DiagnosticLog.redact("Ad Hoc Play: a packet from 10.0.0.7, which now also gets this copy's broadcasts\n")
                     .equals("[network line omitted]\n"))
                 throw new AssertionError("learned peer");
-            if (!DiagnosticLog.redact("Ad Hoc Play: every packet sent and received is logged ([debug] net_trace)\n"
-                            + "Triggering adhoc thread\nLoaded module app0:ux0:test/eboot.bin\n")
-                    .equals("Ad Hoc Play: every packet sent and received is logged ([debug] net_trace)\n"
-                            + "Triggering adhoc thread\nLoaded module app0:ux0:test/eboot.bin\n"))
-                throw new AssertionError("address-free lines kept");
+            String prefix = "[11:12:13.123] |I| [apply_settings]: ";
+            String status = prefix + "Ad Hoc Play: every packet sent and received is logged ([debug] net_trace)";
+            String module = "Loaded module app0:ux0:test/eboot.bin";
+            if (!DiagnosticLog.redact(status + "\nTriggering adhoc thread\n" + module + "\n")
+                    .equals(status + "\nTriggering adhoc thread\n" + module + "\n"))
+                throw new AssertionError("address-free lines kept with native timestamp");
+            Files.writeString(f, prefix + "Ad Hoc Play: peers host.test (192.0.2.17) ([multiplayer] peers)\r\n"
+                    + prefix + "Ad Hoc Play: peer barehost doesn't resolve to an IPv4 address\r\n"
+                    + status + "\r\n" + module + "\r\n");
+            if (!DiagnosticLog.tail(f.toFile(), 192 * 1024)
+                    .equals("[network line omitted]\n[network line omitted]\n" + status + "\r\n" + module + "\r\n"))
+                throw new AssertionError("CRLF peer addresses redacted and other lines kept");
             System.out.println(
                     "PASS: bounded tail, key-line redaction, input preserved, partial-line"
                             + " handling, invalid limit, redact helper, peer-address redaction");
