@@ -21,6 +21,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.hardware.input.InputManager;
 import android.os.Build;
 import android.os.Bundle;
@@ -57,6 +58,7 @@ public class GameActivity extends SDLActivity implements InputManager.InputDevic
     private OnScreenControls controls;
     private TouchLayoutEditor touchEditor;
     private static native void onTouchEditorClosed();
+    private native void setNativeDisplayRotation(int rotation);
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -92,6 +94,33 @@ public class GameActivity extends SDLActivity implements InputManager.InputDevic
         if (controls != null)
             controls.releaseControls();
         super.onPause();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        refreshNativeDisplayRotation();
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        refreshNativeDisplayRotation();
+    }
+
+    /**
+     * The device's default display rotation (Android's 0, 1, 2 or 3: portrait, landscape left,
+     * upside-down, landscape right), which the game's motion state (game-frontend/android.cpp) turns
+     * the sensor data's axes by, so the gyro and accelerometer match the screen. Pushed here on resume
+     * and on a rotation change; the game pulls it once when its window appears (the native library is
+     * not loaded before onCreate has run, and the game's state may not exist yet).
+     */
+    public int getNativeDisplayRotation() {
+        return getWindowManager().getDefaultDisplay().getRotation();
+    }
+
+    private void refreshNativeDisplayRotation() {
+        setNativeDisplayRotation(getNativeDisplayRotation());
     }
 
     /**

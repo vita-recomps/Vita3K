@@ -33,6 +33,7 @@
 #include <ctrl/state.h>
 #include <emuenv/state.h>
 #include <ime/keyboard.h>
+#include <motion/functions.h>
 #include <renderer/vulkan/screen_renderer.h>
 #include <util/android_driver.h>
 #include <util/fs.h>
@@ -274,12 +275,19 @@ void android_window_created(SDL_Window *window) {
     }
 }
 
+void android_apply_display_rotation(); // below, once call_game_activity exists
+
 // the game's state for the on-screen controls (null: the game is gone)
 void android_set_emuenv(EmuEnvState *emuenv) {
-    const std::lock_guard<std::mutex> lock(s_emuenv_mutex);
-    s_emuenv = emuenv;
-    s_swipe_dx = s_swipe_dy = 0;
-    s_swipe_cancelled = false;
+    {
+        const std::lock_guard<std::mutex> lock(s_emuenv_mutex);
+        s_emuenv = emuenv;
+        s_swipe_dx = s_swipe_dy = 0;
+        s_swipe_cancelled = false;
+    }
+    // the display rotation for the motion state, once the game exists (Java pushes later changes)
+    if (emuenv)
+        android_apply_display_rotation();
 }
 
 // the game's session, for the pause in the background (null: it is gone)
@@ -306,6 +314,19 @@ bool call_game_activity(const char *name, const char *signature, Call &&call) {
     env->DeleteLocalRef(cls);
     env->DeleteLocalRef(activity);
     return method && !failed;
+}
+
+// The device's display rotation (Android's 0, 1, 2 or 3 for portrait, landscape left, upside-down and
+// landscape right) into the game's motion state, so the sensor data's axes match the screen: SDL hands
+// the sensors over in the device's natural frame and nothing turned them, leaving the gyro 90 degrees
+// off (#77). The activity pushes later changes (GameActivity.refreshNativeDisplayRotation).
+void android_apply_display_rotation() {
+    const std::lock_guard<std::mutex> lock(s_emuenv_mutex);
+    if (!s_emuenv)
+        return;
+    call_game_activity("getNativeDisplayRotation", "()I", [&](JNIEnv *env, jobject activity, jmethodID method) {
+        set_display_rotation(s_emuenv->motion, env->CallIntMethod(activity, method));
+    });
 }
 
 // The on-screen controls' settings ([controls]), the game's touch spots (960x544 points) they leave
@@ -378,6 +399,17 @@ bool android_touch_editor_closed() {
 extern "C" JNIEXPORT void JNICALL
 Java_io_github_vitarecomps_frontend_GameActivity_onTouchEditorClosed(JNIEnv *, jclass) {
     s_touch_editor_closed = true;
+}
+
+// The device's display rotation changed (GameActivity, on the UI thread): the game's motion state
+// follows, so the sensor data's axes keep matching the screen (android_apply_display_rotation pulled
+// it once when the game started)
+extern "C" JNIEXPORT void JNICALL
+Java_io_github_vitarecomps_frontend_GameActivity_setNativeDisplayRotation(JNIEnv *, jobject, jint rotation) {
+    const std::lock_guard<std::mutex> lock(s_emuenv_mutex);
+    if (!s_emuenv)
+        return;
+    set_display_rotation(s_emuenv->motion, rotation);
 }
 
 extern "C" JNIEXPORT void JNICALL
