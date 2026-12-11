@@ -32,9 +32,41 @@ public class DiagnosticLogTest {
                 throw new AssertionError("accepted invalid limit");
             } catch (IllegalArgumentException expected) {
             }
+            if (!DiagnosticLog.redact("a\nZRiF=secret\nb\n").equals("a\n[key line omitted]\nb\n"))
+                throw new AssertionError("redact helper");
+            if (!DiagnosticLog.redact("").equals("\n"))
+                throw new AssertionError("redact empty text");
+            // peer addresses stay out of a report meant for a public issue
+            if (!DiagnosticLog.redact("Ad Hoc Play: peers 10.0.0.5, 192.168.1.9 ([multiplayer] peers)\n")
+                    .equals("[network line omitted]\n"))
+                throw new AssertionError("resolved peers");
+            if (!DiagnosticLog.redact("Ad Hoc Play: peer myhost.tailnet.ts.net doesn't resolve to an IPv4 address\n")
+                    .equals("[network line omitted]\n"))
+                throw new AssertionError("dotted unresolved peer");
+            if (!DiagnosticLog.redact("Ad Hoc Play: peer psp1 doesn't resolve to an IPv4 address\n")
+                    .equals("[network line omitted]\n"))
+                throw new AssertionError("bare unresolved peer");
+            if (!DiagnosticLog.redact("P2P send socket 3: 512 bytes to 10.0.0.5:9000 (peer): aabbcc\n")
+                    .equals("[network line omitted]\n"))
+                throw new AssertionError("p2p address");
+            if (!DiagnosticLog.redact("Ad Hoc Play: a packet from 10.0.0.7, which now also gets this copy's broadcasts\n")
+                    .equals("[network line omitted]\n"))
+                throw new AssertionError("learned peer");
+            String prefix = "[11:12:13.123] |I| [apply_settings]: ";
+            String status = prefix + "Ad Hoc Play: every packet sent and received is logged ([debug] net_trace)";
+            String module = "Loaded module app0:ux0:test/eboot.bin";
+            if (!DiagnosticLog.redact(status + "\nTriggering adhoc thread\n" + module + "\n")
+                    .equals(status + "\nTriggering adhoc thread\n" + module + "\n"))
+                throw new AssertionError("address-free lines kept with native timestamp");
+            Files.writeString(f, prefix + "Ad Hoc Play: peers host.test (192.0.2.17) ([multiplayer] peers)\r\n"
+                    + prefix + "Ad Hoc Play: peer barehost doesn't resolve to an IPv4 address\r\n"
+                    + status + "\r\n" + module + "\r\n");
+            if (!DiagnosticLog.tail(f.toFile(), 192 * 1024)
+                    .equals("[network line omitted]\n[network line omitted]\n" + status + "\r\n" + module + "\r\n"))
+                throw new AssertionError("CRLF peer addresses redacted and other lines kept");
             System.out.println(
                     "PASS: bounded tail, key-line redaction, input preserved, partial-line"
-                            + " handling, invalid limit");
+                            + " handling, invalid limit, redact helper, peer-address redaction");
         } finally {
             Files.deleteIfExists(f);
         }

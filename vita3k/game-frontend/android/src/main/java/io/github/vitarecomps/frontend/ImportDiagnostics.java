@@ -18,16 +18,26 @@
 package io.github.vitarecomps.frontend;
 
 import android.app.Activity;
+import android.app.ActivityManager;
+import android.app.ApplicationExitInfo;
 import android.content.ClipData;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
+import android.graphics.Point;
 import android.graphics.Typeface;
 import android.net.Uri;
+import android.os.BatteryManager;
 import android.os.Build;
+import android.os.PowerManager;
+import android.os.StatFs;
+import android.system.OsConstants;
 import android.util.Log;
+import android.view.Display;
+import android.view.WindowManager;
 import android.widget.Toast;
 
 import java.io.File;
@@ -38,6 +48,8 @@ import java.io.Writer;
 import java.lang.ref.WeakReference;
 import java.nio.charset.StandardCharsets;
 import java.util.Date;
+import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -46,6 +58,19 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class ImportDiagnostics {
     private static final int LOG_TAIL_BYTES = 192 * 1024;
     private static final int ACCESS_LOG_BYTES = 512 * 1024;
+    private static final int SETTINGS_BYTES = 256 * 1024;
+    // The settings that say what the game was doing when it last ran. The allowlist leaves out the
+    // player's own addresses ([multiplayer] peers are VPN IPs and hostnames) and everything else the
+    // file holds; a report is meant for a public issue.
+    private static final String[][] SETTINGS_ALLOWLIST = {
+        { "debug", "gpu_driver" }, { "debug", "log_level" }, { "debug", "gpu" },
+        { "debug", "surface_sync" }, { "debug", "high_accuracy" }, { "debug", "framebuffer_reads" },
+        { "debug", "shader_blend" }, { "debug", "validation_layer" },
+        { "display", "full_3d" }, { "display", "scale" }, { "display", "frame_rate" },
+        { "display", "vsync" }, { "display", "filter" }, { "display", "mipmaps" },
+        { "display", "custom_textures" }, { "display", "fps_counter" },
+        { "recompiled", "use_recompiled" }, { "recompiled", "jit" },
+    };
 
     private static final AtomicBoolean PREPARING = new AtomicBoolean(false);
 
@@ -114,11 +139,203 @@ public final class ImportDiagnostics {
 
     private static void append(StringBuilder text, File file) {
         if (!file.isFile()) return;
-        text.append("\n--- ").append(file.getName()).append(" ---\n");
+        // the last-modified time tells whether a log outlived the session it describes: a log that
+        // stops at the shutdown and one that carries the shutdown's last lines read differently
+        text.append("\n--- ").append(file.getName()).append(" (last modified ")
+                .append(new Date(file.lastModified())).append(") ---\n");
         try {
             text.append(DiagnosticLog.tail(file, LOG_TAIL_BYTES));
         } catch (IOException error) {
             text.append("Cannot read log: ").append(error).append('\n');
+        }
+    }
+
+    /** The device's state at export time: screen, memory, storage, battery and thermal headroom. */
+    private static void appendEnvironment(StringBuilder text, Context context) {
+        text.append("\n--- environment ---\n");
+        try {
+            WindowManager windowManager = context.getSystemService(WindowManager.class);
+            Display display = windowManager != null ? windowManager.getDefaultDisplay() : null;
+            if (display != null) {
+                Point size = new Point();
+                display.getSize(size);
+                text.append("Display: ").append(size.x).append('x').append(size.y).append(" at ")
+                        .append(format1(display.getRefreshRate())).append(" Hz, ")
+                        .append(context.getResources().getDisplayMetrics().densityDpi).append(" dpi\n");
+            }
+        } catch (RuntimeException error) {
+            text.append("Display: unavailable (").append(error).append(")\n");
+        }
+        try {
+            ActivityManager manager = context.getSystemService(ActivityManager.class);
+            ActivityManager.MemoryInfo memory = new ActivityManager.MemoryInfo();
+            manager.getMemoryInfo(memory);
+            text.append("RAM: ").append(memory.totalMem >> 20).append(" MB total, ")
+                    .append(memory.availMem >> 20).append(" MB available\n");
+        } catch (RuntimeException error) {
+            text.append("RAM: unavailable (").append(error).append(")\n");
+        }
+        try {
+            StatFs stats = new StatFs(base(context).getAbsolutePath());
+            text.append("Storage: ").append(stats.getAvailableBytes() >> 20).append(" MB available, ")
+                    .append(stats.getTotalBytes() >> 20).append(" MB total\n");
+        } catch (RuntimeException error) {
+            text.append("Storage: unavailable (").append(error).append(")\n");
+        }
+        try {
+            Intent battery = context.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+            if (battery != null) {
+                int level = battery.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+                int scale = battery.getIntExtra(BatteryManager.EXTRA_SCALE, -1);
+                int temperature = battery.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1);
+                int status = battery.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
+                text.append("Battery: ").append(level).append('/').append(scale);
+                text.append(status == BatteryManager.BATTERY_STATUS_CHARGING
+                                || status == BatteryManager.BATTERY_STATUS_FULL
+                        ? ", charging"
+                        : ", not charging");
+                if (temperature > 0)
+                    text.append(", ").append(format1(temperature / 10.0)).append(" C");
+                text.append('\n');
+            }
+        } catch (RuntimeException error) {
+            text.append("Battery: unavailable (").append(error).append(")\n");
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            try {
+                PowerManager power = context.getSystemService(PowerManager.class);
+                if (power != null) {
+                    int status = power.getCurrentThermalStatus();
+                    text.append("Thermal status: ").append(status).append(" (")
+                            .append(thermalStatusName(status)).append(")\n");
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        float headroom = power.getThermalHeadroom(0);
+                        // 1.0 is the severe-throttling threshold; 0.0 carries no status of its own,
+                        // and a device without the feature answers NaN
+                        text.append("Thermal headroom (1.0 = severe throttling): ")
+                                .append(Float.isNaN(headroom) ? "unavailable" : format1(headroom))
+                                .append('\n');
+                    }
+                }
+            } catch (RuntimeException error) {
+                text.append("Thermal: unavailable (").append(error).append(")\n");
+            }
+        }
+    }
+
+    private static String thermalStatusName(int status) {
+        switch (status) {
+            case PowerManager.THERMAL_STATUS_NONE: return "none";
+            case PowerManager.THERMAL_STATUS_LIGHT: return "light";
+            case PowerManager.THERMAL_STATUS_MODERATE: return "moderate";
+            case PowerManager.THERMAL_STATUS_SEVERE: return "severe";
+            case PowerManager.THERMAL_STATUS_CRITICAL: return "critical";
+            case PowerManager.THERMAL_STATUS_EMERGENCY: return "emergency";
+            case PowerManager.THERMAL_STATUS_SHUTDOWN: return "shutdown";
+            default: return "unknown";
+        }
+    }
+
+    private static String format1(double value) {
+        return String.format(Locale.US, "%.1f", value);
+    }
+
+    /** The GPU driver packages unpacked into the app's private folder (the ini names the one in use). */
+    private static void appendDrivers(StringBuilder text, Context context) {
+        text.append("\n--- driver packages ---\n");
+        File[] entries = new File(context.getFilesDir(), "driver").listFiles();
+        boolean any = false;
+        if (entries != null)
+            for (File entry : entries)
+                if (entry.isDirectory()) {
+                    text.append(entry.getName()).append('\n');
+                    any = true;
+                }
+        if (!any)
+            text.append("none\n");
+    }
+
+    /** Why Android says the app's earlier processes ended: crashes, system kills, ANRs. A freeze that
+     *  ended with a reboot leaves no record here, which is itself a signal. The setup's step process
+     *  ends by design after every step. Only a SIGKILL with the worker's successful completion
+     *  marker is treated as routine. Android can also report low-memory kills as SIGKILL.
+     *  Every line says which process it is. */
+    private static void appendExitReasons(StringBuilder text, Context context) {
+        text.append("\n--- previous process exits ---\n");
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            text.append("not recorded below Android 11\n");
+            return;
+        }
+        try {
+            ActivityManager manager = context.getSystemService(ActivityManager.class);
+            List<ApplicationExitInfo> exits =
+                    manager.getHistoricalProcessExitReasons(context.getPackageName(), 0, 20);
+            String stepProcess = context.getPackageName() + ":frontend_step";
+            int shown = 0;
+            if (exits != null)
+                for (ApplicationExitInfo exit : exits) {
+                    if (exit == null)
+                        continue;
+                    if (stepProcess.equals(exit.getProcessName())
+                            && exit.getReason() == ApplicationExitInfo.REASON_SIGNALED
+                            && exit.getStatus() == OsConstants.SIGKILL
+                            && FrontendStepActivity.hasCompletedStepSummary(exit.getProcessStateSummary()))
+                        continue;
+                    text.append(new Date(exit.getTimestamp())).append(": ")
+                            .append(exit.getProcessName() != null ? exit.getProcessName() : "?")
+                            .append(": reason ").append(exit.getReason());
+                    if (exit.getReason() == ApplicationExitInfo.REASON_SIGNALED
+                            && exit.getStatus() > 0)
+                        text.append(", signal ").append(exit.getStatus());
+                    if (exit.getDescription() != null)
+                        text.append(", ").append(exit.getDescription());
+                    text.append('\n');
+                    if (++shown == 5)
+                        break;
+                }
+            if (shown == 0)
+                text.append("none recorded\n");
+        } catch (RuntimeException error) {
+            text.append("unavailable (").append(error).append(")\n");
+        }
+    }
+
+    /** The settings that say what the game was doing, from the allowlist: the file's own addresses
+     *  ([multiplayer] peers) and its bindings stay out of a report meant for a public issue. */
+    private static void appendSettings(StringBuilder text, Context context, String id) {
+        File ini = new File(base(context), id + ".ini");
+        if (!ini.isFile())
+            return;
+        text.append("\n--- ").append(ini.getName()).append(" (allowlisted settings, last modified ")
+                .append(new Date(ini.lastModified())).append(") ---\n");
+        try {
+            String section = "";
+            String written = null;
+            StringBuilder kept = new StringBuilder();
+            for (String line : DiagnosticLog.tail(ini, SETTINGS_BYTES).split("\n")) {
+                String trimmed = line.trim();
+                if (trimmed.startsWith("[")) {
+                    section = trimmed;
+                    continue;
+                }
+                if (trimmed.isEmpty() || trimmed.startsWith(";") || trimmed.startsWith("#"))
+                    continue;
+                int equals = trimmed.indexOf('=');
+                if (equals <= 0)
+                    continue;
+                String key = trimmed.substring(0, equals).trim().toLowerCase(Locale.US);
+                for (String[] allowed : SETTINGS_ALLOWLIST)
+                    if (section.equalsIgnoreCase("[" + allowed[0] + "]") && key.equals(allowed[1])) {
+                        if (!allowed[0].equals(written)) {
+                            kept.append('[').append(allowed[0]).append("]\n");
+                            written = allowed[0];
+                        }
+                        kept.append(trimmed).append('\n');
+                    }
+            }
+            text.append(kept.length() == 0 ? "no allowlisted setting is set\n" : kept);
+        } catch (IOException error) {
+            text.append("Cannot read settings: ").append(error).append('\n');
         }
     }
 
@@ -145,10 +362,24 @@ public final class ImportDiagnostics {
                 .append("\nExported: ")
                 .append(new Date())
                 .append('\n');
+        appendEnvironment(text, context);
+        appendDrivers(text, context);
+        appendExitReasons(text, context);
         File root = base(context);
+        // the game's own name, as the frontend's log folder is named under it (the APKs share this
+        // exporter: ss-delta's is ss-delta.ini, utakata's shinobido2.ini)
+        String id = gameLibrary(context);
+        File gameDir = new File(root, id);
+        appendSettings(text, context, id);
         append(text, new File(root, "import-access.log"));
         append(text, new File(root, "setup.log"));
-        append(text, new File(new File(root, gameLibrary(context)), "vita3k.log"));
+        // The frontend keeps the last five runs: this run's vita3k.log plus the rotated
+        // vita3k.1.log to vita3k.4.log, and setup launches rotate them too. A report exported
+        // after retries — or after a setup step ran since the failure — can find the session
+        // that failed several rotations back, so every retained run goes in, oldest first.
+        for (int i = 4; i >= 1; i--)
+            append(text, new File(gameDir, "vita3k." + i + ".log"));
+        append(text, new File(gameDir, "vita3k.log"));
         String body = text.toString();
         return new Snapshot(DiagnosticStore.create(reportDirectory(context), body), body);
     }
