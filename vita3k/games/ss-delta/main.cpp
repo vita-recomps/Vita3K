@@ -70,6 +70,8 @@
 #include <string>
 #ifdef _WIN32
 #include <windows.h>
+#elif defined(__ANDROID__)
+#include <dlfcn.h>
 #endif
 
 namespace {
@@ -1099,14 +1101,14 @@ int main(int argc, char *argv[]) {
                     "                              (.gxt) in <in>, as PNGs in <out>; then quit\n";
 
     auto &hooks = profile.hooks;
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__ANDROID__)
     bool expanded_gameplay = false;
 #endif
     hooks.install_addon = install_djonmarvel;
     hooks.parse_arg = [&](game_frontend::Context &, const std::vector<std::string> &args, size_t &i) {
         const std::string &arg = args[i];
         const bool has_value = i + 1 < args.size();
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__ANDROID__)
         if (arg == "--expanded-gameplay") {
             expanded_gameplay = true;
             return true;
@@ -1217,21 +1219,40 @@ int main(int argc, char *argv[]) {
         // Stale DLLs kept across an in-place update lack `graphics_pool` (56 -> 64 MB) and crash
         // in journal/Librom scenes at 960x544 (ss-delta #62).
         const auto eboot_features = aot_loaded_module_features("eboot");
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__ANDROID__)
         if (expanded_gameplay) {
             using Camera = float (*)();
+#ifdef _WIN32
             const auto module = GetModuleHandleW(L"ssd_aot_eboot.dll");
             auto slot = module ? reinterpret_cast<Camera *>(GetProcAddress(module, "ssd_quest_aspect_v1")) : nullptr;
+#else
+            // The AOT loader retains the internal copy for the process lifetime.
+            const char *storage = SDL_GetAndroidInternalStoragePath();
+            const std::string path = storage ? std::string(storage) + "/recompiled/ssd_aot_eboot.so" : "";
+            void *module = storage ? dlopen(path.c_str(), RTLD_NOW | RTLD_NOLOAD) : nullptr;
+            auto slot = module ? static_cast<Camera *>(dlsym(module, "ssd_quest_aspect_v1")) : nullptr;
+            if (module)
+                dlclose(module);
+#endif
             if (slot && eboot_features && ss_delta::native_resolution::feature_list_has(*eboot_features, "quest_aspect")
                 && settings.filter != "FSR") {
                 renderer::game_aspect::is_ui = [](const uint8_t *hash, const uint8_t *quad) {
-                    // Quest sprite and text programs on the final color surface.
-                    constexpr uint8_t sprites[] = { 0xfd, 0x8e, 0x9c, 0x7b, 0x02, 0x5c, 0x88, 0x7b };
-                    constexpr uint8_t text[] = { 0xf1, 0x34, 0x03, 0x75, 0x4d, 0x1f, 0xe1, 0xc7 };
-                    if (!std::memcmp(hash, text, sizeof(text)))
+                    // Same Vulkan programs, different guest hashes per region.
+                    uint64_t prefix = 0;
+                    for (int i = 0; i < 8; ++i)
+                        prefix = (prefix << 8) | hash[i];
+                    switch (prefix) {
+                    case 0xf13403754d1fe1c7ULL: // text US
+                    case 0x89ec6d31b9b6a0e5ULL: // EU
+                    case 0x38b4c6bf118010d8ULL: // Asia
                         return true;
-                    if (std::memcmp(hash, sprites, sizeof(sprites)))
+                    case 0xfd8e9c7b025c887bULL: // sprites US
+                    case 0xf1719325d55f689bULL: // EU
+                    case 0x1782d254a4440321ULL: // Asia
+                        break;
+                    default:
                         return false;
+                    }
                     // Mind's Eye and fades use the sprite program too. Leave
                     // a full-screen quad on the same viewport as the world.
                     unsigned corners = 0;
@@ -1249,7 +1270,7 @@ int main(int argc, char *argv[]) {
                 *slot = renderer::game_aspect::begin_camera;
                 LOG_INFO("Expanded gameplay enabled (experimental)");
             } else {
-                LOG_WARN("Expanded gameplay requires the experimental Windows eboot and a non-FSR filter");
+                LOG_WARN("Expanded gameplay requires the experimental eboot and a non-FSR filter");
             }
         }
 #endif
