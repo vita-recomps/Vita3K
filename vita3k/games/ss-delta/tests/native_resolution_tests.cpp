@@ -1,4 +1,5 @@
 #include "native_resolution.h"
+#include "quest_aspect.h"
 
 #include <array>
 #include <bit>
@@ -60,6 +61,32 @@ void check_mode(int id, Mode expected) {
 }
 
 int main() {
+    using ss_delta::quest_aspect::is_ui;
+    std::array<uint8_t, 96> quad{};
+    const auto set_xy = [&](int index, float x, float y) {
+        std::memcpy(quad.data() + index * 24, &x, sizeof(x));
+        std::memcpy(quad.data() + index * 24 + 4, &y, sizeof(y));
+    };
+    set_xy(1, 960.f, 0.f);
+    set_xy(2, 0.f, 544.f);
+    set_xy(3, 960.f, 544.f);
+    const auto hash = [](uint64_t prefix) {
+        std::array<uint8_t, 8> bytes{};
+        for (int i = 0; i < 8; ++i)
+            bytes[i] = static_cast<uint8_t>(prefix >> (56 - 8 * i));
+        return bytes;
+    };
+    for (auto prefix : { 0xfd8e9c7b025c887bULL, 0xf1719325d55f689bULL, 0x1782d254a4440321ULL }) {
+        const auto sprite = hash(prefix);
+        check(is_ui(sprite.data(), nullptr), "regional sprite");
+        check(!is_ui(sprite.data(), quad.data()), "full-frame effect");
+        set_xy(3, 960.f, 0.f);
+        check(is_ui(sprite.data(), quad.data()), "duplicate corner is not a full frame");
+        set_xy(3, 960.f, 544.f);
+    }
+    for (auto prefix : { 0xf13403754d1fe1c7ULL, 0x89ec6d31b9b6a0e5ULL, 0x38b4c6bf118010d8ULL })
+        check(is_ui(hash(prefix).data(), quad.data()), "regional text");
+    check(!is_ui(hash(0).data(), nullptr), "unknown shader");
     check(setting_mode("true") == 0 && setting_mode("false") == 1 && setting_mode("640x368") == 2 && setting_mode("half") == 3, "display choices");
     constexpr std::array expected = { Mode{ 960, 544 }, Mode{ 720, 408 }, Mode{ 640, 368 }, Mode{ 480, 272 } };
     for (size_t i = 0; i < expected.size(); ++i)
@@ -97,10 +124,10 @@ int main() {
     check(feature_list_has("blitz_frame_time\tgraphics_pool\n", "graphics_pool"), "whitespace delimiters");
     check(missing_eboot_features("").size() == expected_eboot_features.size(), "stale pre-features eboot misses all");
     const auto partial_missing = missing_eboot_features("blitz_frame_time loading_race");
-    check(partial_missing.size() == 3 && partial_missing[0] == "short_teleport_frame_time"
-            && partial_missing[1] == "graphics_pool" && partial_missing[2] == "high_fps_physics_and_result",
+    check(partial_missing.size() == 4 && partial_missing[0] == "short_teleport_frame_time"
+            && partial_missing[1] == "graphics_pool" && partial_missing[2] == "high_fps_physics_and_result" && partial_missing[3] == "quest_aspect",
         "partial missing features");
-    check(missing_eboot_features("blitz_frame_time short_teleport_frame_time loading_race graphics_pool high_fps_physics_and_result").empty(),
+    check(missing_eboot_features("blitz_frame_time short_teleport_frame_time loading_race graphics_pool high_fps_physics_and_result quest_aspect").empty(),
         "up-to-date eboot has no missing features");
 
     std::cout << "PASS native modes, display choices, graphics_pool fallback, eboot features, per-mode depth UVs, table-only changes, idempotency and " << cases << " bounds cases\n";

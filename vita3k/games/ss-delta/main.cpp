@@ -29,6 +29,7 @@
 #include "guest_layout.h"
 #include "menu_translations.h"
 #include "native_resolution.h"
+#include "quest_aspect.h"
 #include "saves.h"
 
 #include <config/state.h>
@@ -68,11 +69,6 @@
 #include <optional>
 #include <set>
 #include <string>
-#ifdef _WIN32
-#include <windows.h>
-#elif defined(__ANDROID__)
-#include <dlfcn.h>
-#endif
 
 namespace {
 
@@ -188,6 +184,15 @@ SettingSpec language_setting() {
     return s;
 }
 
+SettingSpec aspect_setting() {
+    SettingSpec spec{ "aspect", Kind::Choice, "original", 0, 0, { "original", "expanded", "stretch" },
+        "Expand the quest view while keeping books and menus at their original proportions. "
+        "Stretch fills the screen in every scene. FSR disables expansion. Restart to apply." };
+    spec.title = "Aspect ratio";
+    spec.choice_labels = { "Original", "Expanded gameplay", "Stretch" };
+    return spec;
+}
+
 SettingSpec native_resolution_setting() {
     SettingSpec spec{ "full_3d", Kind::Choice, "true", 0, 0, { "half", "640x368", "false", "true" },
         "720x408 is the original Vita setting. HUD and menus follow the general resolution scale. Restart the game to apply." };
@@ -205,6 +210,7 @@ game_frontend::IniLayout ini_layout() {
     IniSection display{ "display", "",
         {
             native_resolution_setting(),
+            aspect_setting(),
             layout::scale(),
             layout::window_scale(),
             layout::fullscreen(id, exe),
@@ -1101,19 +1107,15 @@ int main(int argc, char *argv[]) {
                     "                              (.gxt) in <in>, as PNGs in <out>; then quit\n";
 
     auto &hooks = profile.hooks;
-#if defined(_WIN32) || defined(__ANDROID__)
     bool expanded_gameplay = false;
-#endif
     hooks.install_addon = install_djonmarvel;
     hooks.parse_arg = [&](game_frontend::Context &, const std::vector<std::string> &args, size_t &i) {
         const std::string &arg = args[i];
         const bool has_value = i + 1 < args.size();
-#if defined(_WIN32) || defined(__ANDROID__)
         if (arg == "--expanded-gameplay") {
             expanded_gameplay = true;
             return true;
         }
-#endif
         if (arg == "--import-save" && has_value)
             save.import_from = args[++i];
         else if (arg == "--export-save" && has_value)
@@ -1157,6 +1159,17 @@ int main(int argc, char *argv[]) {
         // Ad Hoc Play: copies on this PC talk over 127.0.0.<player>; on a network, through an
         // adapter (Vita3K's adhoc-addr). Players 2 and up only read the shader cache player 1 keeps.
         net_utils::set_local_adhoc(values.get("multiplayer.network") == "lan" ? 0 : ctx.player);
+        const auto aspect = values.get("display.aspect");
+        expanded_gameplay = expanded_gameplay || aspect == "expanded";
+        cfg.stretch_the_display_area = !expanded_gameplay && aspect == "stretch";
+        // Changing to or from FSR changes the presentation path. Apply the
+        // filter and camera together on restart for this mode.
+        if (expanded_gameplay) {
+            for (auto &section : profile.ini.sections)
+                for (auto &spec : section.settings)
+                    if (spec.key == "filter")
+                        spec.live = false;
+        }
         cfg.adhoc_addr = adapter_index(values.get("multiplayer.adapter"));
         // [multiplayer] peers: a broadcast also goes to each (lan mode; the settings menu changes them live, frontend.cpp)
         if (values.get("multiplayer.network") == "lan")
@@ -1219,61 +1232,18 @@ int main(int argc, char *argv[]) {
         // Stale DLLs kept across an in-place update lack `graphics_pool` (56 -> 64 MB) and crash
         // in journal/Librom scenes at 960x544 (ss-delta #62).
         const auto eboot_features = aot_loaded_module_features("eboot");
-#if defined(_WIN32) || defined(__ANDROID__)
         if (expanded_gameplay) {
-            using Camera = float (*)();
-#ifdef _WIN32
-            const auto module = GetModuleHandleW(L"ssd_aot_eboot.dll");
-            auto slot = module ? reinterpret_cast<Camera *>(GetProcAddress(module, "ssd_quest_aspect_v1")) : nullptr;
-#else
-            // The AOT loader retains the internal copy for the process lifetime.
-            const char *storage = SDL_GetAndroidInternalStoragePath();
-            const std::string path = storage ? std::string(storage) + "/recompiled/ssd_aot_eboot.so" : "";
-            void *module = storage ? dlopen(path.c_str(), RTLD_NOW | RTLD_NOLOAD) : nullptr;
-            auto slot = module ? static_cast<Camera *>(dlsym(module, "ssd_quest_aspect_v1")) : nullptr;
-            if (module)
-                dlclose(module);
-#endif
-            if (slot && eboot_features && ss_delta::native_resolution::feature_list_has(*eboot_features, "quest_aspect")
-                && settings.filter != "FSR") {
-                renderer::game_aspect::is_ui = [](const uint8_t *hash, const uint8_t *quad) {
-                    // Same Vulkan programs, different guest hashes per region.
-                    uint64_t prefix = 0;
-                    for (int i = 0; i < 8; ++i)
-                        prefix = (prefix << 8) | hash[i];
-                    switch (prefix) {
-                    case 0xf13403754d1fe1c7ULL: // text US
-                    case 0x89ec6d31b9b6a0e5ULL: // EU
-                    case 0x38b4c6bf118010d8ULL: // Asia
-                        return true;
-                    case 0xfd8e9c7b025c887bULL: // sprites US
-                    case 0xf1719325d55f689bULL: // EU
-                    case 0x1782d254a4440321ULL: // Asia
-                        break;
-                    default:
-                        return false;
-                    }
-                    // Mind's Eye and fades use the sprite program too. Leave
-                    // a full-screen quad on the same viewport as the world.
-                    unsigned corners = 0;
-                    if (quad) {
-                        for (int i = 0; i < 4; ++i) {
-                            float xy[2];
-                            std::memcpy(xy, quad + i * 24, sizeof(xy));
-                            if ((xy[0] == 0.f || xy[0] == 960.f) && (xy[1] == 0.f || xy[1] == 544.f))
-                                corners |= 1u << ((xy[0] != 0.f) + 2 * (xy[1] != 0.f));
-                        }
-                    }
-                    return corners != 15;
-                };
+            if (settings.filter == "FSR") {
+                LOG_WARN("FSR requires Original aspect. Choose another filter and restart for expanded gameplay.");
+            } else if (eboot_features && ss_delta::native_resolution::feature_list_has(*eboot_features, "quest_aspect")) {
+                renderer::game_aspect::is_ui = ss_delta::quest_aspect::is_ui;
                 renderer::game_aspect::enabled = true;
-                *slot = renderer::game_aspect::begin_camera;
-                LOG_INFO("Expanded gameplay enabled (experimental)");
+                aot_set_camera_aspect(renderer::game_aspect::begin_camera);
+                LOG_INFO("Expanded gameplay enabled");
             } else {
-                LOG_WARN("Expanded gameplay requires the experimental eboot and a non-FSR filter");
+                LOG_WARN("Expanded gameplay requires a rebuilt eboot. Using Original.");
             }
         }
-#endif
         if (eboot_features) {
             const auto missing = ss_delta::native_resolution::missing_eboot_features(*eboot_features);
             if (!missing.empty()) {

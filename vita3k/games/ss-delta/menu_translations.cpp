@@ -28,6 +28,11 @@ game_frontend::MenuTranslations build_translations() {
     // French (Français) — US (PCSA00152) & EU (PCSF00532)
     // -------------------------------------------------------------------------
     t["french"] = {
+        { "setting.display.aspect.title", "Format d’image" },
+        { "choice.display.aspect.original", "Original" },
+        { "choice.display.aspect.expanded", "Vue étendue" },
+        { "choice.display.aspect.stretch", "Étiré" },
+        { "setting.display.aspect.help", "Étend la vue en quête et conserve le format des livres et menus. Le mode étiré remplit tout l’écran. FSR désactive la vue étendue. Redémarrage requis." },
         { "setting.display.full_3d.title", "Résolution 3D native" },
         { "setting.display.full_3d.help", "720x408 est la résolution 3D d'origine sur Vita. L'interface suit la résolution générale. Redémarrez pour appliquer." },
         { "setting.display.frame_rate.title", "Fréquence d'images" },
@@ -86,6 +91,11 @@ game_frontend::MenuTranslations build_translations() {
     // Spanish (Español) — US (PCSA00152) & EU (PCSF00532)
     // -------------------------------------------------------------------------
     t["spanish"] = {
+        { "setting.display.aspect.title", "Relación de aspecto" },
+        { "choice.display.aspect.original", "Original" },
+        { "choice.display.aspect.expanded", "Vista ampliada" },
+        { "choice.display.aspect.stretch", "Estirar" },
+        { "setting.display.aspect.help", "Amplía la vista en misiones y conserva el formato de libros y menús. Estirar llena la pantalla. FSR desactiva la ampliación. Reinicia para aplicar." },
         { "setting.display.full_3d.title", "Resolución 3D nativa" },
         { "setting.display.full_3d.help", "720x408 es la resolución 3D original de Vita. La interfaz y los menús siguen la escala general. Reinicia para aplicar." },
         { "setting.display.frame_rate.title", "Tasa de fotogramas" },
@@ -144,6 +154,11 @@ game_frontend::MenuTranslations build_translations() {
     // German (Deutsch) — EU (PCSF00532)
     // -------------------------------------------------------------------------
     t["german"] = {
+        { "setting.display.aspect.title", "Seitenverhältnis" },
+        { "choice.display.aspect.original", "Original" },
+        { "choice.display.aspect.expanded", "Erweiterte Sicht" },
+        { "choice.display.aspect.stretch", "Strecken" },
+        { "setting.display.aspect.help", "Erweitert die Sicht in Quests. Bücher und Menüs behalten ihr Format. Strecken füllt den Bildschirm. FSR deaktiviert die Erweiterung. Neustart erforderlich." },
         { "setting.display.full_3d.title", "Native 3D-Auflösung" },
         { "setting.display.full_3d.help", "720x408 ist die ursprüngliche 3D-Auflösung der Vita. HUD und Menüs folgen der allgemeinen Auflösung. Neustart nötig." },
         { "setting.display.frame_rate.title", "Bildrate" },
@@ -202,6 +217,11 @@ game_frontend::MenuTranslations build_translations() {
     // Italian (Italiano) — EU (PCSF00532)
     // -------------------------------------------------------------------------
     t["italian"] = {
+        { "setting.display.aspect.title", "Proporzioni" },
+        { "choice.display.aspect.original", "Originali" },
+        { "choice.display.aspect.expanded", "Vista estesa" },
+        { "choice.display.aspect.stretch", "Allunga" },
+        { "setting.display.aspect.help", "Amplia la vista nelle missioni mantenendo le proporzioni di libri e menu. Allunga riempie lo schermo. FSR disattiva la vista estesa. Riavvia per applicare." },
         { "setting.display.full_3d.title", "Risoluzione 3D nativa" },
         { "setting.display.full_3d.help", "720x408 è la risoluzione 3D originale su Vita. HUD e menu seguono la scala generale. Riavvia per applicare." },
         { "setting.display.frame_rate.title", "Frame rate" },
@@ -260,6 +280,11 @@ game_frontend::MenuTranslations build_translations() {
     // Portuguese - Brazil (Português) — US (PCSA00152)
     // -------------------------------------------------------------------------
     t["portuguese"] = {
+        { "setting.display.aspect.title", "Proporção da tela" },
+        { "choice.display.aspect.original", "Original" },
+        { "choice.display.aspect.expanded", "Visão ampliada" },
+        { "choice.display.aspect.stretch", "Esticar" },
+        { "setting.display.aspect.help", "Amplia a visão nas missões e mantém o formato dos livros e menus. Esticar preenche a tela. FSR desativa a ampliação. Reinicie para aplicar." },
         { "setting.display.full_3d.title", "Resolução 3D nativa" },
         { "setting.display.full_3d.help", "720x408 é a resolução 3D original do Vita. HUD e menus seguem a escala geral. Reinicie para aplicar." },
         { "setting.display.frame_rate.title", "Taxa de quadros" },
@@ -318,6 +343,11 @@ game_frontend::MenuTranslations build_translations() {
     // Traditional Chinese (繁體中文) — AS (PCSD00079)
     // -------------------------------------------------------------------------
     t["chinese_t"] = {
+        { "setting.display.aspect.title", "畫面比例" },
+        { "choice.display.aspect.original", "原始" },
+        { "choice.display.aspect.expanded", "擴展任務視野" },
+        { "choice.display.aspect.stretch", "拉伸" },
+        { "setting.display.aspect.help", "擴展任務視野，書頁和選單維持原始比例。拉伸會填滿整個螢幕。啟用 FSR 會停用視野擴展。重新啟動後生效。" },
         { "setting.display.full_3d.title", "原生 3D 解析度" },
         { "setting.display.full_3d.help", "720x408 是 Vita 原本的 3D 解析度。HUD 與選單沿用一般解析度倍率。重啟後生效。" },
         { "setting.display.frame_rate.title", "影格率" },
@@ -376,6 +406,11 @@ game_frontend::MenuTranslations build_translations() {
     // Simplified Chinese (简体中文) — AS (PCSD00079)
     // -------------------------------------------------------------------------
     t["chinese_s"] = {
+        { "setting.display.aspect.title", "画面比例" },
+        { "choice.display.aspect.original", "原始" },
+        { "choice.display.aspect.expanded", "扩展任务视野" },
+        { "choice.display.aspect.stretch", "拉伸" },
+        { "setting.display.aspect.help", "扩展任务视野，书页和菜单保持原始比例。拉伸会填满整个屏幕。启用 FSR 会停用视野扩展。重启后生效。" },
         { "setting.display.full_3d.title", "原生 3D 分辨率" },
         { "setting.display.full_3d.help", "720x408 是 Vita 原本的 3D 分辨率。HUD 和菜单沿用常规分辨率倍率。重启后生效。" },
         { "setting.display.frame_rate.title", "帧率" },
@@ -434,6 +469,11 @@ game_frontend::MenuTranslations build_translations() {
     // Korean (한국어) — AS (PCSD00079)
     // -------------------------------------------------------------------------
     t["korean"] = {
+        { "setting.display.aspect.title", "화면 비율" },
+        { "choice.display.aspect.original", "원본" },
+        { "choice.display.aspect.expanded", "퀘스트 시야 확장" },
+        { "choice.display.aspect.stretch", "늘이기" },
+        { "setting.display.aspect.help", "퀘스트 시야를 넓히고 책과 메뉴의 비율을 유지합니다. 늘이기는 화면을 가득 채웁니다. FSR 사용 시 시야 확장이 꺼집니다. 재시작 후 적용됩니다." },
         { "setting.display.full_3d.title", "네이티브 3D 해상도" },
         { "setting.display.full_3d.help", "720x408은 Vita의 기본 3D 해상도입니다. HUD와 메뉴는 일반 해상도 배율을 따릅니다. 재시작 후 적용됩니다." },
         { "setting.display.frame_rate.title", "프레임률" },
@@ -489,6 +529,11 @@ game_frontend::MenuTranslations build_translations() {
     };
 
     t["russian"] = {
+        { "setting.display.aspect.title", "Соотношение сторон" },
+        { "choice.display.aspect.original", "Исходное" },
+        { "choice.display.aspect.expanded", "Расширенный обзор" },
+        { "choice.display.aspect.stretch", "Растянуть" },
+        { "setting.display.aspect.help", "Расширяет обзор в заданиях, сохраняя пропорции книг и меню. Растяжение заполняет весь экран. FSR отключает расширенный обзор. Требуется перезапуск." },
         { "setting.display.full_3d.title", "Внутреннее разрешение 3D" },
         { "setting.display.full_3d.help", "На Vita игра использует 720×408. Интерфейс масштабируется отдельно по настройке разрешения экрана. Действует после перезапуска." },
         { "setting.display.frame_rate.title", "Частота кадров" },
@@ -540,6 +585,11 @@ game_frontend::MenuTranslations build_translations() {
     };
 
     t["japanese"] = {
+        { "setting.display.aspect.title", "画面比率" },
+        { "choice.display.aspect.original", "オリジナル" },
+        { "choice.display.aspect.expanded", "クエストの視野を拡大" },
+        { "choice.display.aspect.stretch", "引き伸ばし" },
+        { "setting.display.aspect.help", "クエスト中の視野を広げ、本とメニューは元の比率を維持します。引き伸ばしは画面全体に表示します。FSR 使用時は視野拡大が無効になります。再起動で反映されます。" },
         { "setting.display.full_3d.title", "3D描画解像度" },
         { "setting.display.full_3d.help", "Vitaの標準は720×408です。HUDとメニューには「解像度倍率」が適用されます。変更は再起動後に反映されます。" },
         { "setting.display.frame_rate.title", "フレームレート" },

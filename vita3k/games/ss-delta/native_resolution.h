@@ -47,12 +47,13 @@ constexpr int effective_mode(int requested_mode, bool has_graphics_pool) {
 }
 
 // Current override features in ss-delta's overrides/eboot.json.
-inline constexpr std::array<std::string_view, 5> expected_eboot_features = {
+inline constexpr std::array<std::string_view, 6> expected_eboot_features = {
     "blitz_frame_time",
     "short_teleport_frame_time",
     "loading_race",
     "graphics_pool",
     "high_fps_physics_and_result",
+    "quest_aspect",
 };
 
 inline bool feature_list_has(std::string_view features, std::string_view feature) {
