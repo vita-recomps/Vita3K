@@ -62,6 +62,31 @@ void check_mode(int id, Mode expected) {
 
 int main() {
     using ss_delta::quest_aspect::is_ui;
+    using ss_delta::quest_aspect::label_anchor;
+    std::array<uint8_t, 36 * 24> label{};
+    const auto set_label = [&](float left, float top) {
+        for (int i = 0; i < 36; ++i) {
+            const float xy[] = { left + (i % 2) * 20.f, top + (i / 2 % 2) * 23.f };
+            const uint32_t color = i < 32 ? 0xffd2dce1 : 0xff000014;
+            std::memcpy(label.data() + i * 24, xy, sizeof(xy));
+            std::memcpy(label.data() + i * 24 + 12, &color, sizeof(color));
+        }
+    };
+    float x = 0.5f, y = 0.5f;
+    set_label(710.f, 124.5f);
+    check(label_anchor(label.data(), 36, x, y) && x == 0.75f && y == 0.25f, "ally name pivot");
+    check(!label_anchor(label.data(), 35, x, y), "partial glyph");
+    label[35 * 24 + 12] = 0;
+    check(!label_anchor(label.data(), 36, x, y), "different glyph face");
+    set_label(43.f, 225.5f);
+    check(!label_anchor(label.data(), 36, x, y), "left arrow");
+    set_label(896.5f, 195.5f);
+    check(!label_anchor(label.data(), 36, x, y), "right arrow");
+    set_label(std::numeric_limits<float>::quiet_NaN(), 10.f);
+    check(!label_anchor(label.data(), 36, x, y), "invalid glyph");
+    set_label(500.f, 260.f);
+    label[12] = 0;
+    check(!label_anchor(label.data(), 36, x, y), "different outline");
     std::array<uint8_t, 96> quad{};
     const auto set_xy = [&](int index, float x, float y) {
         std::memcpy(quad.data() + index * 24, &x, sizeof(x));

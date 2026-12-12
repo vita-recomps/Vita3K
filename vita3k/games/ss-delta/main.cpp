@@ -1237,6 +1237,7 @@ int main(int argc, char *argv[]) {
                 LOG_WARN("FSR requires Original aspect. Choose another filter and restart for expanded gameplay.");
             } else if (eboot_features && ss_delta::native_resolution::feature_list_has(*eboot_features, "quest_aspect")) {
                 renderer::game_aspect::is_ui = ss_delta::quest_aspect::is_ui;
+                renderer::game_aspect::label_anchor = ss_delta::quest_aspect::label_anchor;
                 renderer::game_aspect::enabled = true;
                 aot_set_camera_aspect(renderer::game_aspect::begin_camera);
                 LOG_INFO("Expanded gameplay enabled");

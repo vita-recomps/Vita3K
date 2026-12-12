@@ -11,6 +11,8 @@ inline std::atomic<float> drawable{ 0 };
 inline std::atomic<float> pending{ 0 };
 inline std::atomic<bool> enabled{ false };
 inline bool (*is_ui)(const uint8_t *, const uint8_t *) = nullptr;
+// Optional normalized pivot for world-space labels rendered as HUD text.
+inline bool (*label_anchor)(const uint8_t *, uint32_t, float &, float &) = nullptr;
 inline thread_local float scene = 0;
 inline std::atomic<float> presented{ 0 };
 

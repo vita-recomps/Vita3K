@@ -851,6 +851,7 @@ void draw(VKContext &context, SceGxmPrimitiveType type, SceGxmIndexFormat format
     // frontend a bounded view of a single indexed quad while still valid.
     const float aspect = game_aspect::scene;
     bool fit_ui = false;
+    float anchor_x = 0.5f, anchor_y = 0.5f;
     if (aspect > 0.f && game_aspect::is_ui) {
         const auto &program = *context.record.vertex_program.get(mem);
         const auto stream = context.record.vertex_streams[0].data;
@@ -860,6 +861,15 @@ void draw(VKContext &context, SceGxmPrimitiveType type, SceGxmIndexFormat format
             && is_valid_addr_range(mem, stream.address(), stream.address() + 96))
             quad = stream.get(mem);
         fit_ui = game_aspect::is_ui(program.renderer_data->hash.data(), quad);
+        // Only inspect complete, tightly packed runs of indexed glyph quads.
+        // Limit the read to 16 Ki vertices and validate the guest range first.
+        if (fit_ui && game_aspect::label_anchor && stream && !program.streams.empty()
+            && program.streams[0].stride == 24 && max_index < 16384
+            && count == (max_index + 1) * 3 / 2 && count % 6 == 0) {
+            const uint32_t bytes = (max_index + 1) * 24;
+            if (stream.address() <= UINT32_MAX - bytes && is_valid_addr_range(mem, stream.address(), stream.address() + bytes))
+                game_aspect::label_anchor(stream.get(mem), max_index + 1, anchor_x, anchor_y);
+        }
     }
 
     // bind the vertex streams
@@ -1013,8 +1023,8 @@ void draw(VKContext &context, SceGxmPrimitiveType type, SceGxmIndexFormat format
         constexpr float base = 960.f / 544.f;
         const float sx = std::min(1.f, base / aspect);
         const float sy = std::min(1.f, aspect / base);
-        const float dx = context.render_target->width * (1.f - sx) * 0.5f;
-        const float dy = context.render_target->height * (1.f - sy) * 0.5f;
+        const float dx = context.render_target->width * (1.f - sx) * anchor_x;
+        const float dy = context.render_target->height * (1.f - sy) * anchor_y;
         auto viewport = context.viewport;
         viewport.x = dx + viewport.x * sx;
         viewport.y = dy + viewport.y * sy;
