@@ -22,6 +22,8 @@
 #include <cpu/aot_abi.h>
 
 namespace aot_hooks {
+// Zero on older hosts. A module must see this capability before querying.
+inline constexpr uint32_t camera_query = 0x41535031u; // ASP1
 void call_indirect(armrecomp::GuestContext *ctx, uint32_t addr);
 void call_import(armrecomp::GuestContext *ctx, uint32_t stub_addr);
 void escape(armrecomp::GuestContext *ctx, uint32_t pc);

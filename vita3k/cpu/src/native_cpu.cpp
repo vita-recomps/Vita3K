@@ -17,6 +17,7 @@
 
 #include <cpu/impl/native_cpu.h>
 
+#include <cpu/impl/aot_hooks.h>
 #include <cpu/state.h>
 #include <mem/ptr.h>
 #include <util/log.h>
@@ -30,6 +31,7 @@ NativeCPU::NativeCPU(CPUState *state, std::size_t processor_id)
     : parent(state)
     , core_id(processor_id) {
     guest.embedder = static_cast<AotOwner *>(this);
+    guest.reserved = aot_hooks::camera_query;
 }
 
 void NativeCPU::missing_native_code(uint32_t pc) {

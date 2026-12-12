@@ -36,6 +36,10 @@ struct GuestContext;
 
 using AotFn = void (*)(armrecomp::GuestContext *);
 
+// Optional ASP1 query for native camera overrides. The host supplies the
+// aspect as float bits without changing guest registers or the module ABI.
+void aot_set_camera_aspect(float (*callback)());
+
 // Load the modules named in SSD_AOT (once per process) and bind them to this guest memory.
 // sentinel is a guest address no code runs from: native code calling into the JIT returns there.
 void aot_init(MemState &mem, Address sentinel);
