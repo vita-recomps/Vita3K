@@ -15,6 +15,7 @@
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
+#include <renderer/game_aspect.h>
 #include <gxm/functions.h>
 #include <gxm/types.h>
 #include <renderer/commands.h>
@@ -59,6 +60,7 @@ COMMAND(handle_set_context) {
     RenderTarget *rt = helper.pop<RenderTarget *>();
     const SceGxmColorSurface *color_surface = helper.pop<SceGxmColorSurface *>();
     const SceGxmDepthStencilSurface *depth_stencil_surface = helper.pop<SceGxmDepthStencilSurface *>();
+    game_aspect::scene = helper.pop<float>();
 
     render_context->current_render_target = rt;
 

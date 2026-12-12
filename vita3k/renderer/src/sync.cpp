@@ -15,6 +15,7 @@
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
+#include <renderer/game_aspect.h>
 #include <chrono>
 #include <future>
 #include <renderer/commands.h>
@@ -95,6 +96,8 @@ COMMAND(new_frame) {
     TRACY_FUNC_COMMANDS(new_frame);
     DisplayFrameInfo *next_frame = helper.pop<DisplayFrameInfo *>();
     DisplayState *display = helper.pop<DisplayState *>();
+    renderer::Context *active_context = helper.pop<renderer::Context *>();
+    game_aspect::presented = helper.pop<float>();
 
     if (next_frame) {
         // set the predicted frame as the next one to render
@@ -106,7 +109,6 @@ COMMAND(new_frame) {
     }
 
     if (renderer.current_backend == Backend::Vulkan) {
-        renderer::Context *active_context = helper.pop<renderer::Context *>();
         if (active_context) {
             vulkan::new_frame(*reinterpret_cast<vulkan::VKContext *>(active_context));
         }

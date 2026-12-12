@@ -19,6 +19,7 @@
 // (game-frontend/profile.h). This file holds what is particular to the game: its settings, save
 // import and export, the add-on unlock, Ad Hoc Play, its engine settings and its frame rate.
 
+#include <renderer/game_aspect.h>
 #include "../../game-frontend/button_labels.h"
 #include "../../game-frontend/profile.h"
 #include "allies.h"
@@ -67,6 +68,9 @@
 #include <optional>
 #include <set>
 #include <string>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 namespace {
 
@@ -1095,10 +1099,19 @@ int main(int argc, char *argv[]) {
                     "                              (.gxt) in <in>, as PNGs in <out>; then quit\n";
 
     auto &hooks = profile.hooks;
+#ifdef _WIN32
+    bool expanded_gameplay = false;
+#endif
     hooks.install_addon = install_djonmarvel;
     hooks.parse_arg = [&](game_frontend::Context &, const std::vector<std::string> &args, size_t &i) {
         const std::string &arg = args[i];
         const bool has_value = i + 1 < args.size();
+#ifdef _WIN32
+        if (arg == "--expanded-gameplay") {
+            expanded_gameplay = true;
+            return true;
+        }
+#endif
         if (arg == "--import-save" && has_value)
             save.import_from = args[++i];
         else if (arg == "--export-save" && has_value)
@@ -1204,6 +1217,42 @@ int main(int argc, char *argv[]) {
         // Stale DLLs kept across an in-place update lack `graphics_pool` (56 -> 64 MB) and crash
         // in journal/Librom scenes at 960x544 (ss-delta #62).
         const auto eboot_features = aot_loaded_module_features("eboot");
+#ifdef _WIN32
+        if (expanded_gameplay) {
+            using Camera = float (*)();
+            const auto module = GetModuleHandleW(L"ssd_aot_eboot.dll");
+            auto slot = module ? reinterpret_cast<Camera *>(GetProcAddress(module, "ssd_quest_aspect_v1")) : nullptr;
+            if (slot && eboot_features && ss_delta::native_resolution::feature_list_has(*eboot_features, "quest_aspect")
+                && settings.filter != "FSR") {
+                renderer::game_aspect::is_ui = [](const uint8_t *hash, const uint8_t *quad) {
+                    // Quest sprite and text programs on the final color surface.
+                    constexpr uint8_t sprites[] = { 0xfd, 0x8e, 0x9c, 0x7b, 0x02, 0x5c, 0x88, 0x7b };
+                    constexpr uint8_t text[] = { 0xf1, 0x34, 0x03, 0x75, 0x4d, 0x1f, 0xe1, 0xc7 };
+                    if (!std::memcmp(hash, text, sizeof(text)))
+                        return true;
+                    if (std::memcmp(hash, sprites, sizeof(sprites)))
+                        return false;
+                    // Mind's Eye and fades use the sprite program too. Leave
+                    // a full-screen quad on the same viewport as the world.
+                    unsigned corners = 0;
+                    if (quad) {
+                        for (int i = 0; i < 4; ++i) {
+                            float xy[2];
+                            std::memcpy(xy, quad + i * 24, sizeof(xy));
+                            if ((xy[0] == 0.f || xy[0] == 960.f) && (xy[1] == 0.f || xy[1] == 544.f))
+                                corners |= 1u << ((xy[0] != 0.f) + 2 * (xy[1] != 0.f));
+                        }
+                    }
+                    return corners != 15;
+                };
+                renderer::game_aspect::enabled = true;
+                *slot = renderer::game_aspect::begin_camera;
+                LOG_INFO("Expanded gameplay enabled (experimental)");
+            } else {
+                LOG_WARN("Expanded gameplay requires the experimental Windows eboot and a non-FSR filter");
+            }
+        }
+#endif
         if (eboot_features) {
             const auto missing = ss_delta::native_resolution::missing_eboot_features(*eboot_features);
             if (!missing.empty()) {
