@@ -28,6 +28,7 @@ import android.content.pm.ServiceInfo;
 import android.os.Build;
 import android.os.IBinder;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import android.util.Log;
 
 import java.io.File;
@@ -47,6 +48,7 @@ public class BuildService extends Service {
     private static final String TAG = "BuildService";
     static final String EXTRA_ARGS = "args";
     static final String EXTRA_TITLE = "title";
+    static final String EXTRA_STEP = "step";
     private static final String CHANNEL = "setup";
     private static final int NOTIFICATION_RUNNING = 1, NOTIFICATION_DONE = 2;
 
@@ -57,6 +59,9 @@ public class BuildService extends Service {
         String error = null;
         boolean running = false;
         int exitCode = 0;
+        int progressDone = 0;
+        int progressTotal = 0;
+        long startedAtMs = 0;
         long generation = 0; // counts commands, so the screen knows a result is for the one it started
     }
     static final State state = new State();
@@ -92,15 +97,28 @@ public class BuildService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         String[] args = intent != null ? intent.getStringArrayExtra(EXTRA_ARGS) : null;
         String title = intent != null ? intent.getStringExtra(EXTRA_TITLE) : null;
-        if (args == null || worker != null) {
-            if (worker == null)
-                stopSelf();
-            return START_NOT_STICKY;
+        final int stepId = intent != null ? intent.getIntExtra(EXTRA_STEP, -1) : -1;
+        synchronized (state) {
+            if (args == null || state.running) {
+                if (!state.running)
+                    stopSelf();
+                return START_NOT_STICKY;
+            }
+            state.running = true;
+            state.error = null;
+            state.step = title != null ? title : "";
+            state.progressDone = 0;
+            state.progressTotal = 0;
+            state.startedAtMs = SystemClock.elapsedRealtime();
+            state.generation++;
         }
+        stepBase = title != null ? title : "";
+        SetupLanguage language = new SetupLanguage(this);
         NotificationManager notifications = getSystemService(NotificationManager.class);
-        notifications.createNotificationChannel(new NotificationChannel(CHANNEL, "Game setup", NotificationManager.IMPORTANCE_LOW));
+        notifications.createNotificationChannel(new NotificationChannel(CHANNEL,
+            language.text("setup", "Setup"), NotificationManager.IMPORTANCE_LOW));
         notifications.cancel(NOTIFICATION_DONE);
-        Notification running = notification(title != null ? title : "Setting up", "", true);
+        Notification running = notification(title != null ? title : language.text("setup", "Setup"), "", true);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
             startForeground(NOTIFICATION_RUNNING, running, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
         else
@@ -108,12 +126,6 @@ public class BuildService extends Service {
         wakeLock = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, getPackageName() + ":setup");
         wakeLock.acquire(3 * 60 * 60 * 1000L);
 
-        synchronized (state) {
-            state.running = true;
-            state.error = null;
-            state.step = title != null ? title : "";
-            state.generation++;
-        }
         worker = new Thread(() -> {
             int code;
             try {
@@ -125,17 +137,40 @@ public class BuildService extends Service {
                 code = BuildTools.run(BuildTools.python(this, command), line -> {
                     append(this, line);
                     if (line.startsWith("@ step ")) {
+                        String label = stepLabel(language, line.substring(7));
                         synchronized (state) {
-                            state.step = line.substring(7);
+                            state.step = label;
+                            state.progressDone = 0;
+                            state.progressTotal = 0;
                             stepBase = state.step;
                         }
-                        notifications.notify(NOTIFICATION_RUNNING, notification(line.substring(7), "", true));
+                        notifications.notify(NOTIFICATION_RUNNING, notification(label, "", true));
+                    } else if (line.startsWith("@ progress ")) {
+                        // structured progress (e.g. "@ progress 4000 33961 functions")
+                        String[] parts = line.substring(11).trim().split("\\s+", 3);
+                        if (parts.length >= 2) {
+                            try {
+                                int done = Integer.parseInt(parts[0]), total = Integer.parseInt(parts[1]);
+                                synchronized (state) {
+                                    state.progressDone = done;
+                                    state.progressTotal = total;
+                                    state.step = stepBase + " (" + done + "/" + total + ")";
+                                }
+                                Notification progress = new Notification.Builder(this, CHANNEL)
+                                    .setSmallIcon(android.R.drawable.stat_sys_download).setContentTitle(stepBase)
+                                    .setProgress(total, done, false).setOngoing(true).build();
+                                notifications.notify(NOTIFICATION_RUNNING, progress);
+                            } catch (NumberFormatException ignored) {
+                            }
+                        }
                     } else if (line.trim().matches("\\d+/\\d+")) {
                         // the compiler's progress (toolchain.py: files done / files)
                         String[] n = line.trim().split("/");
                         int done = Integer.parseInt(n[0]), total = Integer.parseInt(n[1]);
                         synchronized (state) {
-                            state.step = stepBase + ": " + done + " of " + total + " files";
+                            state.progressDone = done;
+                            state.progressTotal = total;
+                            state.step = stepBase + " (" + done + "/" + total + ")";
                         }
                         Notification progress = new Notification.Builder(this, CHANNEL)
                             .setSmallIcon(android.R.drawable.stat_sys_download).setContentTitle(stepBase)
@@ -157,15 +192,19 @@ public class BuildService extends Service {
                 code = -1;
             }
             final int exit = code;
+            if (exit == 0 && stepId >= 0)
+                BuildActivity.advanceStepFromService(this, stepId);
             synchronized (state) {
                 state.exitCode = exit;
                 if (exit != 0 && state.error == null)
-                    state.error = "the setup stopped (exit " + exit + "): see setup.log";
+                    state.error = language.text("setup_exit", "Setup stopped (exit {code}). See setup.log.", "code", exit);
                 state.running = false;
             }
+            worker = null;
             // a note for a player who left the app; the screen takes over when it is open
             if (!BuildActivity.visible) {
-                String text = exit == 0 ? "Done: open the game to go on" : "Stopped: open the game to see why";
+                String text = exit == 0 ? language.text("notification_done", "Step finished. Open the game to continue.")
+                    : language.text("notification_stopped", "Setup stopped. Open the game for details.");
                 notifications.notify(NOTIFICATION_DONE, notification(getString(getApplicationInfo().labelRes), text, false));
             }
             if (wakeLock.isHeld())
@@ -175,6 +214,19 @@ public class BuildService extends Service {
         }, "setup");
         worker.start();
         return START_NOT_STICKY;
+    }
+
+    private static String stepLabel(SetupLanguage language, String step) {
+        if (step.equals("Downloading the firmware from Sony"))
+            return language.text("download_firmware", step);
+        if (step.startsWith("Recompiling "))
+            return language.text("translate_code", "Translating the game’s code into C++") + ": "
+                + step.substring("Recompiling ".length());
+        if (step.startsWith("Compiling the native code"))
+            return language.text("compile_code", "Compiling the translated code");
+        if (step.equals("Putting the modules in place"))
+            return language.text("install_modules", step);
+        return step;
     }
 
     private Notification notification(String title, String text, boolean ongoing) {

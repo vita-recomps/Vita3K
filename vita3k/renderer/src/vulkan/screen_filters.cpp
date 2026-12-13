@@ -15,6 +15,7 @@
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
+#include <renderer/game_aspect.h>
 #include "renderer/vulkan/screen_filters.h"
 #include "renderer/vulkan/screen_renderer.h"
 
@@ -279,7 +280,13 @@ void SinglePassScreenFilter::render(bool is_pre_renderpass, vk::ImageView src_im
         const float window_aspect = static_cast<float>(screen.extent.width) / screen.extent.height;
         constexpr float vita_aspect = static_cast<float>(DEFAULT_RES_WIDTH) / DEFAULT_RES_HEIGHT;
         const bool fullscreen_hd_res_pixel_perfect_en = screen.state.fullscreen_hd_res_pixel_perfect && screen.state.fullscreen && !(screen.extent.width % DEFAULT_RES_WIDTH) && !(screen.extent.height % (DEFAULT_RES_HEIGHT - 4));
-        if (screen.state.stretch_the_display_area && !fullscreen_hd_res_pixel_perfect_en) {
+        const float aspect = game_aspect::presented.load();
+        if (aspect > 0.f) {
+            vk_viewport.width = std::min<float>(screen.extent.width, screen.extent.height * aspect);
+            vk_viewport.height = std::min<float>(screen.extent.height, screen.extent.width / aspect);
+            vk_viewport.x = (screen.extent.width - vk_viewport.width) * 0.5f;
+            vk_viewport.y = (screen.extent.height - vk_viewport.height) * 0.5f;
+        } else if (screen.state.stretch_the_display_area && !fullscreen_hd_res_pixel_perfect_en) {
             // Match the aspect ratio to the screen size.
             vk_viewport.width = static_cast<float>(screen.extent.width);
             vk_viewport.height = static_cast<float>(screen.extent.height);
@@ -357,6 +364,22 @@ std::string_view FXAAScreenFilter::get_fragment_name() {
 }
 
 vk::Sampler FXAAScreenFilter::create_sampler() {
+    vk::SamplerCreateInfo sampler_info{
+        .magFilter = vk::Filter::eLinear,
+        .minFilter = vk::Filter::eLinear,
+        .addressModeU = vk::SamplerAddressMode::eClampToEdge,
+        .addressModeV = vk::SamplerAddressMode::eClampToEdge,
+        .addressModeW = vk::SamplerAddressMode::eClampToEdge,
+    };
+    return screen.state.device.createSampler(sampler_info);
+}
+
+std::string_view CASScreenFilter::get_fragment_name() {
+    return "render_main_cas.frag.spv";
+}
+
+vk::Sampler CASScreenFilter::create_sampler() {
+    // linear magnification so the sharpener works on the upscaled picture
     vk::SamplerCreateInfo sampler_info{
         .magFilter = vk::Filter::eLinear,
         .minFilter = vk::Filter::eLinear,

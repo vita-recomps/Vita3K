@@ -481,12 +481,17 @@ if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux" OR APPLE OR ANDROID)
 		game-frontend/frontend.cpp game-frontend/profile.h game-frontend/settings.cpp game-frontend/settings.h
 		game-frontend/input.cpp game-frontend/input.h
 		game-frontend/settings_menu.cpp game-frontend/settings_menu.h
+		game-frontend/menu_i18n.cpp game-frontend/menu_i18n.h
 		game-frontend/button_labels.cpp game-frontend/button_labels.h
 		game-frontend/repatch.cpp game-frontend/repatch.h
 		game-frontend/packaged_mods.cpp game-frontend/packaged_mods.h
+		game-frontend/native_build_check.cpp game-frontend/native_build_check.h
 		game-frontend/importer.cpp game-frontend/importer_apple.cpp game-frontend/importer.h
 		interface.cpp interface.h)
 	target_link_libraries(game-frontend PUBLIC app audio compat config ctrl dialog display ime lang gdbstub gxm io miniz modules motion ngs overlay packages patch renderer sdl-frontend shader touch util psvpfsparser pugixml::pugixml yaml-cpp SDL3::SDL3)
+	if(MSVC)
+		target_compile_options(game-frontend PUBLIC /utf-8)
+	endif()
 	if(WIN32)
 		target_link_libraries(game-frontend PUBLIC Version)
 	endif()
@@ -583,12 +588,16 @@ if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux" OR APPLE OR ANDROID)
 	endfunction()
 
 	# Soul Sacrifice Delta (PCSA00152)
-	add_game(ss-delta games/ss-delta/main.cpp games/ss-delta/saves.cpp games/ss-delta/saves.h
+	add_game(ss-delta games/ss-delta/main.cpp games/ss-delta/frame_pacing.h
+		games/ss-delta/djonmarvel.cpp games/ss-delta/djonmarvel.h games/ss-delta/djonmarvel_members.inc
+		games/ss-delta/menu_translations.cpp games/ss-delta/menu_translations.h
+		games/ss-delta/saves.cpp games/ss-delta/saves.h
 		games/ss-delta/dlc.cpp games/ss-delta/dlc.h games/ss-delta/allies.cpp games/ss-delta/allies.h
 		games/ss-delta/button_atlases.inc
 		games/ss-delta/ss-delta.ico games/ss-delta/ss-delta.rc)
 	# Shinobido 2: Revenge of Zen (PCSE00015)
 	add_game(shinobido2 games/shinobido2/main.cpp games/shinobido2/saves.cpp games/shinobido2/saves.h
+		games/shinobido2/menu_translations.cpp games/shinobido2/menu_translations.h
 		games/shinobido2/shinobido2.ico games/shinobido2/shinobido2.rc)
 	# Killzone Mercenary (PCSF00403)
 	add_game(vekta-mercenary games/vekta-mercenary/main.cpp)

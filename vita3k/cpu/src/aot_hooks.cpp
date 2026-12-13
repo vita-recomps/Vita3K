@@ -22,7 +22,12 @@
 #include <cpu/impl/aot_owner.h>
 #include <util/log.h>
 
+#include <atomic>
+#include <bit>
+
 namespace {
+
+std::atomic<float (*)()> camera_aspect{ nullptr };
 
 AotOwner &aot_owner(armrecomp::GuestContext *ctx) {
     return *static_cast<AotOwner *>(ctx->embedder);
@@ -30,7 +35,17 @@ AotOwner &aot_owner(armrecomp::GuestContext *ctx) {
 
 } // namespace
 
+void aot_set_camera_aspect(float (*callback)()) {
+    camera_aspect.store(callback);
+}
+
 namespace aot_hooks {
+
+uint32_t context_word() {
+    // ASP1 is an exact signature whose low bit also means Cross in Nova.
+    // Only the camera profile registers a query. Other profiles use session flags.
+    return camera_aspect.load(std::memory_order_relaxed) ? camera_query : aot_host_flags();
+}
 
 void call_indirect(armrecomp::GuestContext *ctx, uint32_t addr) {
     if (const AotFn fn = aot_lookup(addr)) {
@@ -48,6 +63,13 @@ void call_indirect(armrecomp::GuestContext *ctx, uint32_t addr) {
 }
 
 void call_import(armrecomp::GuestContext *ctx, uint32_t stub_addr) {
+    // A synthetic stub outside the guest module range. The override restores
+    // the capability after consuming the reply. Never dispatch it as guest code.
+    if (stub_addr == 0xfffffff0u && ctx->reserved == camera_query) {
+        const auto query = camera_aspect.load();
+        ctx->reserved = std::bit_cast<uint32_t>(query ? query() : 0.f);
+        return;
+    }
     aot_owner(ctx).aot_call_import(stub_addr);
 }
 

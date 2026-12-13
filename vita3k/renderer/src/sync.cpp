@@ -15,7 +15,9 @@
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
+#include <renderer/game_aspect.h>
 #include <chrono>
+#include <cstdlib>
 #include <future>
 #include <renderer/commands.h>
 #include <renderer/frame_stats.h>
@@ -31,6 +33,7 @@
 #include <renderer/vulkan/types.h>
 
 #include <renderer/functions.h>
+#include <util/log.h>
 #include <util/tracy.h>
 
 namespace renderer {
@@ -95,6 +98,19 @@ COMMAND(new_frame) {
     TRACY_FUNC_COMMANDS(new_frame);
     DisplayFrameInfo *next_frame = helper.pop<DisplayFrameInfo *>();
     DisplayState *display = helper.pop<DisplayState *>();
+    renderer::Context *active_context = helper.pop<renderer::Context *>();
+    const float camera_aspect = helper.pop<float>();
+    float presented = camera_aspect;
+    if (game_aspect::framing == game_aspect::Framing::Fitted)
+        presented = 0.f;
+    else if (game_aspect::framing == game_aspect::Framing::Expanded && !camera_aspect)
+        presented = game_aspect::drawable.load();
+    static const bool trace_aspect = std::getenv("VITA3K_TRACE_ASPECT") != nullptr;
+    if (trace_aspect && presented != game_aspect::presented.load())
+        LOG_INFO("Presentation aspect changed to {} (camera {})", presented, camera_aspect);
+    game_aspect::presented = presented;
+    game_aspect::loading_before_camera = !camera_aspect && game_aspect::framing == game_aspect::Framing::Expanded;
+    game_aspect::framing = game_aspect::Framing::Camera;
 
     if (next_frame) {
         // set the predicted frame as the next one to render
@@ -106,7 +122,6 @@ COMMAND(new_frame) {
     }
 
     if (renderer.current_backend == Backend::Vulkan) {
-        renderer::Context *active_context = helper.pop<renderer::Context *>();
         if (active_context) {
             vulkan::new_frame(*reinterpret_cast<vulkan::VKContext *>(active_context));
         }

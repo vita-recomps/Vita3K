@@ -20,6 +20,7 @@
 #define __ANDROID_UNAVAILABLE_SYMBOLS_ARE_WEAK__
 #endif
 
+#include <renderer/game_aspect.h>
 #include <renderer/functions.h>
 #include <renderer/types.h>
 #include <renderer/vulkan/functions.h>
@@ -1069,7 +1070,11 @@ void VKState::late_init(const Config &cfg, const std::string_view game_id, MemSt
 
     pipeline_cache.init(support_rasterized_order_access);
 
-    texture_cache.init(true, texture_folder(), game_id);
+    texture_cache.init(true, texture_folder(), texture_game_id(game_id));
+}
+
+void VKState::wait_for_gpu_idle() {
+    device.waitIdle();
 }
 
 void VKState::cleanup() {
@@ -1078,7 +1083,7 @@ void VKState::cleanup() {
         descriptor.descriptors_idx = 0;
     };
 
-    device.waitIdle();
+    wait_for_gpu_idle();
 
     request_queue.abort();
 
@@ -1229,6 +1234,10 @@ void VKState::render_frame(DisplayState &display, const GxmState &gxm, MemState 
     {
         const float fb_w = static_cast<float>(screen_renderer.extent.width);
         const float fb_h = static_cast<float>(screen_renderer.extent.height);
+        if (game_aspect::enabled) {
+            const float aspect = fb_h > 0.f ? fb_w / fb_h : 0.f;
+            game_aspect::drawable = aspect >= 1.3f && aspect <= 3.6f ? aspect : 0.f;
+        }
         display.viewport_drawable_w = static_cast<int>(fb_w);
         display.viewport_drawable_h = static_cast<int>(fb_h);
         if (fb_h > 0.0f) {
@@ -1406,13 +1415,18 @@ uint32_t VKState::get_features_mask() {
 }
 
 int VKState::get_supported_filters() {
-    int filters = static_cast<int>(Filter::NEAREST) | static_cast<int>(Filter::BILINEAR) | static_cast<int>(Filter::BICUBIC) | static_cast<int>(Filter::FXAA);
+    int filters = static_cast<int>(Filter::NEAREST) | static_cast<int>(Filter::BILINEAR) | static_cast<int>(Filter::BICUBIC) | static_cast<int>(Filter::FXAA) | static_cast<int>(Filter::CAS);
     if (support_fsr)
         filters |= static_cast<int>(Filter::FSR);
     return filters;
 }
 
 void VKState::set_screen_filter(const std::string_view &filter) {
+    if (filter == "FSR" && game_aspect::enabled) {
+        LOG_WARN("Dynamic camera aspect requires a single-pass filter. Using Bilinear.");
+        set_screen_filter("Bilinear");
+        return;
+    }
     if (filter == "FSR" && !support_fsr) {
         LOG_WARN("Trying to enable FSR but the GPU does not support it");
         renderer::send_single_command(*this, nullptr, renderer::CommandOpcode::SetScreenFilter, false, new std::string());

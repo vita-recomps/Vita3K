@@ -24,7 +24,9 @@
 #include <mem/util.h>
 
 #include <cstdint>
+#include <optional>
 #include <string>
+#include <string_view>
 
 struct MemState;
 
@@ -33,6 +35,10 @@ struct GuestContext;
 }
 
 using AotFn = void (*)(armrecomp::GuestContext *);
+
+// Optional ASP1 query for native camera overrides. The host supplies the
+// aspect as float bits without changing guest registers or the module ABI.
+void aot_set_camera_aspect(float (*callback)());
 
 // Load the modules named in SSD_AOT (once per process) and bind them to this guest memory.
 // sentinel is a guest address no code runs from: native code calling into the JIT returns there.
@@ -54,6 +60,12 @@ std::string aot_load_failures();
 // memory, and was generated with an override feature of the game project (aot_abi.h
 // ARMRECOMP_AOT_FEATURES; ss-delta docs/decisions.md D30). False until a native lookup verifies it.
 bool aot_module_has_feature(const std::string &module_stem, const std::string &feature);
+// Whether a space-separated ARMRECOMP_AOT_FEATURES string contains `feature`.
+bool aot_feature_list_has(std::string_view features, std::string_view feature);
+// Features exported by a loaded module (by stem, e.g. "eboot") via ARMRECOMP_AOT_FEATURES,
+// available as soon as SSD_AOT is set (before aot_init and before guest verification).
+// Returns std::nullopt if no module with that stem is loaded, or "" if the module lacks the export.
+std::optional<std::string> aot_loaded_module_features(const std::string &module_stem);
 
 // Session options for native overrides, passed in GuestContext::reserved (zero for old hosts).
 inline constexpr uint32_t AOT_HOST_CONFIRM_CROSS = 1u << 0;

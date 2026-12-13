@@ -42,6 +42,9 @@ struct Hooks {
     std::function<void(const std::string &app_path)> on_launch;
     // The app's main module is loaded and its guest threads have yet to start
     std::function<void()> before_app_start;
+    // The renderer was created, its late initialisation (the texture cache) not done yet, nothing
+    // drawn: for renderer settings that must hold from the first draw. On every launch
+    std::function<void()> on_renderer;
     // The gamepad's guide button was pressed
     std::function<void()> on_guide_button;
     // The text or state of the active IME changed

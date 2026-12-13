@@ -36,9 +36,12 @@
 #include <unistd.h>
 #endif
 
+#include <atomic>
 #include <cassert>
+#include <cerrno>
 #include <chrono>
 #include <cstdlib>
+#include <cstring>
 #include <iostream>
 #include <iterator>
 #include <string>
@@ -324,6 +327,48 @@ static fs::path apply_read_override(const IOState &io, const fs::path &host_path
     return it == io.read_overrides.end() ? host_path : it->second;
 }
 
+// Replace a read-only or foreign-owned file inside a writable directory with an app-owned writable
+// copy (for example, save files copied into Android's external app storage over MTP/ADB/file manager
+// that lack group write permission while their parent directory is writable by the app).
+static bool replace_with_writable_copy(const fs::path &system_path) {
+    boost::system::error_code ec;
+    if (!fs::is_regular_file(system_path, ec) || ec)
+        return false;
+    static std::atomic<uint64_t> seq{ 0 };
+    const fs::path temp_path = system_path.parent_path()
+        / (system_path.filename().string() + ".vita3k_tmp." + std::to_string(seq.fetch_add(1, std::memory_order_relaxed)));
+    fs::remove(temp_path, ec);
+    ec.clear();
+    {
+        fs::ifstream in(system_path, std::ios::binary);
+        fs::ofstream out(temp_path, std::ios::binary | std::ios::trunc);
+        if (!in || !out) {
+            out.close();
+            fs::remove(temp_path, ec);
+            return false;
+        }
+        if (in.peek() != std::ifstream::traits_type::eof())
+            out << in.rdbuf();
+        out.flush();
+        if (!out) {
+            out.close();
+            fs::remove(temp_path, ec);
+            return false;
+        }
+    }
+#ifdef _WIN32
+    fs::permissions(system_path, fs::perms::add_perms | fs::perms::owner_write, ec);
+    ec.clear();
+#endif
+    fs::rename(temp_path, system_path, ec);
+    if (ec) {
+        boost::system::error_code rm_ec;
+        fs::remove(temp_path, rm_ec);
+        return false;
+    }
+    return true;
+}
+
 SceUID open_file(IOState &io, const char *path, const int flags, const fs::path &vita_fs_path, const char *export_name) {
     auto device = device::get_device(path);
     auto device_for_icase = device;
@@ -393,14 +438,27 @@ SceUID open_file(IOState &io, const char *path, const int flags, const fs::path 
     }
 
     const auto normalized_path = device::construct_normalized_path(device, translated_path);
-    if (!(flags & (SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC | SCE_O_APPEND))) {
+    const bool wants_write = (flags & (SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC | SCE_O_APPEND)) != 0;
+    if (!wants_write) {
         const auto read_path = apply_read_override(io, system_path);
         if (read_path != system_path)
             LOG_INFO("{}: {} is read from {}", export_name, path, read_path);
         system_path = read_path;
     }
 
+    errno = 0;
     FileStats f{ path, normalized_path, system_path, flags };
+    int open_errno = errno;
+    if (!f.get_file_pointer() && wants_write && open_errno == EACCES && replace_with_writable_copy(system_path)) {
+        LOG_INFO("{}: Replaced read-only file {} with a writable copy", export_name, system_path);
+        errno = 0;
+        f = FileStats{ path, normalized_path, system_path, flags };
+        open_errno = errno;
+    }
+    if (!f.get_file_pointer()) {
+        LOG_ERROR("{}: Failed to open file {} ({}): {}", export_name, system_path, path, std::strerror(open_errno));
+        return IO_ERROR(open_errno == EACCES ? SCE_ERROR_ERRNO_EACCES : SCE_ERROR_ERRNO_ENOENT);
+    }
     const auto fd = io.next_fd++;
     io.std_files.emplace(fd, f);
 

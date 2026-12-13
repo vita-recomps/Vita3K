@@ -19,9 +19,11 @@
 // Code heavily referenced/taken from https://github.com/RPCS3/rpcs3/tree/master/rpcs3/Emu/RSX/Overlays
 
 #include <renderer/vulkan/overlay_renderer.h>
+#include <renderer/game_aspect.h>
 #include <renderer/vulkan/state.h>
 
 #include <overlay/font.h>
+#include <overlay/perf_overlay.h>
 #include <util/log.h>
 
 #include <algorithm>
@@ -127,7 +129,10 @@ bool OverlayRenderer::init(VKState &state) {
         cmd.copyBufferToImage(staging.buffer, m_dummy_texture.image, vk::ImageLayout::eTransferDstOptimal, region);
         m_dummy_texture.transition_to(cmd, vkutil::ImageLayout::SampledImage);
 
-        vkutil::end_single_time_command(device, state.general_queue, state.general_command_pool, cmd);
+        {
+            std::lock_guard<std::mutex> lock(state.queue_mutex);
+            vkutil::end_single_time_command(device, state.general_queue, state.general_command_pool, cmd);
+        }
         staging.destroy();
     }
 
@@ -207,7 +212,10 @@ bool OverlayRenderer::init(VKState &state) {
             vkutil::ImageLayout::TransferDst, vkutil::ImageLayout::SampledImage, range);
         m_dummy_texture_array.layout = vkutil::ImageLayout::SampledImage;
 
-        vkutil::end_single_time_command(device, state.general_queue, state.general_command_pool, cmd);
+        {
+            std::lock_guard<std::mutex> lock(state.queue_mutex);
+            vkutil::end_single_time_command(device, state.general_queue, state.general_command_pool, cmd);
+        }
         staging.destroy();
     }
 
@@ -234,6 +242,7 @@ void OverlayRenderer::ensure_frame_resources(uint32_t frame_count) {
     m_desc_pools.resize(frame_count);
     m_vertex_buffers.resize(frame_count);
     m_staging_garbage.resize(frame_count);
+    m_image_garbage.resize(frame_count);
 
     for (size_t index = previous_size; index < frame_count; ++index) {
         m_desc_pools[index] = device.createDescriptorPool(pool_info);
@@ -432,6 +441,13 @@ void OverlayRenderer::destroy() {
     }
     m_staging_garbage.clear();
 
+    for (auto &garbage : m_image_garbage) {
+        for (auto &img : garbage)
+            img.destroy();
+        garbage.clear();
+    }
+    m_image_garbage.clear();
+
     for (auto &img : m_icon_images)
         img.destroy();
     m_icon_images.clear();
@@ -467,7 +483,9 @@ vk::ImageView OverlayRenderer::upload_font(vk::CommandBuffer cmd, const overlay:
 
     vk::Device device = m_state->device;
 
-    entry.image.destroy();
+    if (entry.image.image)
+        m_image_garbage[m_active_frame_slot].push_back(std::move(entry.image));
+    entry.image = vkutil::Image{};
 
     vk::ImageCreateInfo image_info{
         .imageType = vk::ImageType::e2D,
@@ -965,6 +983,11 @@ void OverlayRenderer::prepare(vk::CommandBuffer cmd_buffer,
         buf.destroy();
     garbage.clear();
 
+    auto &img_garbage = m_image_garbage[m_active_frame_slot];
+    for (auto &img : img_garbage)
+        img.destroy();
+    img_garbage.clear();
+
     m_state->device.resetDescriptorPool(m_desc_pools[m_active_frame_slot]);
 
     m_vertex_buffer_offset = 0;
@@ -1039,18 +1062,34 @@ void OverlayRenderer::render(vk::CommandBuffer cmd_buffer,
         .minDepth = 0.0f,
         .maxDepth = 1.0f,
     };
-    cmd_buffer.setViewport(0, vk_viewport);
-
     vk::Rect2D scissor{
         .offset = { static_cast<int32_t>(viewport_x), static_cast<int32_t>(viewport_y) },
         .extent = { static_cast<uint32_t>(viewport_w), static_cast<uint32_t>(viewport_h) },
     };
-    cmd_buffer.setScissor(0, scissor);
-
+    const float aspect = game_aspect::presented.load();
+    bool first = true, last_counter = false;
     for (auto &prepared : m_prepared_views) {
+        // The performance counter belongs to the window. Keep dialogs and
+        // settings on the fitted viewport used for their input coordinates.
+        const bool counter = aspect > 16.f / 9.f && game_aspect::counter_inset
+            && prepared.view->type_index == overlay::get_overlay_type_id<overlay::perf_overlay>();
+        const float x = counter ? 0.f : viewport_x;
+        const float inset = counter ? viewport_h * game_aspect::counter_inset(aspect) : 0.f;
+        const float y = viewport_y + inset;
+        if (first || counter != last_counter) {
+            first = false;
+            last_counter = counter;
+            vk_viewport.y = y;
+            scissor.offset.y = static_cast<int32_t>(y);
+            scissor.extent.height = static_cast<uint32_t>(viewport_h - inset);
+            vk_viewport.x = x;
+            scissor.offset.x = static_cast<int32_t>(x);
+            cmd_buffer.setViewport(0, vk_viewport);
+            cmd_buffer.setScissor(0, scissor);
+        }
         for (const auto &draw_cmd : prepared.compiled.draw_commands) {
             draw_command(cmd_buffer, draw_cmd,
-                viewport_w, viewport_h, viewport_x, viewport_y);
+                viewport_w, viewport_h, x, y);
         }
 
         const auto timestamp_us = std::chrono::duration_cast<std::chrono::microseconds>(

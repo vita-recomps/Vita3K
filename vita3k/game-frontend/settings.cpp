@@ -17,6 +17,7 @@
 
 #include "settings.h"
 #include "input.h"
+#include "menu_i18n.h"
 
 #include <util/fs.h>
 #include <util/string_utils.h>
@@ -89,12 +90,16 @@ std::optional<std::string> check(const SettingSpec &spec, const std::string &tex
         return std::nullopt;
     }
     case Kind::Choice: {
+        const auto lower = string_utils::tolower(text);
         const auto it = std::find_if(spec.choices.begin(), spec.choices.end(), [&](const std::string &c) {
-            return string_utils::tolower(c) == string_utils::tolower(text);
+            return string_utils::tolower(c) == lower;
         });
-        if (it == spec.choices.end())
-            return std::nullopt;
-        return *it;
+        if (it != spec.choices.end())
+            return *it;
+        const auto alias = spec.choice_aliases.find(lower);
+        if (alias != spec.choice_aliases.end())
+            return alias->second;
+        return std::nullopt;
     }
     case Kind::Path:
     case Kind::Text:
@@ -369,6 +374,8 @@ Settings load_settings(const fs::path &dir, const std::string &id, const IniLayo
         out.filter = values.get("display.filter");
     if (declared("display.fps_counter"))
         out.fps_counter = values.get("display.fps_counter");
+    if (declared("display.custom_textures"))
+        out.custom_textures = values.get_bool("display.custom_textures");
     if (declared("audio.volume"))
         out.volume = values.get_int("audio.volume");
     if (declared("recompiled.enabled"))
@@ -400,6 +407,8 @@ Settings load_settings(const fs::path &dir, const std::string &id, const IniLayo
         out.gpu = values.get_int("debug.gpu");
     if (declared("debug.hitch_log_ms"))
         out.hitch_log_ms = values.get_int("debug.hitch_log_ms");
+    if (declared("debug.export_textures"))
+        out.export_textures = values.get("debug.export_textures");
     if (declared("debug.gpu_driver"))
         out.gpu_driver = values.get("debug.gpu_driver");
     out.keyboard = values.section("keyboard");
@@ -510,8 +519,8 @@ SettingSpec filter() {
 #else
     const char *const target = "the window";
 #endif
-    SettingSpec s{ "filter", Kind::Choice, "Bilinear", 0, 0, { "Bilinear", "Nearest", "Bicubic", "FXAA", "FSR" },
-        fmt::format("How the picture is scaled to {}: Bilinear, Nearest, Bicubic, FXAA, FSR.", target) };
+    SettingSpec s{ "filter", Kind::Choice, "Bilinear", 0, 0, { "Bilinear", "Nearest", "Bicubic", "FXAA", "CAS", "FSR" },
+        fmt::format("How the picture is scaled to {}: Bilinear, Nearest, Bicubic, FXAA, CAS, FSR.", target) };
     s.live = true;
     return s;
 }
@@ -535,6 +544,17 @@ SettingSpec mipmaps(bool on_by_default) {
     return s;
 }
 
+SettingSpec custom_textures() {
+    SettingSpec s{ "custom_textures", Kind::Bool, "false", 0, 0, {},
+        "Draw replacement textures from textures/import/<title ID>/ (in this folder, shared by all\n"
+        "players) in place of the game's of the same hash: DDS (BC1-BC7, any size, its own mips) or\n"
+        "PNG, named <hash>.dds or .png as [debug] export_textures writes them. A DDS in an _SRGB format\n"
+        "is read as gamma corrected, whatever the game's texture says. F9 reads the folder again.\n"
+        "Off: the game's textures (and cheaper hashing). Read when the game starts." };
+    s.title = "Custom textures";
+    return s;
+}
+
 SettingSpec repatch() {
     SettingSpec s{ "repatch", Kind::Bool, "true", 0, 0, {},
         "Mods: read the files in the Vita file system's ux0/rePatch/<title ID>/ in place of the game's own,\n"
@@ -542,6 +562,23 @@ SettingSpec repatch() {
         "--install-content <its folder or .zip>; the game's own files stay as they are. false: the game as\n"
         "installed. Read when the game starts." };
     s.title = "Mods (rePatch)";
+    return s;
+}
+
+SettingSpec menu_language() {
+    std::vector<std::string> choices{ "auto" };
+    std::vector<std::string> labels{ "Auto" };
+    const auto &langs = menu_languages();
+    const auto &native = menu_language_native_labels();
+    choices.insert(choices.end(), langs.begin(), langs.end());
+    labels.insert(labels.end(), native.begin(), native.end());
+    SettingSpec s{ "menu_language", Kind::Choice, "auto", 0, 0, std::move(choices),
+        "Language of this settings menu: auto (uses the Game Language setting if supported by the menu, otherwise English),\n"
+        "english, french, spanish, german, italian, portuguese, chinese_t, chinese_s, korean, russian, japanese.\n"
+        "Takes effect immediately." };
+    s.live = true;
+    s.title = "Menu language";
+    s.choice_labels = std::move(labels);
     return s;
 }
 
@@ -589,6 +626,11 @@ IniSection debug(const std::string &id) {
             { "gpu", Kind::Int, "0", 0, 16, {},
                 fmt::format("The graphics card: 0 picks one (a dedicated card first); N, the Nth of the\n"
                             "\"Vulkan devices\" {}/vita3k.log lists (for a laptop that starts on the wrong one).", id) },
+            { "export_textures", Kind::Choice, "off", 0, 0, { "off", "png", "dds" },
+                fmt::format("Write each texture the game draws to {}/textures/export/<title ID>/, named by its hash, to\n"
+                            "make [display] custom_textures from: png (to edit) or dds (the game's compression and\n"
+                            "mips). Player 1 only. It slows the first sight of each texture. Read when the game starts.",
+                    id) },
             { "hitch_log_ms", Kind::Int, "100", 0, 1000, {},
                 fmt::format("A game frame slower than this many milliseconds gets a \"Hitch\" line in {}/vita3k.log,\n"
                             "with the shaders built meanwhile (for a stutter report). 0: off.", id) },
@@ -596,7 +638,8 @@ IniSection debug(const std::string &id) {
             { "gpu_driver", Kind::Text, "auto", 0, 0, {},
                 "The Vulkan driver: auto (the driver package installed last from drivers/, such as the Turnip\n"
                 "the game offers to download on Adreno GPUs; else the system's), system, or the name of a\n"
-                "package (<name> for drivers/<name>.adpkg.zip). One that fails to load falls back to the system's." },
+                "package (<name> for drivers/<name>.adpkg.zip). One that fails to load or crashes on startup\n"
+                "falls back to the device's own driver." },
 #endif
         } };
     for (auto &spec : s.settings) {

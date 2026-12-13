@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- utakata's throwing star, the mark tools/make-icon.py draws, within the adaptive icon's 66dp
+     safe area: the hub with its hole punched out (evenOdd, so themed icons keep it), then the four
+     blades of the X. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillType="evenOdd"
+        android:fillColor="#B21C24"
+        android:pathData="M41.20,54.00 A12.80,12.80 0 1 0 66.80,54.00 A12.80,12.80 0 1 0 41.20,54.00 Z M50.00,54.00 A4.00,4.00 0 1 0 58.00,54.00 A4.00,4.00 0 1 0 50.00,54.00 Z" />
+    <path
+        android:fillColor="#B21C24"
+        android:pathData="M53.78,41.20 Q65.25,38.92 76.63,31.37 Q69.08,42.75 66.80,54.22 Z M66.80,53.78 Q69.08,65.25 76.63,76.63 Q65.25,69.08 53.78,66.80 Z M54.22,66.80 Q42.75,69.08 31.37,76.63 Q38.92,65.25 41.20,53.78 Z M41.20,54.22 Q38.92,42.75 31.37,31.37 Q42.75,38.92 54.22,41.20 Z" />
+</vector>

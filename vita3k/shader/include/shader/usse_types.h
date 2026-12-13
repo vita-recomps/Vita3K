@@ -317,6 +317,7 @@ struct Operand {
     DataType type = DataType::F32;
 
     int index{ 0 };
+    uint8_t index_scale{ 2 };
 
     bool is_same(const Operand &op, const Imm4 mask) {
         return (op.bank == bank) && (is_identical(swizzle, op.swizzle, mask)) && (num == op.num);

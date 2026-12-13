@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The dark ground of tools/make-icon.py's icon, with a slight lift at the centre like ss-delta's. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <gradient
+        android:type="radial"
+        android:gradientRadius="54dp"
+        android:startColor="#2A1B1E"
+        android:endColor="#141012" />
+</shape>

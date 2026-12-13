@@ -17,6 +17,7 @@
 
 #include <cpu/impl/native_cpu.h>
 
+#include <cpu/impl/aot_hooks.h>
 #include <cpu/state.h>
 #include <mem/ptr.h>
 #include <util/log.h>
@@ -47,7 +48,7 @@ void NativeCPU::missing_native_code(uint32_t pc) {
 // -1 when guest code has no native code
 int NativeCPU::run() {
     halted = false;
-    guest.reserved = aot_host_flags();
+    guest.reserved = aot_hooks::context_word();
     parent->svc_called = false;
     const uint32_t halt = aot_halt();
     try {

@@ -15,6 +15,7 @@
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
+#include <renderer/game_aspect.h>
 #include <renderer/vulkan/functions.h>
 
 #include <gxm/functions.h>
@@ -846,6 +847,38 @@ void draw(VKContext &context, SceGxmPrimitiveType type, SceGxmIndexFormat format
         context.render_cmd.bindIndexBuffer(context.index_stream_ring_buffer.handle(), context.index_stream_ring_buffer.data_offset, index_type);
     }
 
+    // The stream pointers are consumed by bind_vertex_streams. Give the
+    // frontend a bounded view of the indexed batch while still valid.
+    const float aspect = game_aspect::scene;
+    bool fit_ui = false;
+    float anchor_x = 0.5f, anchor_y = 0.5f;
+    const bool effect_candidate = game_aspect::screen_framing && max_index == 3 && (count == 4 || count == 6);
+    if (game_aspect::framing == game_aspect::Framing::Camera && game_aspect::is_ui && (aspect > 0.f || effect_candidate)) {
+        const auto &program = *context.record.vertex_program.get(mem);
+        const auto stream = context.record.vertex_streams[0].data;
+        const uint32_t stride = program.streams.empty() ? 0 : program.streams[0].stride;
+        const uint8_t *data = nullptr;
+        const uint32_t vertices = max_index + 1;
+        // A quad may be a strip or two indexed triangles. Glyph batches
+        // also use a second pass with one index per vertex.
+        if (stream && max_index < 16384 && (stride == 24 || stride == 32)
+            && vertices % 4 == 0 && (count == vertices || count == vertices * 3 / 2)) {
+            const uint32_t bytes = vertices * stride;
+            if (stream.address() <= UINT32_MAX - bytes && is_valid_addr_range(mem, stream.address(), stream.address() + bytes))
+                data = stream.get(mem);
+        }
+        const auto *hash = program.renderer_data->hash.data();
+        if (effect_candidate && data)
+            game_aspect::framing = game_aspect::screen_framing(hash, data, stride);
+        // A camera may initialize midway through the burst. Its first
+        // draws precede the rotating sprites that identify this frame.
+        // Keep those layers together without carrying over presentation.
+        if (aspect > 0.f && !game_aspect::loading_before_camera && game_aspect::framing == game_aspect::Framing::Camera)
+            fit_ui = game_aspect::is_ui(hash, stride == 24 ? data : nullptr, vertices);
+        if (fit_ui && data && game_aspect::hud_anchor)
+            game_aspect::hud_anchor(data, vertices, stride, aspect, anchor_x, anchor_y);
+    }
+
     // bind the vertex streams
     bind_vertex_streams(context, mem, instance_count, max_index);
 
@@ -993,6 +1026,25 @@ void draw(VKContext &context, SceGxmPrimitiveType type, SceGxmIndexFormat format
             }
         }
     }
+    if (fit_ui) {
+        constexpr float base = 960.f / 544.f;
+        const float sx = std::min(1.f, base / aspect);
+        const float sy = std::min(1.f, aspect / base);
+        const float dx = context.render_target->width * (1.f - sx) * anchor_x;
+        const float dy = context.render_target->height * (1.f - sy) * anchor_y;
+        auto viewport = context.viewport;
+        viewport.x = dx + viewport.x * sx;
+        viewport.y = dy + viewport.y * sy;
+        viewport.width *= sx;
+        viewport.height *= sy;
+        auto clip = context.scissor;
+        clip.offset.x = static_cast<int32_t>(dx + clip.offset.x * sx);
+        clip.offset.y = static_cast<int32_t>(dy + clip.offset.y * sy);
+        clip.extent.width = static_cast<uint32_t>(std::ceil(clip.extent.width * sx));
+        clip.extent.height = static_cast<uint32_t>(std::ceil(clip.extent.height * sy));
+        context.render_cmd.setViewport(0, viewport);
+        context.render_cmd.setScissor(0, clip);
+    }
     if (split_draw) {
         const uint32_t part = part_indices;
         for (uint32_t first = 0; first < count; first += part) {
@@ -1002,6 +1054,10 @@ void draw(VKContext &context, SceGxmPrimitiveType type, SceGxmIndexFormat format
         }
     } else
         context.render_cmd.drawIndexed(count, instance_count, 0, 0, 0);
+    if (fit_ui) {
+        context.render_cmd.setViewport(0, context.viewport);
+        context.render_cmd.setScissor(0, context.scissor);
+    }
     if (trace_this_vertex_shader(context, mem)) {
         trace_vs_line(context, fmt::format("    draw {} indices x{}, query {} in {}, object {}", count, instance_count, context.is_in_query ? context.current_query_idx : -1,
                                    context.current_visibility_buffer ? log_hex(context.current_visibility_buffer->address) : std::string("none"), traced_object_id & 0xFFFF));

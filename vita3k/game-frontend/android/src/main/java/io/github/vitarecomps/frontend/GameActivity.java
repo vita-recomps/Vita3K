@@ -21,6 +21,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.hardware.input.InputManager;
 import android.os.Build;
 import android.os.Bundle;
@@ -55,6 +56,9 @@ public class GameActivity extends SDLActivity implements InputManager.InputDevic
     private static final String TAG = "GameActivity";
 
     private OnScreenControls controls;
+    private TouchLayoutEditor touchEditor;
+    private static native void onTouchEditorClosed();
+    private native void setNativeDisplayRotation(int rotation);
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -68,6 +72,8 @@ public class GameActivity extends SDLActivity implements InputManager.InputDevic
 
     @Override
     protected void onDestroy() {
+        if (touchEditor != null)
+            closeTouchEditor();
         InputManager input = (InputManager) getSystemService(Context.INPUT_SERVICE);
         if (input != null)
             input.unregisterInputDeviceListener(this);
@@ -90,12 +96,39 @@ public class GameActivity extends SDLActivity implements InputManager.InputDevic
         super.onPause();
     }
 
+    @Override
+    protected void onResume() {
+        super.onResume();
+        refreshNativeDisplayRotation();
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        refreshNativeDisplayRotation();
+    }
+
+    /**
+     * The device's default display rotation (Android's 0, 1, 2 or 3: portrait, landscape left,
+     * upside-down, landscape right), which the game's motion state (game-frontend/android.cpp) turns
+     * the sensor data's axes by, so the gyro and accelerometer match the screen. Pushed here on resume
+     * and on a rotation change; the game pulls it once when its window appears (the native library is
+     * not loaded before onCreate has run, and the game's state may not exist yet).
+     */
+    public int getNativeDisplayRotation() {
+        return getWindowManager().getDefaultDisplay().getRotation();
+    }
+
+    private void refreshNativeDisplayRotation() {
+        setNativeDisplayRotation(getNativeDisplayRotation());
+    }
+
     /**
      * The frontend's [controls] settings, the game's touch spots (960x544 points, x, y pairs) and its
      * latch button (a Vita button and a label; 0 and empty for none), from the game's thread
      * (game-frontend/android.cpp) when its window exists and when the settings menu changes them.
      */
-    public void configureOnScreenControls(boolean enabled, int size, int opacity, float[] spots, int latchButton, String latchLabel) {
+    public void configureOnScreenControls(boolean enabled, int size, int opacity, float[] spots, int latchButton, String latchLabel, boolean swipeCameraAvailable) {
         runOnUiThread(() -> {
             if (controls == null) {
                 if (mLayout == null)
@@ -105,13 +138,51 @@ public class GameActivity extends SDLActivity implements InputManager.InputDevic
                 // a handheld's built-in controls (or a gamepad already connected): not needed
                 controls.setHiddenByGamepad(gamepadConnected());
             }
-            controls.configure(enabled, size, opacity, spots, latchButton, latchLabel);
+            controls.configure(enabled, size, opacity, spots, latchButton, latchLabel, swipeCameraAvailable);
+        });
+    }
+
+    public void setGameFrameRate(int fps) {
+        runOnUiThread(() -> {
+            if (mSurface instanceof GameSurface surface)
+                surface.setGameFrameRate(fps);
         });
     }
 
     /** An Android action selected from the native settings menu (game-frontend/android.cpp). */
     public void onMenuAction(String action) {
-        if ("diagnostic".equals(action)) runOnUiThread(() -> ImportDiagnostics.share(this));
+        if ("driver".equals(action))
+            runOnUiThread(() -> DriverImport.pick(this));
+        else if ("diagnostic".equals(action))
+            runOnUiThread(() -> ImportDiagnostics.share(this));
+        else if ("controls".equals(action))
+            runOnUiThread(this::openTouchEditor);
+    }
+
+    private void openTouchEditor() {
+        if (isFinishing() || isDestroyed() || controls == null || mLayout == null) {
+            onTouchEditorClosed();
+            return;
+        }
+        if (touchEditor == null) {
+            touchEditor = new TouchLayoutEditor(this, controls, mLayout, this::closeTouchEditor);
+            controls.beginEditing(touchEditor);
+        }
+    }
+
+    private void closeTouchEditor() {
+        touchEditor.detach();
+        touchEditor = null;
+        controls.endEditing();
+        onTouchEditorClosed();
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (touchEditor != null)
+            touchEditor.back();
+        else
+            super.onBackPressed();
     }
 
     /** The frontend settings menu opened or closed. */
@@ -125,14 +196,25 @@ public class GameActivity extends SDLActivity implements InputManager.InputDevic
     // a gamepad's buttons and sticks hide the on-screen controls
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
-        if (controls != null && event.getAction() == KeyEvent.ACTION_DOWN && fromGamepad(event.getDevice(), event.getSource()))
+        if (touchEditor != null) {
+            if (event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
+                if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled())
+                    touchEditor.back();
+                return true;
+            }
+            if (fromGamepad(event.getDevice(), event.getSource()))
+                return true;
+        }
+        if (touchEditor == null && controls != null && event.getAction() == KeyEvent.ACTION_DOWN && fromGamepad(event.getDevice(), event.getSource()))
             controls.gamepadUsed();
         return super.dispatchKeyEvent(event);
     }
 
     @Override
     public boolean dispatchGenericMotionEvent(MotionEvent event) {
-        if (controls != null && fromGamepad(event.getDevice(), event.getSource()) && stickMoved(event))
+        if (touchEditor != null && fromGamepad(event.getDevice(), event.getSource()))
+            return true;
+        if (touchEditor == null && controls != null && fromGamepad(event.getDevice(), event.getSource()) && stickMoved(event))
             controls.gamepadUsed();
         return super.dispatchGenericMotionEvent(event);
     }

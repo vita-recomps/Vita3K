@@ -22,6 +22,7 @@
 // (games/<id>/main.cpp) fills in its Profile and calls game_frontend::run.
 
 #include "input.h"
+#include "menu_i18n.h"
 #include "settings.h"
 
 #include <util/fs.h>
@@ -61,9 +62,17 @@ struct Context {
     // the device the player used last (a key or mouse button, or a gamepad), for button prompts that
     // follow it ([game] button_labels = auto)
     InputDevice last_input = InputDevice::None;
+    // [game] language: the game's own language it runs in (a language pack's base language when
+    // the setting names a pack), and the pack's key ("" when it names one of the game's own)
+    std::string base_language;
+    std::string language_pack;
+    std::string setup_language; // UI locale of the importer that launched this step
 };
 
 struct Hooks {
+    // Recognize a game-specific add-on before generic rePatch import. nullopt: unrelated input;
+    // otherwise an empty string on success or the reason for the setup screen on failure.
+    std::function<std::optional<std::string>(Context &, const fs::path &, bool confirm, std::map<std::string, std::string> &selected_languages)> install_addon;
     // extra command-line options; returns true when it took args[i] (and moves i past any value)
     std::function<bool(Context &, const std::vector<std::string> &args, size_t &i)> parse_arg;
     // after the settings and the log are ready, before the emulator starts; a value ends the
@@ -89,10 +98,16 @@ struct Profile {
     // the same game's title IDs in other regions: when title_id is not installed, the first of these
     // that is runs instead (--title-id <id> picks one), and title_id is set to it before any hook runs
     std::vector<std::string> other_title_ids;
+    // [game] language's own choices each region's game has: a language pack (packaged_mods.h) is
+    // offered there when its base language is one of them. A title not listed takes any of them.
+    std::map<std::string, std::vector<std::string>> title_languages;
+    bool restrict_language_choices_to_title = false; // show only the selected title's built-in languages
     std::string name; // the game's name: window title, messages
     std::string id; // file names: <id>.ini, <id>/ (config, log), <id>_<date>.png screenshots
     // the settings file: its layout, from which the default file is written and the file is read
     IniLayout ini;
+    // game-specific settings menu translations (overlaid on frontend_menu_translations())
+    MenuTranslations menu_translations;
     // [touch] bindings when the file has no [touch] section at all (a file from before it existed)
     std::vector<TouchBinding> default_touches;
     // [touch] bindings whose point the game decides (a HUD element that moves), by binding name

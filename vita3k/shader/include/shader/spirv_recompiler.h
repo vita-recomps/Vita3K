@@ -45,7 +45,9 @@ static constexpr int COLOR_ATTACHMENT_RAW_TEXTURE_SLOT_IMAGE = 3;
 // 24 (ss-delta #17): without coherent framebuffer reads, fragment shaders read the framebuffer from a copy (fetch_from_copy)
 // 25 (re-nova): a texture-buffer sample (texture picked by a register) with no LOD, a bias or gradients
 // 26 (re-nova): a texture-buffer word's texture taken from the program's table, not from its position
-static constexpr uint32_t CURRENT_VERSION = 26;
+// 27 (ss-delta #66): packed USSE stores skip untouched 32-bit neighbor registers instead of round-tripping them through unpack/pack
+// 28 (ss-delta #66): 7-bit indexed USSE operands scale idx by 1 instead of 2
+static constexpr uint32_t CURRENT_VERSION = 28;
 // fragment shader using the rendering surface as a storage image (because of shader interlock) have a line
 // layout (constant_id = GAMMA_CORRECTION_SPECIALIZATIO_ID) const bool is_srgb = false;
 // Setting this constant to true performs gamma correction in the shader

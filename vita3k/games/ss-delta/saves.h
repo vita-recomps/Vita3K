@@ -15,7 +15,7 @@
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
-// The game's save on the PC: ux0:user/<user>/savedata/<title>/ (PCSA00152 US, PCSF00532 EU) in the
+// The game's save on the PC: ux0:user/<user>/savedata/<title>/ (PCSA00152 US, PCSF00532 EU, PCSD00079 AS) in the
 // Vita file system holds
 // datag0001.bin and system.bin, each with a .bak copy, unencrypted, plus Vita3K's record of the
 // game's save slot 1 (SlotParam_1.bin). A save decrypted on a Vita (VitaShell, Apollo) has the

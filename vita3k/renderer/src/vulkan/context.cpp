@@ -810,7 +810,10 @@ void VKContext::stop_recording(const SceGxmNotification &notif1, const SceGxmNot
     submit_info.setCommandBuffers(cmdbuffers_to_submit);
 
     gpu_trace_submitted(*this, "render");
-    state.general_queue.submit(submit_info, fence);
+    {
+        std::lock_guard<std::mutex> lock(state.queue_mutex);
+        state.general_queue.submit(submit_info, fence);
+    }
     cmdbuffers_to_submit.clear();
     state.frame().rendered_fences.push_back(fence);
 

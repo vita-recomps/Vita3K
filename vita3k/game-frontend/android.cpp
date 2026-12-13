@@ -33,6 +33,7 @@
 #include <ctrl/state.h>
 #include <emuenv/state.h>
 #include <ime/keyboard.h>
+#include <motion/functions.h>
 #include <renderer/vulkan/screen_renderer.h>
 #include <util/android_driver.h>
 #include <util/fs.h>
@@ -46,11 +47,15 @@
 
 #include <jni.h>
 
+#include <algorithm>
+#include <atomic>
+#include <cmath>
 #include <fstream>
 #include <mutex>
 #include <set>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -63,6 +68,9 @@ EmuEnvState *s_emuenv = nullptr;
 // the running game's session, for the pause in the background (guarded by s_emuenv_mutex; null
 // outside sdl_frontend::run)
 app::AppSessionController *s_session = nullptr;
+std::atomic<bool> s_touch_editor_closed{ false };
+float s_swipe_dx = 0, s_swipe_dy = 0;
+bool s_swipe_cancelled = false;
 
 // The game pauses while the app is in the background, as behind the settings menu (the session's
 // Background reason; during Ad Hoc Play it keeps running, session_controller.cpp). Without it the
@@ -103,12 +111,13 @@ namespace game_frontend {
 // <game_dir>/drivers/: unpacked into the app's internal files/driver/<name>/, where the driver loader
 // takes them from ([debug] gpu_driver = <name>), when the zip is new or changed. A release APK can't
 // be reached there from a PC (no run-as), so this is how a driver gets in (ss-delta 09-android).
-void android_install_driver_packages(const fs::path &game_dir) {
+std::string android_install_driver_packages(const fs::path &game_dir) {
     const fs::path source_dir = game_dir / "drivers";
     if (!fs::is_directory(source_dir))
-        return;
+        return {};
     const fs::path driver_root = fs::path(SDL_GetAndroidInternalStoragePath()) / "driver";
     boost::system::error_code ec;
+    std::string installed_last;
     for (const auto &entry : fs::directory_iterator(source_dir)) {
         const fs::path zip_path = entry.path();
         if (zip_path.extension() != ".zip")
@@ -155,8 +164,10 @@ void android_install_driver_packages(const fs::path &game_dir) {
             continue;
         }
         std::ofstream(fs_utils::path_to_utf8(marker)) << stamp;
+        installed_last = name;
         LOG_INFO("Driver package {} unpacked: [debug] gpu_driver = {} uses it", zip_path.filename(), name);
     }
+    return installed_last;
 }
 
 // The driver packages on the device, by the name [debug] gpu_driver takes: those unpacked into
@@ -189,13 +200,16 @@ std::vector<std::string> android_driver_names() {
 std::string android_gpu_driver(const std::string &setting) {
     if (setting.empty() || setting == "system")
         return {};
-    if (setting != "auto")
-        return setting;
     const fs::path driver_root = fs::path(SDL_GetAndroidInternalStoragePath()) / "driver";
+    boost::system::error_code ec;
+    if (setting != "auto") {
+        if (fs::exists(driver_root / setting / ".package", ec))
+            return setting;
+        LOG_WARN("Configured Vulkan driver '{}' is not installed; falling back to auto", setting);
+    }
     std::string newest;
     std::time_t newest_time = 0;
-    boost::system::error_code ec;
-    if (fs::is_directory(driver_root)) {
+    if (fs::is_directory(driver_root, ec)) {
         for (const auto &entry : fs::directory_iterator(driver_root)) {
             const fs::path marker = entry.path() / ".package";
             if (!fs::exists(marker))
@@ -210,6 +224,47 @@ std::string android_gpu_driver(const std::string &setting) {
     return newest;
 }
 
+// Startup crash guard for custom Vulkan drivers: before renderer init, record the custom driver
+// being attempted in files/driver/.pending, and clear it once the renderer reaches the main loop.
+// If the previous launch crashed inside the driver during startup, .pending still names it: remove
+// the marker and report the driver name so the frontend falls back to the device's own driver.
+std::string android_driver_check_and_arm_startup(const std::string &driver_name) {
+    const char *internal = SDL_GetAndroidInternalStoragePath();
+    if (!internal)
+        return {};
+    boost::system::error_code ec;
+    const fs::path driver_root = fs::path(internal) / "driver";
+    const fs::path pending = driver_root / ".pending";
+    if (driver_name.empty()) {
+        fs::remove(pending, ec);
+        return {};
+    }
+    if (std::ifstream in{ fs_utils::path_to_utf8(pending) }; in) {
+        std::string previous;
+        std::getline(in, previous);
+        while (!previous.empty() && (previous.back() == '\r' || previous.back() == '\n'))
+            previous.pop_back();
+        if (previous == driver_name) {
+            fs::remove(pending, ec);
+            return driver_name;
+        }
+    }
+    fs::create_directories(driver_root, ec);
+    if (std::ofstream out{ fs_utils::path_to_utf8(pending), std::ios::trunc }; out) {
+        out << driver_name << '\n';
+        out.flush();
+    }
+    return {};
+}
+
+void android_driver_clear_startup_guard() {
+    const char *internal = SDL_GetAndroidInternalStoragePath();
+    if (!internal)
+        return;
+    boost::system::error_code ec;
+    fs::remove(fs::path(internal) / "driver" / ".pending", ec);
+}
+
 // the frontend's window exists: the soft keyboard's window, the log flush on pause
 void android_window_created(SDL_Window *window) {
     ime::set_sdl_window(window);
@@ -220,10 +275,19 @@ void android_window_created(SDL_Window *window) {
     }
 }
 
+void android_apply_display_rotation(); // below, once call_game_activity exists
+
 // the game's state for the on-screen controls (null: the game is gone)
 void android_set_emuenv(EmuEnvState *emuenv) {
-    const std::lock_guard<std::mutex> lock(s_emuenv_mutex);
-    s_emuenv = emuenv;
+    {
+        const std::lock_guard<std::mutex> lock(s_emuenv_mutex);
+        s_emuenv = emuenv;
+        s_swipe_dx = s_swipe_dy = 0;
+        s_swipe_cancelled = false;
+    }
+    // the display rotation for the motion state, once the game exists (Java pushes later changes)
+    if (emuenv)
+        android_apply_display_rotation();
 }
 
 // the game's session, for the pause in the background (null: it is gone)
@@ -235,26 +299,42 @@ void android_set_session(app::AppSessionController *session) {
 // Calls a method of GameActivity, `call(env, activity, method)`, from the game's thread. The setup's
 // activities run this library too, without GameActivity's methods: nothing happens there.
 template <typename Call>
-void call_game_activity(const char *name, const char *signature, Call &&call) {
+bool call_game_activity(const char *name, const char *signature, Call &&call) {
     JNIEnv *env = static_cast<JNIEnv *>(SDL_GetAndroidJNIEnv());
     jobject activity = static_cast<jobject>(SDL_GetAndroidActivity()); // a local reference
     if (!env || !activity)
-        return;
+        return false;
     jclass cls = env->GetObjectClass(activity);
-    if (jmethodID method = env->GetMethodID(cls, name, signature))
+    jmethodID method = env->GetMethodID(cls, name, signature);
+    if (method)
         call(env, activity, method);
-    if (env->ExceptionCheck())
+    const bool failed = env->ExceptionCheck();
+    if (failed)
         env->ExceptionClear(); // NoSuchMethodError outside GameActivity
     env->DeleteLocalRef(cls);
     env->DeleteLocalRef(activity);
+    return method && !failed;
+}
+
+// The device's display rotation (Android's 0, 1, 2 or 3 for portrait, landscape left, upside-down and
+// landscape right) into the game's motion state, so the sensor data's axes match the screen: SDL hands
+// the sensors over in the device's natural frame and nothing turned them, leaving the gyro 90 degrees
+// off (#77). The activity pushes later changes (GameActivity.refreshNativeDisplayRotation).
+void android_apply_display_rotation() {
+    const std::lock_guard<std::mutex> lock(s_emuenv_mutex);
+    if (!s_emuenv)
+        return;
+    call_game_activity("getNativeDisplayRotation", "()I", [&](JNIEnv *env, jobject activity, jmethodID method) {
+        set_display_rotation(s_emuenv->motion, env->CallIntMethod(activity, method));
+    });
 }
 
 // The on-screen controls' settings ([controls]), the game's touch spots (960x544 points) they leave
 // clear and its latch button (Profile::screen_latch: the Vita button, its label; none when empty):
 // GameActivity.configureOnScreenControls, which shows or hides them on the UI thread
 void android_configure_screen_controls(bool enabled, int size, int opacity, const std::vector<std::pair<float, float>> &spots,
-    uint32_t latch_button, const std::string &latch_label) {
-    call_game_activity("configureOnScreenControls", "(ZII[FILjava/lang/String;)V", [&](JNIEnv *env, jobject activity, jmethodID method) {
+    uint32_t latch_button, const std::string &latch_label, bool swipe_camera_available) {
+    call_game_activity("configureOnScreenControls", "(ZII[FILjava/lang/String;Z)V", [&](JNIEnv *env, jobject activity, jmethodID method) {
         std::vector<jfloat> flat;
         for (const auto &[x, y] : spots) {
             flat.push_back(x);
@@ -266,11 +346,24 @@ void android_configure_screen_controls(bool enabled, int size, int opacity, cons
         env->SetFloatArrayRegion(points, 0, static_cast<jsize>(flat.size()), flat.data());
         jstring label = env->NewStringUTF(latch_label.c_str());
         env->CallVoidMethod(activity, method, static_cast<jboolean>(enabled), static_cast<jint>(size), static_cast<jint>(opacity), points,
-            static_cast<jint>(latch_button), label);
+            static_cast<jint>(latch_button), label, static_cast<jboolean>(swipe_camera_available));
         if (label)
             env->DeleteLocalRef(label);
         env->DeleteLocalRef(points);
     });
+}
+
+void android_set_game_frame_rate(int fps) {
+    call_game_activity("setGameFrameRate", "(I)V", [&](JNIEnv *env, jobject activity, jmethodID method) {
+        env->CallVoidMethod(activity, method, static_cast<jint>(fps));
+    });
+}
+
+bool android_take_swipe_camera_motion(float &dx, float &dy) {
+    const std::lock_guard<std::mutex> lock(s_emuenv_mutex);
+    dx = std::exchange(s_swipe_dx, 0);
+    dy = std::exchange(s_swipe_dy, 0);
+    return std::exchange(s_swipe_cancelled, false);
 }
 
 // The settings menu opened or closed: the on-screen controls show while it is open even when they are
@@ -283,10 +376,12 @@ void android_settings_menu_open(bool open) {
 
 // An Android action selected from the settings menu (e.g. "diagnostic" on the Debug page): flush the
 // async log first so the report captures the latest lines before Java reads vita3k.log
-void android_menu_action(const std::string &action) {
+bool android_menu_action(const std::string &action) {
+    if (action == "controls")
+        s_touch_editor_closed = false;
     if (action == "diagnostic")
         spdlog::apply_all([](const std::shared_ptr<spdlog::logger> &logger) { logger->flush(); });
-    call_game_activity("onMenuAction", "(Ljava/lang/String;)V", [&](JNIEnv *env, jobject activity, jmethodID method) {
+    return call_game_activity("onMenuAction", "(Ljava/lang/String;)V", [&](JNIEnv *env, jobject activity, jmethodID method) {
         jstring name = env->NewStringUTF(action.c_str());
         if (!name)
             return;
@@ -295,11 +390,46 @@ void android_menu_action(const std::string &action) {
     });
 }
 
+bool android_touch_editor_closed() {
+    return s_touch_editor_closed.exchange(false);
+}
+
 } // namespace game_frontend
+
+extern "C" JNIEXPORT void JNICALL
+Java_io_github_vitarecomps_frontend_GameActivity_onTouchEditorClosed(JNIEnv *, jclass) {
+    s_touch_editor_closed = true;
+}
+
+// The device's display rotation changed (GameActivity, on the UI thread): the game's motion state
+// follows, so the sensor data's axes keep matching the screen (android_apply_display_rotation pulled
+// it once when the game started)
+extern "C" JNIEXPORT void JNICALL
+Java_io_github_vitarecomps_frontend_GameActivity_setNativeDisplayRotation(JNIEnv *, jobject, jint rotation) {
+    const std::lock_guard<std::mutex> lock(s_emuenv_mutex);
+    if (!s_emuenv)
+        return;
+    set_display_rotation(s_emuenv->motion, rotation);
+}
 
 extern "C" JNIEXPORT void JNICALL
 Java_io_github_vitarecomps_frontend_GameSurface_setSurfaceStatus(JNIEnv *, jobject, jboolean surface_present) {
     renderer::vulkan::set_android_surface(surface_present);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_io_github_vitarecomps_frontend_OnScreenControls_swipeCamera(JNIEnv *, jclass, jfloat dx, jfloat dy, jboolean cancel) {
+    const std::lock_guard<std::mutex> lock(s_emuenv_mutex);
+    if (!s_emuenv)
+        return;
+    if (cancel) {
+        s_swipe_dx = s_swipe_dy = 0;
+        s_swipe_cancelled = true;
+    } else if (std::isfinite(dx) && std::isfinite(dy)) {
+        // Keep the remaining motion bounded if the game stops consuming input during a hitch.
+        s_swipe_dx = std::clamp(s_swipe_dx + dx, -3600.f, 3600.f);
+        s_swipe_dy = std::clamp(s_swipe_dy + dy, -3600.f, 3600.f);
+    }
 }
 
 // The on-screen controls' buttons (SceCtrlButtons as the extended functions read them: L1, R1) and

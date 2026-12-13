@@ -191,28 +191,10 @@ bool ScreenRenderer::setup() {
         state.deep_stencil_use = vk::Format::eD16Unorm;
     }
 
-    // preferred order : mailbox > fifo_relaxed > fifo > whatever
-    // the only drawback for mailbox is that it draws more power, so maybe on a portable device use something else
-    // this one should always be available
-    present_mode = vk::PresentModeKHR::eImmediate;
-    const auto present_modes = state.physical_device.getSurfacePresentModesKHR(surface);
-    for (const auto &mode : present_modes) {
-        if (mode == vk::PresentModeKHR::eMailbox) {
-            present_mode = mode;
-            break;
-        }
-
-        if (mode == vk::PresentModeKHR::eFifoRelaxed) {
-            present_mode = mode;
-        }
-        if (present_mode == vk::PresentModeKHR::eFifoRelaxed)
-            continue;
-
-        if (mode == vk::PresentModeKHR::eFifo) {
-            present_mode = mode;
-        }
-    }
-    LOG_INFO("Present mode: {}", vk::to_string(present_mode));
+    const int initial_vsync = state.pending_vsync.exchange(-1, std::memory_order_relaxed);
+    vsync_enabled = initial_vsync != 0;
+    present_mode = pick_present_mode(vsync_enabled);
+    LOG_INFO("Present mode: {} (vsync {})", vk::to_string(present_mode), vsync_enabled ? "on" : "off");
 
     create_render_pass();
 
@@ -410,6 +392,8 @@ bool ScreenRenderer::acquire_swapchain_image() {
         return false;
     }
 
+    apply_pending_vsync();
+
     vk::Result acquire_result = vk::Result::eErrorOutOfDateKHR;
 
     current_frame++;
@@ -537,20 +521,27 @@ void ScreenRenderer::swap_window() {
         = { vk::PipelineStageFlagBits::eColorAttachmentOutput | vk::PipelineStageFlagBits::eTransfer };
     submit_info.setWaitSemaphores(wait_semaphores);
     submit_info.setWaitDstStageMask(dst_masks);
-    submit_info.setSignalSemaphores(image_ready_semaphores[current_frame]);
+
+    // Presentation may still be waiting on this semaphore after the submit fence signals.
+    // Reuse it only when the same swapchain image is acquired again.
+    submit_info.setSignalSemaphores(image_ready_semaphores[swapchain_image_idx]);
     submit_info.setCommandBuffers(current_cmd_buffer);
-    state.general_queue.submit(submit_info, fences[swapchain_image_idx]);
 
     // then present the surface
     vk::PresentInfoKHR present_info{
         .waitSemaphoreCount = 1,
-        .pWaitSemaphores = &image_ready_semaphores[current_frame],
+        .pWaitSemaphores = &image_ready_semaphores[swapchain_image_idx],
         .swapchainCount = 1,
         .pSwapchains = &swapchain,
         .pImageIndices = &swapchain_image_idx,
     };
 
-    auto result = state.general_queue.presentKHR(&present_info);
+    vk::Result result;
+    {
+        std::lock_guard<std::mutex> lock(state.queue_mutex);
+        state.general_queue.submit(submit_info, fences[swapchain_image_idx]);
+        result = state.general_queue.presentKHR(&present_info);
+    }
     if (result == vk::Result::eSuboptimalKHR) {
         need_rebuild = !surface_matches_window_size();
     } else if (result == vk::Result::eErrorOutOfDateKHR || result == vk::Result::eErrorSurfaceLostKHR) {
@@ -578,6 +569,8 @@ void ScreenRenderer::set_filter(const std::string_view &filter) {
         this->filter = std::make_unique<FXAAScreenFilter>(*this);
     else if (filter == "Bicubic")
         this->filter = std::make_unique<BicubicScreenFilter>(*this);
+    else if (filter == "CAS")
+        this->filter = std::make_unique<CASScreenFilter>(*this);
     else if (filter == "Nearest")
         this->filter = std::make_unique<NearestScreenFilter>(*this);
     else
@@ -710,13 +703,71 @@ bool ScreenRenderer::rebuild_swapchain_if_visible() {
 #ifdef __ANDROID__
     if (!create())
         return false;
+    present_mode = pick_present_mode(vsync_enabled);
 #else
-    if (need_surface_recreate && !create())
-        return false;
+    if (need_surface_recreate) {
+        if (!create())
+            return false;
+        present_mode = pick_present_mode(vsync_enabled);
+    }
 #endif
 
     create_swapchain();
     return static_cast<bool>(swapchain);
+}
+
+vk::PresentModeKHR ScreenRenderer::pick_present_mode(bool vsync) const {
+    if (!surface)
+        return vk::PresentModeKHR::eFifo;
+
+    const auto present_modes = state.physical_device.getSurfacePresentModesKHR(surface);
+    const auto has = [&](vk::PresentModeKHR mode) {
+        return std::find(present_modes.begin(), present_modes.end(), mode) != present_modes.end();
+    };
+
+    if (!vsync) {
+        if (has(vk::PresentModeKHR::eImmediate))
+            return vk::PresentModeKHR::eImmediate;
+        if (has(vk::PresentModeKHR::eMailbox))
+            return vk::PresentModeKHR::eMailbox;
+        if (has(vk::PresentModeKHR::eFifoRelaxed))
+            return vk::PresentModeKHR::eFifoRelaxed;
+        return vk::PresentModeKHR::eFifo;
+    }
+
+#ifdef __ANDROID__
+    // On Android SurfaceFlinger, FIFO is the standard VSync mode and avoids Mailbox stalls on
+    // some Adreno/Android 14 devices at 60/90 Hz (while VSync off falls back to Mailbox).
+    if (has(vk::PresentModeKHR::eFifo))
+        return vk::PresentModeKHR::eFifo;
+    if (has(vk::PresentModeKHR::eFifoRelaxed))
+        return vk::PresentModeKHR::eFifoRelaxed;
+    if (has(vk::PresentModeKHR::eMailbox))
+        return vk::PresentModeKHR::eMailbox;
+#else
+    // vsync on: keep Vita3K's preference (mailbox > fifo_relaxed > fifo)
+    if (has(vk::PresentModeKHR::eMailbox))
+        return vk::PresentModeKHR::eMailbox;
+    if (has(vk::PresentModeKHR::eFifoRelaxed))
+        return vk::PresentModeKHR::eFifoRelaxed;
+    if (has(vk::PresentModeKHR::eFifo))
+        return vk::PresentModeKHR::eFifo;
+#endif
+    return present_modes.empty() ? vk::PresentModeKHR::eFifo : present_modes.front();
+}
+
+void ScreenRenderer::apply_pending_vsync() {
+    const int pending = state.pending_vsync.exchange(-1, std::memory_order_relaxed);
+    if (pending < 0)
+        return;
+
+    vsync_enabled = pending != 0;
+    const vk::PresentModeKHR wanted = pick_present_mode(vsync_enabled);
+    if (wanted != present_mode) {
+        present_mode = wanted;
+        need_rebuild = true;
+        LOG_INFO("Present mode: {} (vsync {})", vk::to_string(present_mode), vsync_enabled ? "on" : "off");
+    }
 }
 
 bool ScreenRenderer::surface_matches_window_size() {

@@ -25,6 +25,7 @@
 
 #include "../archive.h"
 #include "input.h"
+#include "native_build_check.h"
 #include "packaged_mods.h"
 #include "repatch.h"
 #include "settings.h"
@@ -34,9 +35,11 @@
 #include <app/session_controller.h>
 #include <audio/state.h>
 #include <overlay/display_manager.h>
+#include <overlay/font.h>
 #include <config/state.h>
 #include <config/version.h>
 #include <cpu/aot.h>
+#include <cpu/aot_abi.h>
 #include <ctrl/state.h>
 #include <display/state.h>
 #include <emuenv/state.h>
@@ -51,6 +54,7 @@
 #include <packages/license.h>
 #include <packages/pkg.h>
 #include <renderer/state.h>
+#include <renderer/texture_cache.h>
 #include <sdl-frontend/session.h>
 #include <touch/state.h>
 #include <util/log.h>
@@ -86,20 +90,27 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace game_frontend {
 
 #ifdef __ANDROID__
 void android_window_created(SDL_Window *window); // android.cpp
-void android_install_driver_packages(const fs::path &game_dir); // android.cpp
+std::string android_install_driver_packages(const fs::path &game_dir); // android.cpp
+std::vector<std::string> android_driver_names(); // android.cpp
 std::string android_gpu_driver(const std::string &setting); // android.cpp
+std::string android_driver_check_and_arm_startup(const std::string &driver_name); // android.cpp
+void android_driver_clear_startup_guard(); // android.cpp
 void android_set_emuenv(EmuEnvState *emuenv); // android.cpp
 void android_set_session(app::AppSessionController *session); // android.cpp
 void android_configure_screen_controls(bool enabled, int size, int opacity, const std::vector<std::pair<float, float>> &spots,
-    uint32_t latch_button, const std::string &latch_label);
+    uint32_t latch_button, const std::string &latch_label, bool swipe_camera_available);
+void android_set_game_frame_rate(int fps);
+bool android_take_swipe_camera_motion(float &dx, float &dy);
 void android_settings_menu_open(bool open);
-void android_menu_action(const std::string &action);
+bool android_menu_action(const std::string &action);
+bool android_touch_editor_closed();
 #endif
 
 namespace {
@@ -202,6 +213,25 @@ void keep_previous_logs(const fs::path &dir, int kept) {
         if (fs::exists(name(i), ec))
             fs::rename(name(i), name(i + 1), ec);
     }
+}
+
+bool has_recompiled_modules(const fs::path &dir) {
+#ifdef _WIN32
+    constexpr const char *extension = ".dll";
+#elif defined(__APPLE__)
+    constexpr const char *extension = ".dylib";
+#else
+    constexpr const char *extension = ".so";
+#endif
+    boost::system::error_code ec;
+    if (!fs::is_directory(dir, ec))
+        return false;
+    for (const auto &entry : fs::directory_iterator(dir, ec)) {
+        const auto name = entry.path().filename().string();
+        if (name.starts_with("ssd_aot_") && entry.path().extension() == extension)
+            return true;
+    }
+    return false;
 }
 
 // SSD_AOT (the fork's list of recompiled modules) from the libraries in `dir` (ssd_aot_*.dll on
@@ -398,6 +428,80 @@ void apply_fps_counter(Config &cfg, const std::string &value) {
     cfg.performance_overlay_position = static_cast<int>(TOP_LEFT);
 }
 
+// The language packs of `title_id` that may be offered beside the game's own [game] language choices.
+std::vector<LanguagePack> valid_language_packs(const Profile &profile, const fs::path &vita_fs,
+    const std::string &title_id, const std::vector<std::string> &own, bool log_rejected) {
+    std::vector<LanguagePack> offered;
+    const auto region = profile.title_languages.find(title_id);
+    const auto has = [](const std::vector<std::string> &list, const std::string &key) {
+        return std::find(list.begin(), list.end(), key) != list.end();
+    };
+    std::vector<std::string> seen;
+    for (const auto &pack : language_packs(vita_fs, title_id)) {
+        if (has(own, pack.language)) {
+            if (log_rejected)
+                LOG_WARN("Language pack {}: \"{}\" is one of the game's own languages; not offered", pack.name, pack.language);
+            continue;
+        }
+        if (has(seen, pack.language))
+            continue;
+        if (pack.base.empty() || !(region == profile.title_languages.end() ? has(own, pack.base) : has(region->second, pack.base))) {
+            if (log_rejected)
+                LOG_WARN("Language pack {}: runs on {}, which the {} game doesn't have; not offered", pack.name,
+                    pack.base.empty() ? "no language it names for this title" : pack.base, title_id);
+            continue;
+        }
+        seen.push_back(pack.language);
+        offered.push_back(pack);
+    }
+    return offered;
+}
+
+// [game] language (packaged_mods.h): the language packs of profile.title_id whose base language its
+// game has, added after the game's own languages (and so to the settings menu, which reads
+// profile.ini). The game's own choices stay first; a pack with the key of one of them isn't offered.
+// Returns the packs offered: the only ones startup may pick.
+std::vector<LanguagePack> add_language_packs(Profile &profile, const fs::path &vita_fs, std::vector<std::string> &own_languages) {
+    std::vector<LanguagePack> offered;
+    SettingSpec *spec = nullptr;
+    for (auto &section : profile.ini.sections)
+        if (section.name == "game")
+            for (auto &s : section.settings)
+                if (s.key == "language" && s.kind == SettingSpec::Kind::Choice)
+                    spec = &s;
+    if (!spec)
+        return offered;
+    own_languages = spec->choices;
+    if (const auto region = profile.title_languages.find(profile.title_id);
+        profile.restrict_language_choices_to_title && region != profile.title_languages.end()) {
+        std::vector<std::string> choices, labels;
+        for (size_t i = 0; i < spec->choices.size(); ++i) {
+            const auto &choice = spec->choices[i];
+            if (std::find(region->second.begin(), region->second.end(), choice) == region->second.end())
+                continue;
+            choices.push_back(choice);
+            labels.push_back(i < spec->choice_labels.size() ? spec->choice_labels[i] : choice);
+        }
+        if (!choices.empty()) {
+            spec->choices = std::move(choices);
+            spec->choice_labels = std::move(labels);
+            std::erase_if(spec->choice_aliases, [&](const auto &alias) {
+                return std::find(spec->choices.begin(), spec->choices.end(), alias.second) == spec->choices.end();
+            });
+            if (std::find(spec->choices.begin(), spec->choices.end(), spec->value) == spec->choices.end())
+                spec->value = spec->choices.front();
+        }
+    }
+    offered = valid_language_packs(profile, vita_fs, profile.title_id, own_languages, true);
+    for (const auto &pack : offered) {
+        if (spec->choice_labels.size() < spec->choices.size())
+            spec->choice_labels.insert(spec->choice_labels.end(), spec->choices.begin() + spec->choice_labels.size(), spec->choices.end());
+        spec->choices.push_back(pack.language);
+        spec->choice_labels.push_back(pack.label);
+    }
+    return offered;
+}
+
 } // namespace
 
 // the command line (--help prints it, with every setting)
@@ -414,8 +518,9 @@ your own dump of the game, then the game starts. Everything stays in the game's 
                               play. With the game built, add-ons and mods alone are installed,
                               without building again; the same dump it was built from: nothing
                               to do (a launcher's setup step run again)
-  --rebuild                   with --dump: build again even from the same dump
-  --build-only               build the game if it isn't (or with --install, --dump), then quit
+  --rebuild                   with --dump or --update: build again even if up to date
+  --update                    rebuild outdated compiled code from the installed game, then play
+  --build-only               build or update the game if needed (or with --install, --dump), then quit
                               instead of playing (exit code 0: built)
   --add-to-steam              Linux and the Steam Deck: add the game to Steam (Steam must be
                               running), then quit
@@ -492,7 +597,10 @@ int run(Profile &profile, int argc, char *argv[]) {
     std::vector<std::string> importer_options; // the importer's own options, passed on to it
     std::vector<std::string> overrides; // --set
     std::vector<std::string> android_options; // --android's, passed on to the importer
-    bool open_importer = false, add_to_steam = false, help = false, build_only = false, android = false;
+    bool open_importer = false, run_update = false, add_to_steam = false, help = false, build_only = false, android = false;
+    bool confirm_addons = std::getenv("VITA_RECOMP_CONFIRM_ADDONS") != nullptr;
+    if (const char *locale = std::getenv("VITA_RECOMP_SETUP_LANGUAGE"))
+        ctx.setup_language = locale;
     std::string download_only; // --download-only <folder>: the importer's downloads into it, then quit
     bool last_part_is_dump = false; // a --license or --zrif belongs to the part before it
     std::vector<std::string> unknown_args;
@@ -501,6 +609,10 @@ int run(Profile &profile, int argc, char *argv[]) {
         const bool has_value = i + 1 < ctx.args.size();
         if (arg == "--install-firmware" && has_value)
             install_firmware.push_back(ctx.args[++i]);
+        else if (arg == "--confirm-addons")
+            confirm_addons = true;
+        else if (arg == "--setup-language" && has_value)
+            ctx.setup_language = ctx.args[++i];
         else if (arg == "--install-content" && has_value) {
             install_content.push_back({ ctx.args[++i] });
             last_part_is_dump = false;
@@ -516,6 +628,8 @@ int run(Profile &profile, int argc, char *argv[]) {
             (arg == "--license" ? install_content.back().license : install_content.back().zrif) = ctx.args[++i];
         else if (arg == "--install")
             open_importer = true;
+        else if (arg == "--update")
+            run_update = true;
         else if (arg == "--accept-microsoft-license" || arg == "--shortcut" || arg == "--steam" || arg == "--progress" || arg == "--rebuild")
             importer_options.push_back(arg);
         else if ((arg == "--cache" || arg == "--jobs" || arg == "--offline" || arg == "--for") && has_value)
@@ -636,14 +750,22 @@ int run(Profile &profile, int argc, char *argv[]) {
     };
     Settings settings = read_settings();
 
-    // Not built yet (or --install, --dump, --add-to-steam): the importer in setup/, waited for. The
+    // Not built yet (or --install, --update, --dump, --add-to-steam): the importer in setup/, waited for. The
     // importer's own runs of this executable (--install-content, --dump-elfs) never get here.
     if (install_firmware.empty() && install_content.empty() && remove_mods.empty() && dump_elfs_seconds <= 0) {
+        const auto has_installed_eboot = [&] {
+            return fs::exists(settings.vita_fs / "ux0" / "app" / profile.title_id / "eboot.bin")
+                || std::any_of(profile.other_title_ids.begin(), profile.other_title_ids.end(),
+                    [&](const std::string &id) { return fs::exists(settings.vita_fs / "ux0" / "app" / id / "eboot.bin"); });
+        };
         const auto built = [&] {
-            if (fs::exists(settings.vita_fs / "ux0" / "app" / profile.title_id / "eboot.bin"))
-                return true;
-            return std::any_of(profile.other_title_ids.begin(), profile.other_title_ids.end(),
-                [&](const std::string &id) { return fs::exists(settings.vita_fs / "ux0" / "app" / id / "eboot.bin"); });
+            if (!has_installed_eboot())
+                return false;
+            // In a release folder with setup/, a failed build can leave eboot.bin behind without
+            // finishing recompilation; require build.json or recompiled modules before skipping setup.
+            if (has_importer(game_dir))
+                return fs::exists(game_dir / profile.id / "build.json") || has_recompiled_modules(game_dir);
+            return true;
         };
         if (!download_only.empty()) {
             // everything the importer downloads, into a folder it uses later without the network
@@ -658,7 +780,35 @@ int run(Profile &profile, int argc, char *argv[]) {
             const int code = run_importer(game_dir, own_executable(), args, true);
             return code < 0 ? 1 : code;
         }
-        if (add_to_steam || android || open_importer || !importer_args.empty() || !built()) {
+        const bool is_built = built();
+        const bool auto_update = is_built && !open_importer && !add_to_steam && !android && importer_args.empty()
+            && has_importer(game_dir)
+            && check_native_build(game_dir, profile.id, armrecomp::AOT_ABI_VERSION) == NativeBuildStatus::NeedsUpdate;
+        if (run_update || auto_update) {
+            if (!has_importer(game_dir)) {
+                fail(fmt::format("{} has no importer (setup/): download the release again to update the game.",
+                    fs_utils::path_to_utf8(game_dir)));
+                return 1;
+            }
+            const bool has_progress = std::find(importer_options.begin(), importer_options.end(), "--progress") != importer_options.end();
+            const bool console = build_only || has_progress;
+            if (console)
+                attach_parent_console();
+            std::vector<std::string> args{ "--update" };
+            if (console)
+                args.push_back("--console");
+            args.insert(args.end(), importer_options.begin(), importer_options.end());
+            const int code = run_importer(game_dir, own_executable(), args, console);
+            if (code != 0) {
+                if (code < 0)
+                    fail(fmt::format("The importer in {} could not be started.", fs_utils::path_to_utf8(game_dir / "setup")));
+                // 2: updated, but the window was closed without Play
+                return code == 2 ? 0 : code < 0 ? 1 : code;
+            }
+            if (build_only)
+                return 0;
+            settings = read_settings();
+        } else if (add_to_steam || android || open_importer || !importer_args.empty() || !is_built) {
             if (has_importer(game_dir)) {
                 // --android's device options (anything but --apk and --push-only) mean no window
                 const bool device_given = std::any_of(android_options.begin(), android_options.end(), [](const std::string &o) {
@@ -710,10 +860,6 @@ int run(Profile &profile, int argc, char *argv[]) {
     LOG_INFO("{} on {}", profile.id, window_title);
     LOG_INFO_IF(ctx.player > 1, "Player {} (Vita user {})", ctx.player, ctx.user_id);
     LOG_INFO("CPU: {}", util::get_system_info());
-    for (const auto &line : settings.warnings)
-        LOG_WARN("{}.ini: ignored \"{}\"", profile.id, line);
-    for (const auto &arg : unknown_args)
-        LOG_WARN("Command line: ignored \"{}\"", arg);
 
     // a game released in several regions: the installed one runs (title_id first), or --title-id's
     std::vector<std::string> title_ids{ profile.title_id };
@@ -728,6 +874,8 @@ int run(Profile &profile, int argc, char *argv[]) {
                 profile.title_id = title_id_override;
             else
                 LOG_WARN("--title-id {}: not one of this game's title IDs; {} stays", title_id_override, profile.title_id);
+        } else if (const auto &preferred = settings.values.get("paths.preferred_title"); known(preferred) && installed(preferred)) {
+            profile.title_id = preferred;
         } else if (!installed(profile.title_id)) {
             for (const auto &id : profile.other_title_ids) {
                 if (installed(id)) {
@@ -739,6 +887,24 @@ int run(Profile &profile, int argc, char *argv[]) {
         LOG_INFO("Title: {}", profile.title_id);
     }
 
+    // The selected title can change the valid [game] language choices, including installed packs.
+    std::vector<std::string> own_languages;
+    const auto offered_packs = add_language_packs(profile, settings.vita_fs, own_languages);
+    if (!offered_packs.empty() || (profile.restrict_language_choices_to_title && profile.title_languages.contains(profile.title_id)))
+        settings = read_settings();
+    for (const auto &line : settings.warnings)
+        LOG_WARN("{}.ini: ignored \"{}\"", profile.id, line);
+    for (const auto &arg : unknown_args)
+        LOG_WARN("Command line: ignored \"{}\"", arg);
+    ctx.base_language = settings.values.get("game.language");
+    for (const auto &pack : offered_packs)
+        if (pack.language == ctx.base_language) {
+            LOG_INFO("Language: {} ({} {}, a language pack running on {})", pack.label, pack.name, pack.version, pack.base);
+            ctx.language_pack = pack.language;
+            ctx.base_language = pack.base;
+            break;
+        }
+
     if (profile.hooks.before_init) {
         if (const auto exit_code = profile.hooks.before_init(ctx))
             return *exit_code;
@@ -746,7 +912,7 @@ int run(Profile &profile, int argc, char *argv[]) {
 
 #ifdef __ANDROID__
     // Vulkan driver packages a PC put in drivers/, into the app's internal storage ([debug] gpu_driver)
-    android_install_driver_packages(ctx.exe_dir);
+    const std::string new_driver_package = android_install_driver_packages(ctx.exe_dir);
     apply_android_env(ctx.exe_dir);
 #endif
     // --dump-elfs: no recompiled modules, everything on the JIT, as the desktop setup has always run it
@@ -803,8 +969,27 @@ int run(Profile &profile, int argc, char *argv[]) {
     cfg.disable_surface_sync = settings.surface_sync == 3;
     cfg.memory_mapping = "double-buffer";
 #ifdef __ANDROID__
+    // If a new or updated driver package was just installed while gpu_driver was stuck on system
+    // (for example, after an earlier startup crash guard fallback), switch back to auto so it takes effect.
+    if (!new_driver_package.empty() && settings.gpu_driver == "system") {
+        LOG_INFO("New Vulkan driver package '{}' installed; switching [debug] gpu_driver from system back to auto", new_driver_package);
+        settings.gpu_driver = "auto";
+        settings.values.values["debug.gpu_driver"] = "auto";
+        std::string error;
+        if (!save_setting(settings_file(ctx.exe_dir, profile.id, ctx.player), "debug", "gpu_driver", "auto", error))
+            LOG_ERROR("Settings: {}", error);
+    }
     // a Turnip build or another libadrenotools package in the app's files/driver/ (ss-delta 09-android)
     cfg.custom_driver_name = android_gpu_driver(settings.gpu_driver);
+    if (const std::string crashed = android_driver_check_and_arm_startup(cfg.custom_driver_name); !crashed.empty()) {
+        LOG_WARN("Vulkan driver '{}' crashed during the previous startup; falling back to the device's own driver and resetting [debug] gpu_driver = system", crashed);
+        cfg.custom_driver_name.clear();
+        settings.gpu_driver = "system";
+        settings.values.values["debug.gpu_driver"] = "system";
+        std::string error;
+        if (!save_setting(settings_file(ctx.exe_dir, profile.id, ctx.player), "debug", "gpu_driver", "system", error))
+            LOG_ERROR("Settings: {}", error);
+    }
     LOG_INFO("Vulkan driver: {} ([debug] gpu_driver = {})", cfg.custom_driver_name.empty() ? "the system's" : cfg.custom_driver_name, settings.gpu_driver);
 #endif
     // a pipeline seen for the first time is compiled in the background (its draws are skipped
@@ -817,6 +1002,12 @@ int run(Profile &profile, int argc, char *argv[]) {
     cfg.v_sync = settings.vsync;
     cfg.screen_filter = settings.filter;
     apply_fps_counter(cfg, settings.fps_counter);
+    // [display] custom_textures and [debug] export_textures: Vita3K's texture replacement
+    // (apply_renderer_config hands them to the texture cache; its folders are set below, once the
+    // renderer exists). Players 2 and up only import: one copy writes the export.
+    cfg.import_textures = settings.custom_textures;
+    cfg.export_textures = ctx.player == 1 && settings.export_textures != "off";
+    cfg.export_as_png = settings.export_textures != "dds";
     // --dump-elfs runs the game unseen (a setup's step): no sound either
     cfg.audio_volume = dump_elfs_seconds > 0 ? 0 : settings.volume;
     if (profile.hooks.configure)
@@ -891,6 +1082,7 @@ int run(Profile &profile, int argc, char *argv[]) {
                 LOG_INFO("Firmware installation: {}%", progress);
             });
         }
+        std::map<std::string, std::string> selected_languages;
         for (const auto &item : install_content) {
             const fs::path path = fs_utils::utf8_to_path(item.path);
             LOG_INFO("Installing {}", item.path);
@@ -904,6 +1096,16 @@ int run(Profile &profile, int argc, char *argv[]) {
             // a dump that carries a rePatch mod beside the game's own content: the content first (below),
             // then the mod (after it), rather than the mod alone
             const bool content_and_mod = holds_game_content(path);
+            if (!content_and_mod && profile.hooks.install_addon) {
+                if (const auto result = profile.hooks.install_addon(ctx, path, confirm_addons, selected_languages)) {
+                    if (!result->empty()) {
+                        LOG_ERROR("{}", *result);
+                        failed(item.path, *result);
+                        ok = false;
+                    }
+                    continue;
+                }
+            }
             // a packaged mod (packaged_mods.h): merged into the archive it changes
             if (const auto mod = install_packaged_mod(emuenv.vita_fs_path, path, title_ids)) {
                 LOG_ERROR_IF(!*mod, "{}: the mod could not be installed", item.path);
@@ -960,8 +1162,24 @@ int run(Profile &profile, int argc, char *argv[]) {
         // packaged mods merged again into an archive a rePatch mod just replaced (an undub's)
         if (!install_content.empty())
             for (const auto &id : title_ids)
-                if (fs::is_directory(emuenv.vita_fs_path / "ux0" / "rePatch" / id))
-                    refresh_packaged_mods(emuenv.vita_fs_path, id);
+                if (fs::is_directory(emuenv.vita_fs_path / "ux0" / "rePatch" / id)) {
+                    std::string pack_for_id;
+                    if (!ctx.language_pack.empty()) {
+                        if (id == profile.title_id)
+                            pack_for_id = ctx.language_pack;
+                        else {
+                            const auto id_packs = valid_language_packs(profile, emuenv.vita_fs_path, id, own_languages, false);
+                            if (std::any_of(id_packs.begin(), id_packs.end(), [&](const LanguagePack &p) { return p.language == ctx.language_pack; }))
+                                pack_for_id = ctx.language_pack;
+                        }
+                    }
+                    if (const auto selected = selected_languages.find(id); selected != selected_languages.end())
+                        pack_for_id = selected->second;
+                    if (!refresh_packaged_mods(emuenv.vita_fs_path, id, pack_for_id, ctx.player == 1)) {
+                        failed(id, "Could not merge the installed mods into the game archive. Check free space and retry.");
+                        ok = false;
+                    }
+                }
         LOG_INFO("{} {}", remove_mods.empty() || !install_content.empty() ? "Installation" : "Removal", ok ? "done" : "failed");
         if (!ok && !problems.empty()) {
             fs::ofstream file(step_error, std::ios::binary);
@@ -1012,9 +1230,12 @@ int run(Profile &profile, int argc, char *argv[]) {
     // [game] repatch (layout::repatch; false in a game without it): mods in ux0/rePatch/<title ID>/,
     // before the game's hook, which may serve copies of the game's files made from them
     if (settings.values.get_bool("game.repatch"))
-        apply_repatch(emuenv, profile.title_id);
+        apply_repatch(emuenv, profile.title_id, ctx.language_pack, ctx.player == 1);
     else if (fs::is_directory(emuenv.vita_fs_path / "ux0" / "rePatch" / profile.title_id))
         LOG_INFO("rePatch: mods off ([game] repatch = false): the game's own files are read");
+    LOG_WARN_IF(!ctx.language_pack.empty() && !settings.values.get_bool("game.repatch"),
+        "Language: {} is a language pack, and mods are off ([game] repatch = false): the game runs in {}",
+        ctx.language_pack, ctx.base_language);
 
     if (profile.hooks.before_run)
         profile.hooks.before_run(ctx);
@@ -1110,6 +1331,10 @@ int run(Profile &profile, int argc, char *argv[]) {
     // are written to the settings file here, on the main thread, and the live ones applied.
     app::AppSessionController *session_ptr = nullptr; // set once the session exists, below
     std::shared_ptr<SettingsMenu> menu;
+#ifdef __ANDROID__
+    bool touch_editor_requested = false;
+    bool touch_editor_open = false;
+#endif
     const auto toggle_capture = [&](input::PhysicalKeyCode key) {
         if (!mouse_camera_on() || menu
             || std::find(capture_keys.begin(), capture_keys.end(), key) == capture_keys.end())
@@ -1120,6 +1345,11 @@ int run(Profile &profile, int argc, char *argv[]) {
     bool select_held = false, select_used = false;
     std::chrono::steady_clock::time_point select_down{};
 #ifdef __ANDROID__
+    const bool swipe_camera_available = !profile.stick_response.points.empty();
+    MouseCamera swipe_camera;
+    swipe_camera.configure(profile.stick_response, profile.stick_response_y.value_or(profile.stick_response),
+        {}, profile.camera_angles, profile.mouse_turn);
+    bool swipe_camera_active = false;
     // the on-screen controls (android.cpp, OnScreenControls.java): [controls], the game's touch spots
     // they leave clear, the [touch] bindings' points (not those a game moves each frame: touch_targets),
     // and the game's latch button
@@ -1128,14 +1358,21 @@ int run(Profile &profile, int argc, char *argv[]) {
         for (const auto &touch : settings.touches)
             if (!profile.touch_targets.contains(touch.name))
                 spots.emplace_back(touch.x, touch.y);
+        // Sizing is managed in the touch layout editor; keep on_screen_size in settings.cpp for old ini files.
         android_configure_screen_controls(settings.values.get_bool("controls.on_screen"),
-            settings.values.get_int("controls.on_screen_size"), settings.values.get_int("controls.on_screen_opacity"), spots,
-            profile.screen_latch.button, profile.screen_latch.label);
+            100, settings.values.get_int("controls.on_screen_opacity"), spots,
+            profile.screen_latch.button, profile.screen_latch.label, swipe_camera_available);
     };
 #endif
     const auto apply_change = [&](const SettingsMenu::Change &change) {
 #ifdef __ANDROID__
-        if (change.section == "android_action") { android_menu_action(change.key); return; }
+        if (change.section == "android_action") {
+            if (change.key == "controls")
+                touch_editor_requested = true;
+            else
+                android_menu_action(change.key);
+            return;
+        }
 #endif
         std::string error;
         if (!save_setting(settings_file(ctx.exe_dir, profile.id, ctx.player), change.section, change.key, change.value, error))
@@ -1200,14 +1437,47 @@ int run(Profile &profile, int argc, char *argv[]) {
                 set_cursor_hidden(false);
         }
 #ifdef __ANDROID__
+        else if (key == "display.frame_rate")
+            android_set_game_frame_rate(settings.values.get_int(key));
         else if (change.section == "controls")
             configure_screen_controls();
 #endif
     };
+#ifdef __ANDROID__
+    // Refresh the [debug] gpu_driver choices from disk so packages imported via the document picker
+    // appear immediately in the settings menu without needing an extra restart.
+    const auto refresh_android_drivers = [&] {
+        std::vector<std::string> choices = { "auto", "system" };
+        std::vector<std::string> labels = { "Auto (newest package)", "Device's own" };
+        for (const auto &name : android_driver_names()) {
+            choices.push_back(name);
+            labels.push_back(name);
+        }
+        for (auto &section : profile.ini.sections) {
+            if (section.name != "debug")
+                continue;
+            for (auto &spec : section.settings) {
+                if (spec.key == "gpu_driver") {
+                    spec.choices = choices;
+                    spec.choice_labels = labels;
+                }
+            }
+        }
+        if (menu)
+            menu->set_choices("debug", "gpu_driver", std::move(choices), std::move(labels));
+    };
+#endif
     const auto open_menu = [&] {
+        if (dump_elfs_seconds > 0)
+            return;
+#ifdef __ANDROID__
+        if (touch_editor_open || touch_editor_requested)
+            return;
+        refresh_android_drivers();
+#endif
         if (menu || !session_ptr || !emuenv.overlay_manager || !emuenv.renderer)
             return;
-        menu = emuenv.overlay_manager->create<SettingsMenu>(profile.ini, settings.values, profile.name, settings.touches, profile.default_touches);
+        menu = emuenv.overlay_manager->create<SettingsMenu>(profile.ini, settings.values, profile.name, settings.touches, profile.default_touches, profile.menu_translations);
         emuenv.renderer->hide_pause_overlay = true;
         session_ptr->set_pause_reason(app::AppSessionPauseReason::Menu, true);
         emuenv.overlay_manager->attach_thread_input("settings_menu", menu);
@@ -1215,6 +1485,10 @@ int run(Profile &profile, int argc, char *argv[]) {
         android_settings_menu_open(true);
 #endif
         LOG_INFO("Settings menu: open");
+    };
+    const auto release_menu_pause = [&] {
+        session_ptr->set_pause_reason(app::AppSessionPauseReason::Menu, false);
+        emuenv.renderer->hide_pause_overlay = false;
     };
     const auto close_menu = [&] {
         if (!menu)
@@ -1225,16 +1499,36 @@ int run(Profile &profile, int argc, char *argv[]) {
             apply_change(change);
         emuenv.overlay_manager->remove<SettingsMenu>();
         menu.reset();
-        session_ptr->set_pause_reason(app::AppSessionPauseReason::Menu, false);
-        emuenv.renderer->hide_pause_overlay = false;
+        overlay::fontmgr::set_system_lang(emuenv.cfg.sys_lang);
 #ifdef __ANDROID__
         android_settings_menu_open(false);
+        // Retain the Menu pause across the handoff, including its Ad Hoc rules.
+        if (std::exchange(touch_editor_requested, false)) {
+            touch_editor_open = android_menu_action("controls");
+            if (touch_editor_open)
+                return;
+        }
 #endif
+        release_menu_pause();
         LOG_INFO("Settings menu: closed");
     };
 
     auto last_title = std::chrono::steady_clock::now();
     sdl_frontend::Hooks hooks;
+    // texture replacement ([display] custom_textures, [debug] export_textures): <id>/textures/
+    // import|export/<title ID>/, player 1's folder for every player. Set on each new renderer before
+    // its late_init starts the texture cache, so the first draw already uses them (the renderer's
+    // default is the player's own folder, and the app path it would add is empty then)
+    hooks.on_renderer = [&] {
+        const auto &cc = emuenv.cfg.current_config;
+        if (!emuenv.renderer || !(cc.import_textures || cc.export_textures))
+            return;
+        emuenv.renderer->texture_replacement_folder = ctx.exe_dir / profile.id / "textures";
+        emuenv.renderer->texture_replacement_game_id = profile.title_id;
+        LOG_INFO("Texture replacement: import {} from {}, export {}", cc.import_textures ? "on" : "off",
+            fs_utils::path_to_utf8(emuenv.renderer->texture_replacement_folder / "import" / profile.title_id),
+            cc.export_textures ? settings.export_textures : "off");
+    };
     hooks.on_window = [&](SDL_Window *w) {
         window = w;
         if (!window)
@@ -1246,6 +1540,8 @@ int run(Profile &profile, int argc, char *argv[]) {
         // the on-screen controls, now that there is a game for them to drive
         android_set_emuenv(&emuenv);
         configure_screen_controls();
+        if (settings.values.values.contains("display.frame_rate"))
+            android_set_game_frame_rate(settings.values.get_int("display.frame_rate"));
 #endif
         // the game's own icon, from the player's installed copy. Not on macOS: there a window has no
         // icon, and SDL would replace the Dock icon, the app bundle's (shaped as a macOS icon), with
@@ -1362,6 +1658,16 @@ int run(Profile &profile, int argc, char *argv[]) {
                 // binding on F5 still presses its button
                 LOG_INFO("User mark {} at frame {} (F5)", ++user_marks, emuenv.display.frames_set.load());
                 keyboard.key(emuenv, event.key.scancode, true);
+            } else if (event.key.key == SDLK_F9) {
+                // [display] custom_textures: the import folder is read again and every texture
+                // uploaded again (on the render thread), to see a texture pack's changes without a
+                // restart. A binding on F9 still presses its button
+                if (emuenv.renderer && emuenv.cfg.current_config.import_textures)
+                    if (renderer::TextureCache *cache = emuenv.renderer->get_texture_cache()) {
+                        cache->request_replacement_refresh();
+                        LOG_INFO("Custom textures read again (F9)");
+                    }
+                keyboard.key(emuenv, event.key.scancode, true);
             } else if (event.key.key == SDLK_F11 || (event.key.key == SDLK_RETURN && (event.key.mod & SDL_KMOD_ALT)))
                 SDL_SetWindowFullscreen(window, !(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN));
             else if (event.key.key == SDLK_F12) {
@@ -1439,6 +1745,10 @@ int run(Profile &profile, int argc, char *argv[]) {
             break;
         case SDL_EVENT_WINDOW_FOCUS_GAINED:
             touch.renderer_focused = true;
+#ifdef __ANDROID__
+            if (menu)
+                refresh_android_drivers();
+#endif
             break;
         case SDL_EVENT_WINDOW_FOCUS_LOST:
             keyboard.release_all(emuenv);
@@ -1522,9 +1832,21 @@ int run(Profile &profile, int argc, char *argv[]) {
                 SDL_Event quit{};
                 quit.type = SDL_EVENT_QUIT;
                 SDL_PushEvent(&quit);
-            } else if (menu->close_requested())
+            }
+#ifdef __ANDROID__
+            else if (touch_editor_requested)
+                close_menu();
+#endif
+            else if (menu->close_requested())
                 close_menu();
         }
+#ifdef __ANDROID__
+        if (touch_editor_open && android_touch_editor_closed()) {
+            touch_editor_open = false;
+            release_menu_pause();
+            LOG_INFO("Touch layout editor: closed");
+        }
+#endif
         {
             // Select (Back, View) held for a second on any gamepad: the menu, open or closed
             bool select = false;
@@ -1550,6 +1872,9 @@ int run(Profile &profile, int argc, char *argv[]) {
         // the first ticks, before the game creates its textures
         if (!mipmaps_set && emuenv.renderer) {
             mipmaps_set = true;
+#ifdef __ANDROID__
+            android_driver_clear_startup_guard();
+#endif
             const bool mipmaps = settings.values.get_bool("display.mipmaps");
             emuenv.renderer->generate_mips = mipmaps;
             emuenv.renderer->smooth_mip_sampling = mipmaps && profile.smooth_mip_sampling;
@@ -1630,6 +1955,25 @@ int run(Profile &profile, int argc, char *argv[]) {
         for (const auto &[count, dir] : records)
             record_frames(emuenv, fs_utils::utf8_to_path(dir), count);
         const bool ime = is_any_ime_active(emuenv);
+#ifdef __ANDROID__
+        if (swipe_camera_available) {
+            float dx, dy;
+            const bool cancelled = android_take_swipe_camera_motion(dx, dy);
+            const bool blocked = menu || touch_editor_open || ime;
+            if (swipe_camera_active && (cancelled || blocked)) {
+                swipe_camera.clear(emuenv);
+                swipe_camera_active = false;
+            }
+            if (!blocked) {
+                if (dx != 0 || dy != 0) {
+                    swipe_camera.motion(dx, dy);
+                    swipe_camera_active = true;
+                }
+                if (swipe_camera_active)
+                    swipe_camera.update(emuenv, SDL_GetTicksNS());
+            }
+        }
+#endif
         // the mouse camera: the cursor is captured while the player wants it and the game has the window
         // to itself (no settings menu, no text dialog)
         if (window && has_mouse_camera) {

@@ -31,9 +31,14 @@
 #define WIN32_LEAN_AND_MEAN
 #include <Windows.h>
 #else
+#include <util/crash_summary.h>
+#include <atomic>
 #include <csignal>
+#include <cstdio>
+#include <dlfcn.h>
 #include <sys/mman.h>
 #include <unistd.h>
+#include <unwind.h>
 #endif
 #ifdef __APPLE__
 #include <mach/mach.h>
@@ -659,6 +664,129 @@ static void register_access_violation_handler(const AccessViolationHandler &hand
 
 #else
 
+struct PosixUnwindState {
+    uintptr_t *frames;
+    size_t count;
+    size_t max_frames;
+};
+
+static _Unwind_Reason_Code posix_unwind_callback(_Unwind_Context *ctx, void *arg) noexcept {
+    auto *state = static_cast<PosixUnwindState *>(arg);
+    if (state->count >= state->max_frames)
+        return _URC_END_OF_STACK;
+    const uintptr_t ip = _Unwind_GetIP(ctx);
+    if (ip == 0)
+        return _URC_END_OF_STACK;
+    state->frames[state->count++] = ip;
+    return _URC_NO_REASON;
+}
+
+static const char *short_module_name(const char *path) noexcept {
+    if (!path || !path[0])
+        return "?";
+    const char *slash = std::strrchr(path, '/');
+    return (slash && slash[1]) ? (slash + 1) : path;
+}
+
+static void log_posix_frame(int idx, uintptr_t ip, char *summary_frames, size_t summary_frames_size, size_t &summary_len, int max_summary_frames) noexcept {
+    Dl_info dl_info{};
+    const bool resolved = dladdr(reinterpret_cast<const void *>(ip), &dl_info) != 0;
+    const char *mod = resolved ? short_module_name(dl_info.dli_fname) : "?";
+    const uintptr_t offset = (resolved && dl_info.dli_fbase) ? (ip - reinterpret_cast<uintptr_t>(dl_info.dli_fbase)) : ip;
+
+    if (summary_frames && idx < max_summary_frames)
+        logging::append_crash_frame(summary_frames, summary_frames_size, summary_len, idx, mod, static_cast<uint64_t>(offset));
+
+    if (resolved && dl_info.dli_sname && dl_info.dli_sname[0]) {
+        const uintptr_t sym_offset = ip - reinterpret_cast<uintptr_t>(dl_info.dli_saddr);
+        LOG_CRITICAL("  #{:02} {}+0x{:x} {}+0x{:x}", idx, mod, offset, dl_info.dli_sname, sym_offset);
+    } else {
+        LOG_CRITICAL("  #{:02} {}+0x{:x}", idx, mod, offset);
+    }
+}
+
+static void log_posix_fault(int sig, const siginfo_t *info, const ucontext_t *context, bool is_executing, bool is_writing) noexcept {
+    static std::atomic<bool> in_fault_log{ false };
+    if (in_fault_log.exchange(true, std::memory_order_acq_rel))
+        return;
+
+    const uintptr_t addr = reinterpret_cast<uintptr_t>(info->si_addr);
+    uintptr_t pc = 0;
+    uintptr_t lr = 0;
+#if defined(__aarch64__)
+#if defined(__APPLE__)
+    pc = static_cast<uintptr_t>(context->uc_mcontext->__ss.__pc);
+    lr = static_cast<uintptr_t>(context->uc_mcontext->__ss.__lr);
+#else
+    pc = static_cast<uintptr_t>(context->uc_mcontext.pc);
+    lr = static_cast<uintptr_t>(context->uc_mcontext.regs[30]);
+#endif
+#elif defined(__x86_64__)
+#if defined(__APPLE__)
+    pc = static_cast<uintptr_t>(context->uc_mcontext->__ss.__rip);
+#else
+    pc = static_cast<uintptr_t>(context->uc_mcontext.gregs[REG_RIP]);
+#endif
+#elif defined(__arm__)
+    pc = static_cast<uintptr_t>(context->uc_mcontext.arm_pc);
+    lr = static_cast<uintptr_t>(context->uc_mcontext.arm_lr);
+#endif
+
+    const char *sig_name = (sig == SIGBUS) ? "SIGBUS" : "SIGSEGV";
+    const char *op_name = is_executing ? "exec" : (is_writing ? "write" : "read");
+
+    LOG_CRITICAL("Unhandled access to 0x{:X} ({} {}, pc=0x{:x}, lr=0x{:x})", addr, sig_name, op_name, pc, lr);
+
+    char top_frames[640]{};
+    size_t summary_len = 0;
+    int frame_idx = 0;
+    constexpr int max_summary_frames = 16;
+
+    if (pc != 0)
+        log_posix_frame(frame_idx++, pc, top_frames, sizeof(top_frames), summary_len, max_summary_frames);
+
+    uintptr_t unwound[32]{};
+    PosixUnwindState unwind_state{ unwound, 0, sizeof(unwound) / sizeof(unwound[0]) };
+    _Unwind_Backtrace(posix_unwind_callback, &unwind_state);
+
+    // If the unwinder crossed the signal trampoline, skip frames at or before the faulting PC.
+    size_t start = 0;
+    bool found_pc = false;
+    if (pc != 0) {
+        for (size_t i = 0; i < unwind_state.count; i++) {
+            const uintptr_t ip = unwound[i];
+            if (ip == pc || (ip > pc && ip - pc <= 16) || (pc > ip && pc - ip <= 16)) {
+                start = i + 1;
+                found_pc = true;
+                break;
+            }
+        }
+    }
+
+    if (!found_pc) {
+        if (lr != 0 && lr != pc)
+            log_posix_frame(frame_idx++, lr, top_frames, sizeof(top_frames), summary_len, max_summary_frames);
+        // Skip our own fault-logging and signal-handler frames if the unwinder couldn't match PC.
+        if (unwind_state.count > 2)
+            start = 2;
+        else
+            start = unwind_state.count;
+    }
+
+    for (size_t i = start; i < unwind_state.count && frame_idx < 24; i++) {
+        if (unwound[i] == 0 || (frame_idx == 1 && unwound[i] == pc))
+            continue;
+        log_posix_frame(frame_idx++, unwound[i], top_frames, sizeof(top_frames), summary_len, max_summary_frames);
+    }
+
+    char reason[160]{};
+    char summary[840]{};
+    std::snprintf(reason, sizeof(reason), "%s %s 0x%llx", sig_name, op_name, static_cast<unsigned long long>(addr));
+    logging::format_crash_summary(summary, sizeof(summary), reason, top_frames);
+    LOG_CRITICAL("{}", summary);
+    logging::flush();
+}
+
 static void signal_handler(int sig, siginfo_t *info, void *uct) noexcept {
     auto context = static_cast<ucontext_t *>(uct);
 
@@ -700,7 +828,7 @@ static void signal_handler(int sig, siginfo_t *info, void *uct) noexcept {
         }
     }
 
-    LOG_CRITICAL("Unhandled access to 0x{:X}", reinterpret_cast<uintptr_t>(info->si_addr));
+    log_posix_fault(sig, info, context, is_executing, is_writing);
     raise(SIGTRAP);
     return;
 }
