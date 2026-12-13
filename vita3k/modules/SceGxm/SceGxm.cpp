@@ -2341,7 +2341,11 @@ EXPORT(int, sceGxmDisplayQueueAddEntry, Ptr<SceGxmSyncObject> oldBuffer, Ptr<Sce
             active_renderer_context = immediate_context->first->renderer.get();
     }
 
-    renderer::send_single_command(*emuenv.renderer, nullptr, renderer::CommandOpcode::NewFrame, false, frame, &emuenv.display, active_renderer_context, renderer::game_aspect::pending.exchange(0.f));
+    const float aspect = renderer::game_aspect::enabled ? renderer::game_aspect::frames.finish() : 0.f;
+    static const bool trace_aspect = std::getenv("VITA3K_TRACE_ASPECT") != nullptr;
+    if (trace_aspect)
+        LOG_INFO("Frame aspect {} drawable {}", aspect, renderer::game_aspect::drawable.load());
+    renderer::send_single_command(*emuenv.renderer, nullptr, renderer::CommandOpcode::NewFrame, false, frame, &emuenv.display, active_renderer_context, aspect);
 
     return 0;
 }

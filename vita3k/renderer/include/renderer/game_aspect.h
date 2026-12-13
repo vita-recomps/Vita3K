@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <cstdint>
+#include <mutex>
 
 namespace renderer::game_aspect {
 // Optional single-game frontend. Keep the camera decision with the queued
 // scenes and presentation, even when the guest is several frames ahead.
 inline std::atomic<float> drawable{ 0 };
-inline std::atomic<float> pending{ 0 };
 inline std::atomic<bool> enabled{ false };
 inline bool (*is_ui)(const uint8_t *, const uint8_t *) = nullptr;
 // Optional normalized pivot for world-space labels rendered as HUD text.
@@ -16,9 +17,58 @@ inline bool (*label_anchor)(const uint8_t *, uint32_t, float &, float &) = nullp
 inline thread_local float scene = 0;
 inline std::atomic<float> presented{ 0 };
 
+// Guest camera updates can run ahead of scene submission. Keep one decision
+// per update, including zero for an unsupported drawable. A camera arriving
+// after the first scene belongs to a later frame, even during HUD submission.
+class FrameAspects {
+    std::mutex mutex;
+    // At 120 Hz we observed up to two updates ahead of the current frame.
+    // Bound the backlog so abandoned frames cannot accumulate indefinitely.
+    std::array<float, 3> pending{};
+    unsigned count = 0;
+    float current = 0;
+    bool started = false;
+
+    float take() {
+        if (!count)
+            return 0;
+        const float aspect = pending[0];
+        for (unsigned i = 1; i < count; ++i)
+            pending[i - 1] = pending[i];
+        --count;
+        return aspect;
+    }
+
+public:
+    void camera(float aspect) {
+        const std::lock_guard lock(mutex);
+        if (count == pending.size())
+            take();
+        pending[count++] = aspect;
+    }
+
+    float for_scene() {
+        const std::lock_guard lock(mutex);
+        if (!started) {
+            current = take();
+            started = true;
+        }
+        return current;
+    }
+
+    float finish() {
+        const std::lock_guard lock(mutex);
+        const float aspect = started ? current : take();
+        started = false;
+        return aspect;
+    }
+};
+
+inline FrameAspects frames;
+
 inline float begin_camera() {
     const float a = drawable.load();
-    pending = a;
+    frames.camera(a);
     return a;
 }
 } // namespace renderer::game_aspect

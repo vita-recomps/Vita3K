@@ -33,7 +33,7 @@ set_tests_properties(frame_pacing PROPERTIES TIMEOUT 60)
 
 add_executable(native_resolution_tests ../../games/ss-delta/tests/native_resolution_tests.cpp)
 target_compile_features(native_resolution_tests PRIVATE cxx_std_20)
-target_include_directories(native_resolution_tests PRIVATE ../../games/ss-delta)
+target_include_directories(native_resolution_tests PRIVATE ../../games/ss-delta ../../renderer/include)
 add_test(NAME native_resolution COMMAND native_resolution_tests)
 set_tests_properties(native_resolution PROPERTIES TIMEOUT 60)
 

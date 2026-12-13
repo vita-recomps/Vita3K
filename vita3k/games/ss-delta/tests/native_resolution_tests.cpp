@@ -1,5 +1,6 @@
 #include "native_resolution.h"
 #include "quest_aspect.h"
+#include <renderer/game_aspect.h>
 
 #include <array>
 #include <bit>
@@ -29,6 +30,39 @@ uint32_t read_word(const uint8_t *bytes, size_t offset) {
     uint32_t value;
     std::memcpy(&value, bytes + offset, sizeof(value));
     return value;
+}
+
+void check_frame_aspects() {
+    renderer::game_aspect::FrameAspects frames;
+    constexpr float wide = 32.f / 9.f;
+    constexpr float tall = 16.f / 10.f;
+    check(frames.for_scene() == 0, "book starts fitted");
+    frames.camera(wide);
+    check(frames.for_scene() == 0 && frames.finish() == 0, "late camera cannot expand a book frame");
+    check(frames.for_scene() == wide, "quest begins wide");
+    frames.camera(tall);
+    check(frames.for_scene() == wide && frames.finish() == wide, "resize between world and HUD");
+    check(frames.for_scene() == tall && frames.finish() == tall, "resized camera survives previous flip");
+
+    // Two camera updates between submissions, followed by none.
+    for (int i = 0; i < 1000; ++i) {
+        frames.camera(wide);
+        frames.camera(wide);
+        for (int j = 0; j < 2; ++j)
+            check(frames.for_scene() == wide && frames.finish() == wide, "lost queued quest camera");
+    }
+    check(frames.for_scene() == 0 && frames.finish() == 0, "journal immediately returns to fitted");
+    frames.camera(0);
+    frames.camera(tall);
+    check(frames.for_scene() == 0 && frames.finish() == 0, "unsupported drawable preserves ordering");
+    check(frames.finish() == tall && frames.finish() == 0, "submission without scenes");
+
+    frames.camera(wide);
+    for (int i = 0; i < 3; ++i)
+        frames.camera(tall);
+    for (int i = 0; i < 3; ++i)
+        check(frames.for_scene() == tall && frames.finish() == tall, "discard oldest on overflow");
+    check(frames.finish() == 0, "bounded backlog drained");
 }
 
 void check_mode(int id, Mode expected) {
@@ -61,6 +95,7 @@ void check_mode(int id, Mode expected) {
 }
 
 int main() {
+    check_frame_aspects();
     using ss_delta::quest_aspect::is_ui;
     using ss_delta::quest_aspect::label_anchor;
     std::array<uint8_t, 36 * 24> label{};
