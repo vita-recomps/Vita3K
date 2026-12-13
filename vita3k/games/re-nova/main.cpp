@@ -108,6 +108,7 @@ bool apply_frame_rate(EmuEnvState &emuenv, int current, int requested) {
 const char *patch_build(uintmax_t size) {
     switch (size) {
     case 154735600: return "Japanese (no English patch)";
+    case 239715792: return "Arks-Layer v1.1.0";
     case 233072176: return "Arks-Layer 1.0 (v1.0.1 download)";
     case 232657896: return "Arks-Layer August 2024 (update recommended)";
     default: return "Unknown archive build";
