@@ -16,7 +16,8 @@
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
 #include "menu_i18n.h"
-#include "menu_translations.h"
+#include "../../games/shinobido2/menu_translations.h"
+#include "../../games/ss-delta/menu_translations.h"
 
 #include <util/system.h>
 
@@ -182,9 +183,24 @@ int main() {
     expect(lookup_menu_string(game_tr, "chinese_s", "choice.game.menu_language.korean").empty(), "menu_language choices stay native");
     expect(!lookup_menu_string(game_tr, "chinese_s", "choice.game.menu_language.auto").empty(), "menu_language auto is localized");
 
-    // 7. Full catalog completeness & placeholder parity audit across all 8 non-English languages
+    // 7. Full catalog completeness & placeholder parity audit across all non-English languages
     audit_catalog("frontend", frontend_menu_translations());
     audit_catalog("ss-delta", game_tr);
+    const auto &shinobi = shinobido2::menu_translations();
+    audit_catalog("shinobido2", shinobi);
+    for (const auto &lang : menu_languages()) {
+        if (lang == "english")
+            continue;
+        for (const auto *key : { "audio.effects", "display.frame_rate", "game.language", "game.skip_intro",
+                 "game.left_stick_sensitivity", "game.right_stick_sensitivity", "cheats.infinite_health",
+                 "cheats.infinite_tools", "cheats.one_hit_kills", "cheats.max_money", "cheats.max_stats" }) {
+            for (const auto *suffix : { ".title", ".help" }) {
+                const auto id = std::string("setting.") + key + suffix;
+                expect(!lookup_menu_string(shinobi, lang, id).empty(), "shinobido2 " + lang + " missing " + id);
+            }
+        }
+        expect(!lookup_menu_string(shinobi, lang, "touch.caution").empty(), "shinobido2 " + lang + " missing caution");
+    }
 
     if (failures > 0) {
         std::cerr << failures << " test(s) failed.\n";

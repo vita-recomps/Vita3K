@@ -597,6 +597,7 @@ if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux" OR APPLE OR ANDROID)
 		games/ss-delta/ss-delta.ico games/ss-delta/ss-delta.rc)
 	# Shinobido 2: Revenge of Zen (PCSE00015)
 	add_game(shinobido2 games/shinobido2/main.cpp games/shinobido2/saves.cpp games/shinobido2/saves.h
+		games/shinobido2/menu_translations.cpp games/shinobido2/menu_translations.h
 		games/shinobido2/shinobido2.ico games/shinobido2/shinobido2.rc)
 	# Killzone Mercenary (PCSF00403)
 	add_game(vekta-mercenary games/vekta-mercenary/main.cpp)

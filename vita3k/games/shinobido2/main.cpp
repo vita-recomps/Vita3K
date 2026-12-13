@@ -20,6 +20,7 @@
 
 #include "../../game-frontend/button_labels.h"
 #include "../../game-frontend/profile.h"
+#include "menu_translations.h"
 #include "saves.h"
 
 #include <config/state.h>
@@ -110,7 +111,7 @@ game_frontend::IniSection game_layout() {
     game_frontend::SettingSpec language{ "language", Kind::Choice, "english", 0, 0, { "english", "french", "spanish", "german", "italian", "chinese_t" },
         "Language for game text and Vita dialogs. The available languages depend on your edition. Restart to apply." };
     language.title = "Language";
-    language.choice_labels = { "English", "French", "Spanish", "German", "Italian", "Traditional Chinese" };
+    language.choice_labels = { "English", "Français", "Español", "Deutsch", "Italiano", "繁體中文" };
     game_frontend::SettingSpec skip_intro{ "skip_intro", Kind::Bool, "false", 0, 0, {},
         "Skip the company logos at start: the opening movie follows the loading screen at once (Start\n"
         "skips that, as on the Vita)." };
@@ -123,7 +124,7 @@ game_frontend::IniSection game_layout() {
         "Scale the right gamepad stick (camera). Takes effect immediately." };
     right_stick.title = "Right stick sensitivity";
     right_stick.live = true;
-    return { "game", "", { language, skip_intro, game_frontend::button_labels_setting(), left_stick, right_stick, layout::repatch() } };
+    return { "game", "", { language, layout::menu_language(), skip_intro, game_frontend::button_labels_setting(), left_stick, right_stick, layout::repatch() } };
 }
 
 // [cheats]: switched in the settings menu while the game runs (apply_cheats)
@@ -857,6 +858,8 @@ int main(int argc, char *argv[]) {
     profile.name = "Shinobido 2: Revenge of Zen";
     profile.id = "shinobido2";
     profile.ini = ini_layout();
+    profile.menu_translations = shinobido2::menu_translations();
+    profile.icon_resource = true;
     profile.default_touches = { { "caution", 896, 260, "F", "righttrigger", "Caution (touch)" } };
     profile.touch_targets["caution"] = caution_eye;
     // crouching (sneaking, clinging to a wall) is R held: on a phone's on-screen controls, a toggle holds

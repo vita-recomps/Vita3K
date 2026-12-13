@@ -574,7 +574,7 @@ SettingSpec menu_language() {
     labels.insert(labels.end(), native.begin(), native.end());
     SettingSpec s{ "menu_language", Kind::Choice, "auto", 0, 0, std::move(choices),
         "Language of this settings menu: auto (uses the Game Language setting if supported by the menu, otherwise English),\n"
-        "english, french, spanish, german, italian, portuguese, chinese_t, chinese_s, korean.\n"
+        "english, french, spanish, german, italian, portuguese, chinese_t, chinese_s, korean, russian, japanese.\n"
         "Takes effect immediately." };
     s.live = true;
     s.title = "Menu language";

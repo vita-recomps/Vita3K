@@ -59,9 +59,10 @@ if(TARGET util AND TARGET miniz AND TARGET yaml-cpp AND NOT CMAKE_CROSSCOMPILING
     set_tests_properties(native_build_check PROPERTIES TIMEOUT 60)
 endif()
 
-add_executable(menu_i18n_tests menu_i18n_tests.cpp ../../game-frontend/menu_i18n.cpp ../../games/ss-delta/menu_translations.cpp)
+add_executable(menu_i18n_tests menu_i18n_tests.cpp ../../game-frontend/menu_i18n.cpp
+    ../../games/ss-delta/menu_translations.cpp ../../games/shinobido2/menu_translations.cpp)
 target_compile_features(menu_i18n_tests PRIVATE cxx_std_20)
-target_include_directories(menu_i18n_tests PRIVATE ../include ../../game-frontend ../../games/ss-delta)
+target_include_directories(menu_i18n_tests PRIVATE ../include ../../game-frontend)
 if(MSVC)
     target_compile_options(menu_i18n_tests PRIVATE /utf-8)
 endif()
