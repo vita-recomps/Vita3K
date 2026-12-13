@@ -109,6 +109,7 @@ COMMAND(new_frame) {
     if (trace_aspect && presented != game_aspect::presented.load())
         LOG_INFO("Presentation aspect changed to {} (camera {})", presented, camera_aspect);
     game_aspect::presented = presented;
+    game_aspect::loading_before_camera = !camera_aspect && game_aspect::framing == game_aspect::Framing::Expanded;
     game_aspect::framing = game_aspect::Framing::Camera;
 
     if (next_frame) {

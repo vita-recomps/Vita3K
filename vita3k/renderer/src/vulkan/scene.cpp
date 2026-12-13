@@ -870,7 +870,10 @@ void draw(VKContext &context, SceGxmPrimitiveType type, SceGxmIndexFormat format
         const auto *hash = program.renderer_data->hash.data();
         if (effect_candidate && data)
             game_aspect::framing = game_aspect::screen_framing(hash, data, stride);
-        if (aspect > 0.f && game_aspect::framing == game_aspect::Framing::Camera)
+        // A camera may initialize midway through the burst. Its first
+        // draws precede the rotating sprites that identify this frame.
+        // Keep those layers together without carrying over presentation.
+        if (aspect > 0.f && !game_aspect::loading_before_camera && game_aspect::framing == game_aspect::Framing::Camera)
             fit_ui = game_aspect::is_ui(hash, stride == 24 ? data : nullptr, vertices);
         if (fit_ui && data && game_aspect::hud_anchor)
             game_aspect::hud_anchor(data, vertices, stride, aspect, anchor_x, anchor_y);

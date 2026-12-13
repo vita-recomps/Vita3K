@@ -179,6 +179,11 @@ int main() {
             std::memcpy(background.data() + i * 24, xy, sizeof(xy));
         }
         check(screen_framing(sprite.data(), background.data(), 24) == Framing::Fitted, "loading book hides camera initialization");
+        for (int i = 0; i < 4; ++i) {
+            const float xy[] = { i % 2 ? -10.23f : 969.99f, i < 2 ? 549.67f : -6.23f };
+            std::memcpy(background.data() + i * 24, xy, sizeof(xy));
+        }
+        check(screen_framing(sprite.data(), background.data(), 24) == Framing::Fitted, "zooming loading book");
         check(screen_framing(sprite.data(), quad.data(), 24) == Framing::Camera, "regular fullscreen draw keeps its camera");
         std::array<uint8_t, 192> halves{};
         constexpr float zoom[8][2] = { { -528, 272 }, { 1488, 272 }, { -528, 843 }, { 1488, 843 },

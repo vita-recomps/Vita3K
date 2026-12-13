@@ -113,12 +113,21 @@ inline renderer::game_aspect::Framing screen_framing(const uint8_t *hash, const 
     for (int i = 0; i < 8; ++i)
         prefix = (prefix << 8) | hash[i];
     // A one-frame camera initialization occurs behind the loading book.
-    // Its background has a half-pixel bleed on all four sides.
+    // Its 961x545 background scales by up to 20% while the center
+    // moves from (480,272) to (478.8,269.2). Initialization can occur
+    // at a different point in this animation at each frame rate.
     if (stride == 24 && (prefix == 0xfd8e9c7b025c887bULL || prefix == 0xf1719325d55f689bULL || prefix == 0x1782d254a4440321ULL)) {
+        float right;
+        std::memcpy(&right, quad, sizeof(right));
+        const float t = (right - 960.5f) / 94.9f;
+        if (!(t >= 0.f && t <= 1.001f))
+            return Framing::Camera;
         for (unsigned i = 0; i < 4; ++i) {
             float xy[2];
             std::memcpy(xy, quad + i * stride, sizeof(xy));
-            if (xy[0] != (i % 2 ? -0.5f : 960.5f) || xy[1] != (i < 2 ? 544.5f : -0.5f))
+            const float x = i % 2 ? -0.5f - 97.3f * t : right;
+            const float y = i < 2 ? 544.5f + 51.7f * t : -0.5f - 57.3f * t;
+            if (!(std::abs(xy[0] - x) < 0.05f && std::abs(xy[1] - y) < 0.05f))
                 return Framing::Camera;
         }
         return Framing::Fitted;

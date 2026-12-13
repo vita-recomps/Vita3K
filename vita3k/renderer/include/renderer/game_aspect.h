@@ -21,6 +21,7 @@ inline float (*counter_inset)(float) = nullptr;
 enum class Framing { Camera, Fitted, Expanded };
 inline Framing (*screen_framing)(const uint8_t *, const uint8_t *, uint32_t) = nullptr;
 inline thread_local Framing framing = Framing::Camera;
+inline thread_local bool loading_before_camera = false;
 inline thread_local float scene = 0;
 inline std::atomic<float> presented{ 0 };
 
