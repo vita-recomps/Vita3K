@@ -16,6 +16,11 @@ inline bool (*is_ui)(const uint8_t *, const uint8_t *, uint32_t) = nullptr;
 inline void (*hud_anchor)(const uint8_t *, uint32_t, uint32_t, float, float &, float &) = nullptr;
 // Optional vertical inset for the diagnostic overlay, in viewport heights.
 inline float (*counter_inset)(float) = nullptr;
+// Full-screen art can precede its camera or cover a camera being initialized.
+// These overrides belong to a single presented frame.
+enum class Framing { Camera, Fitted, Expanded };
+inline Framing (*screen_framing)(const uint8_t *, const uint8_t *, uint32_t) = nullptr;
+inline thread_local Framing framing = Framing::Camera;
 inline thread_local float scene = 0;
 inline std::atomic<float> presented{ 0 };
 

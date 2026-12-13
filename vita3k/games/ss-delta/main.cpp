@@ -1248,6 +1248,9 @@ int main(int argc, char *argv[]) {
                 LOG_WARN("FSR requires Original aspect. Choose another filter and restart for expanded gameplay.");
             } else if (eboot_features && ss_delta::native_resolution::feature_list_has(*eboot_features, "quest_aspect")) {
                 renderer::game_aspect::is_ui = ss_delta::quest_aspect::is_ui;
+                // Older modules still use the fitted camera for introductions.
+                if (ss_delta::native_resolution::feature_list_has(*eboot_features, "quest_intro_aspect"))
+                    renderer::game_aspect::screen_framing = ss_delta::quest_aspect::screen_framing;
                 renderer::game_aspect::counter_inset = ss_delta::quest_aspect::counter_inset;
                 renderer::game_aspect::hud_anchor = ss_delta::quest_aspect::hud_anchor;
                 ss_delta::quest_aspect::placement = ss_delta::quest_aspect::parse_placement(values.get("display.hud_placement"));

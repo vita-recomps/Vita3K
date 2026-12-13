@@ -852,7 +852,8 @@ void draw(VKContext &context, SceGxmPrimitiveType type, SceGxmIndexFormat format
     const float aspect = game_aspect::scene;
     bool fit_ui = false;
     float anchor_x = 0.5f, anchor_y = 0.5f;
-    if (aspect > 0.f && game_aspect::is_ui) {
+    const bool effect_candidate = game_aspect::screen_framing && max_index == 3 && (count == 4 || count == 6);
+    if (game_aspect::framing == game_aspect::Framing::Camera && game_aspect::is_ui && (aspect > 0.f || effect_candidate)) {
         const auto &program = *context.record.vertex_program.get(mem);
         const auto stream = context.record.vertex_streams[0].data;
         const uint32_t stride = program.streams.empty() ? 0 : program.streams[0].stride;
@@ -866,7 +867,11 @@ void draw(VKContext &context, SceGxmPrimitiveType type, SceGxmIndexFormat format
             if (stream.address() <= UINT32_MAX - bytes && is_valid_addr_range(mem, stream.address(), stream.address() + bytes))
                 data = stream.get(mem);
         }
-        fit_ui = game_aspect::is_ui(program.renderer_data->hash.data(), stride == 24 ? data : nullptr, vertices);
+        const auto *hash = program.renderer_data->hash.data();
+        if (effect_candidate && data)
+            game_aspect::framing = game_aspect::screen_framing(hash, data, stride);
+        if (aspect > 0.f && game_aspect::framing == game_aspect::Framing::Camera)
+            fit_ui = game_aspect::is_ui(hash, stride == 24 ? data : nullptr, vertices);
         if (fit_ui && data && game_aspect::hud_anchor)
             game_aspect::hud_anchor(data, vertices, stride, aspect, anchor_x, anchor_y);
     }

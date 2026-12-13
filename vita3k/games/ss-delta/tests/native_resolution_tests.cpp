@@ -170,8 +170,16 @@ int main() {
             bytes[i] = static_cast<uint8_t>(prefix >> (56 - 8 * i));
         return bytes;
     };
+    using renderer::game_aspect::Framing;
     for (auto prefix : { 0xfd8e9c7b025c887bULL, 0xf1719325d55f689bULL, 0x1782d254a4440321ULL }) {
         const auto sprite = hash(prefix);
+        std::array<uint8_t, 96> background{};
+        for (int i = 0; i < 4; ++i) {
+            const float xy[] = { i % 2 ? -0.5f : 960.5f, i < 2 ? 544.5f : -0.5f };
+            std::memcpy(background.data() + i * 24, xy, sizeof(xy));
+        }
+        check(screen_framing(sprite.data(), background.data(), 24) == Framing::Fitted, "loading book hides camera initialization");
+        check(screen_framing(sprite.data(), quad.data(), 24) == Framing::Camera, "regular fullscreen draw keeps its camera");
         std::array<uint8_t, 192> halves{};
         constexpr float zoom[8][2] = { { -528, 272 }, { 1488, 272 }, { -528, 843 }, { 1488, 843 },
             { 1488, 272 }, { -528, 272 }, { 1488, -299 }, { -528, -299 } };
@@ -194,6 +202,32 @@ int main() {
     }
     for (auto prefix : { 0xf13403754d1fe1c7ULL, 0x89ec6d31b9b6a0e5ULL, 0x38b4c6bf118010d8ULL })
         check(is_ui(hash(prefix).data(), quad.data()), "regional text");
+    for (auto prefix : { 0xf13403754d1fe1c7ULL, 0x89ec6d31b9b6a0e5ULL, 0x38b4c6bf118010d8ULL }) {
+        constexpr unsigned stride = 32;
+        std::array<uint8_t, 128> flash{};
+        constexpr float xy[4][2] = { { 1054.8f, 595.6f }, { -97.2f, 595.6f },
+            { 1054.8f, -57.2f }, { -97.2f, -57.2f } };
+        for (int i = 0; i < 4; ++i)
+            std::memcpy(flash.data() + i * stride, xy[i], sizeof(xy[i]));
+        const auto program = hash(prefix);
+        check(screen_framing(program.data(), flash.data(), stride) == Framing::Expanded, "intro burst uses expanded viewport");
+        const float displaced = 850.f;
+        std::memcpy(flash.data(), &displaced, sizeof(displaced));
+        check(screen_framing(program.data(), flash.data(), stride) == Framing::Camera, "off-center sprite stays fitted");
+        for (int i = 0; i < 4; ++i) {
+            const float burst[] = { i % 2 ? 319.2f : 639.2f, i < 2 ? 422.2f : 102.2f };
+            std::memcpy(flash.data() + i * stride, burst, sizeof(burst));
+        }
+        check(screen_framing(program.data(), flash.data(), stride) == Framing::Expanded, "burst before the first camera");
+        check(screen_framing(program.data(), flash.data(), 24) == Framing::Camera, "unrelated sprite stream");
+        for (const auto &pivot : { std::array{ 479.2f, 262.2f }, std::array{ 469.f, 226.5f } }) {
+            for (int i = 0; i < 4; ++i) {
+                const float small[] = { pivot[0] + (i % 2 ? -1.f : 1.f), pivot[1] + (i < 2 ? -1.f : 1.f) };
+                std::memcpy(flash.data() + i * stride, small, sizeof(small));
+            }
+            check(screen_framing(program.data(), flash.data(), stride) == Framing::Expanded, "shrinking burst layer keeps the full viewport");
+        }
+    }
     check(!is_ui(hash(0).data(), nullptr), "unknown shader");
     check(setting_mode("true") == 0 && setting_mode("false") == 1 && setting_mode("640x368") == 2 && setting_mode("half") == 3, "display choices");
     constexpr std::array expected = { Mode{ 960, 544 }, Mode{ 720, 408 }, Mode{ 640, 368 }, Mode{ 480, 272 } };
@@ -232,10 +266,11 @@ int main() {
     check(feature_list_has("blitz_frame_time\tgraphics_pool\n", "graphics_pool"), "whitespace delimiters");
     check(missing_eboot_features("").size() == expected_eboot_features.size(), "stale pre-features eboot misses all");
     const auto partial_missing = missing_eboot_features("blitz_frame_time loading_race");
-    check(partial_missing.size() == 4 && partial_missing[0] == "short_teleport_frame_time"
-            && partial_missing[1] == "graphics_pool" && partial_missing[2] == "high_fps_physics_and_result" && partial_missing[3] == "quest_aspect",
+    check(partial_missing.size() == 5 && partial_missing[0] == "short_teleport_frame_time"
+            && partial_missing[1] == "graphics_pool" && partial_missing[2] == "high_fps_physics_and_result" && partial_missing[3] == "quest_aspect"
+            && partial_missing[4] == "quest_intro_aspect",
         "partial missing features");
-    check(missing_eboot_features("blitz_frame_time short_teleport_frame_time loading_race graphics_pool high_fps_physics_and_result quest_aspect").empty(),
+    check(missing_eboot_features("blitz_frame_time short_teleport_frame_time loading_race graphics_pool high_fps_physics_and_result quest_aspect quest_intro_aspect").empty(),
         "up-to-date eboot has no missing features");
 
     std::cout << "PASS native modes, display choices, graphics_pool fallback, eboot features, per-mode depth UVs, table-only changes, idempotency and " << cases << " bounds cases\n";

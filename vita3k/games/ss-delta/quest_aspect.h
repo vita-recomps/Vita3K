@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 
+#include <renderer/game_aspect.h>
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -101,6 +103,45 @@ inline void hud_anchor(const uint8_t *vertices, uint32_t count, uint32_t stride,
         x += offset;
     else if (gauge || (arrow && right <= 45))
         x -= offset;
+}
+
+inline renderer::game_aspect::Framing screen_framing(const uint8_t *hash, const uint8_t *quad, uint32_t stride) {
+    using renderer::game_aspect::Framing;
+    if (!quad)
+        return Framing::Camera;
+    uint64_t prefix = 0;
+    for (int i = 0; i < 8; ++i)
+        prefix = (prefix << 8) | hash[i];
+    // A one-frame camera initialization occurs behind the loading book.
+    // Its background has a half-pixel bleed on all four sides.
+    if (stride == 24 && (prefix == 0xfd8e9c7b025c887bULL || prefix == 0xf1719325d55f689bULL || prefix == 0x1782d254a4440321ULL)) {
+        for (unsigned i = 0; i < 4; ++i) {
+            float xy[2];
+            std::memcpy(xy, quad + i * stride, sizeof(xy));
+            if (xy[0] != (i % 2 ? -0.5f : 960.5f) || xy[1] != (i < 2 ? 544.5f : -0.5f))
+                return Framing::Camera;
+        }
+        return Framing::Fitted;
+    }
+    // The rotating burst starts before the first quest shot.
+    if (stride != 32 || (prefix != 0xf13403754d1fe1c7ULL && prefix != 0x89ec6d31b9b6a0e5ULL && prefix != 0x38b4c6bf118010d8ULL))
+        return Framing::Camera;
+    float sum_x = 0.f, sum_y = 0.f, min_radius_sq = 1e9f;
+    for (unsigned i = 0; i < 4; ++i) {
+        float xy[2];
+        std::memcpy(xy, quad + i * stride, sizeof(xy));
+        const float dx = xy[0] - 478.8f, dy = xy[1] - 269.2f;
+        min_radius_sq = std::min(min_radius_sq, dx * dx + dy * dy);
+        sum_x += xy[0];
+        sum_y += xy[1];
+    }
+    const float x = sum_x * 0.25f, y = sum_y * 0.25f;
+    // The two loading layers loop independently and shrink to a point.
+    // Either may be the only layer submitted on a given frame.
+    const bool burst = (std::abs(x - 479.2f) < 0.1f && std::abs(y - 262.2f) < 0.1f)
+        || (std::abs(x - 469.f) < 0.1f && std::abs(y - 226.5f) < 0.1f)
+        || (min_radius_sq >= 600.f * 600.f && std::abs(x - 478.8f) < 0.1f && std::abs(y - 269.2f) < 0.1f);
+    return burst ? Framing::Expanded : Framing::Camera;
 }
 
 inline bool is_ui(const uint8_t *hash, const uint8_t *quad, uint32_t vertices = 4) {
