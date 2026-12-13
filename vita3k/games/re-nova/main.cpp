@@ -147,7 +147,7 @@ game_frontend::IniSection multiplayer_settings() {
     network.desktop_only = true;
     SettingSpec adapter{ "adapter", Kind::Choice, "auto", 0, 0, { "auto" },
         "Choose the network adapter for LAN play. Auto uses the route to the first configured peer,\n"
-        "or the default network route. Changes apply after restart.", true };
+        "or the default network route. Changes apply after restart." };
     adapter.title = "Network adapter";
     adapter.choice_labels = { "Auto" };
     const auto addresses = net_utils::get_all_assigned_addrs();
