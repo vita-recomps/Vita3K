@@ -122,6 +122,40 @@ int main() {
     set_label(500.f, 260.f);
     label[12] = 0;
     check(!label_anchor(label.data(), 36, x, y), "different outline");
+    using namespace ss_delta::quest_aspect;
+    constexpr float wide = 32.f / 9.f;
+    check(parse_placement("centered") == Placement::Centered && parse_placement("edges") == Placement::Edges
+            && parse_placement("") == Placement::Balanced && parse_placement("invalid") == Placement::Balanced,
+        "placement options and fallback");
+    check(edge_offset(wide, Placement::Centered) == 0.f && edge_offset(16.f / 9.f, Placement::Edges) == 0.f
+            && edge_offset(1.6f, Placement::Balanced) == 0.f, "normal and centered layouts");
+    check(edge_offset(21.f / 9.f, Placement::Balanced) == 0.5f && edge_offset(wide, Placement::Edges) == 0.5f,
+        "full available width");
+    check(std::abs(edge_offset(wide, Placement::Balanced) * (wide - 960.f / 544.f)
+              - (21.f / 9.f - 960.f / 544.f) / 2.f) < 0.0001f, "balanced width cap");
+    placement = Placement::Edges;
+    set_label(43.f, 225.5f);
+    x = y = 0.5f;
+    hud_anchor(label.data(), 36, 24, wide, x, y);
+    check(x == 0.f && y == 0.5f, "left arrow label follows HUD");
+    set_label(710.f, 124.5f);
+    hud_anchor(label.data(), 36, 24, wide, x, y);
+    check(x == 0.75f && y == 0.25f, "world label ignores HUD placement");
+    const auto pivot = [&](float left, float top, float right, float bottom, unsigned stride = 24) {
+        std::array<uint8_t, 128> batch{};
+        for (int i = 0; i < 4; ++i) {
+            const float xy[] = { i % 2 ? right : left, i < 2 ? top : bottom };
+            std::memcpy(batch.data() + i * stride, xy, sizeof(xy));
+        }
+        x = y = 0.5f;
+        hud_anchor(batch.data(), 4, stride, wide, x, y);
+        return x;
+    };
+    check(pivot(5, 5, 165, 165) == 0 && pivot(118, 0, 482, 38) == 0, "life and health");
+    check(pivot(828, -12, 972, 132) == 1 && pivot(708, 346, 968, 544, 32) == 1, "compass and parchment");
+    check(pivot(360, 12, 600, 45) == 0.5f && pivot(0, 0, 960, 544) == 0.5f
+            && pivot(5, 400, 140, 540) == 0.5f, "center prompt, fade and touch control");
+    placement = Placement::Balanced;
     std::array<uint8_t, 96> quad{};
     const auto set_xy = [&](int index, float x, float y) {
         std::memcpy(quad.data() + index * 24, &x, sizeof(x));
@@ -138,8 +172,22 @@ int main() {
     };
     for (auto prefix : { 0xfd8e9c7b025c887bULL, 0xf1719325d55f689bULL, 0x1782d254a4440321ULL }) {
         const auto sprite = hash(prefix);
+        std::array<uint8_t, 192> halves{};
+        constexpr float zoom[8][2] = { { -528, 272 }, { 1488, 272 }, { -528, 843 }, { 1488, 843 },
+            { 1488, 272 }, { -528, 272 }, { 1488, -299 }, { -528, -299 } };
+        for (int i = 0; i < 8; ++i)
+            std::memcpy(halves.data() + i * 24, zoom[i], sizeof(zoom[i]));
+        check(!is_ui(sprite.data(), halves.data(), 8), "Mind's Eye mirrored fade");
+        const float seam = 272.00003f;
+        std::memcpy(halves.data() + 4, &seam, sizeof(seam));
+        check(!is_ui(sprite.data(), halves.data(), 8), "rounded seam");
+        check(is_ui(sprite.data(), halves.data(), 4), "single half stays fitted");
+        halves[12] = 1;
+        check(is_ui(sprite.data(), halves.data(), 8), "unrelated paired sprites");
         check(is_ui(sprite.data(), nullptr), "regional sprite");
         check(!is_ui(sprite.data(), quad.data()), "full-frame effect");
+        set_xy(3, 1152.f, 652.8f);
+        check(!is_ui(sprite.data(), quad.data()), "oversized darkening layer");
         set_xy(3, 960.f, 0.f);
         check(is_ui(sprite.data(), quad.data()), "duplicate corner is not a full frame");
         set_xy(3, 960.f, 544.f);

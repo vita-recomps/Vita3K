@@ -5,12 +5,38 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <string_view>
 
 namespace ss_delta::quest_aspect {
+enum class Placement { Centered, Balanced, Edges };
+inline Placement placement = Placement::Balanced;
+inline Placement parse_placement(std::string_view value) {
+    if (value == "edges")
+        return Placement::Edges;
+    return value == "centered" ? Placement::Centered : Placement::Balanced;
+}
+
+// The renderer fits a 960x544 rectangle and distributes the remaining
+// width according to the pivot. Use the same offset for both sides.
+inline float edge_offset(float aspect, Placement mode) {
+    constexpr float base = 960.f / 544.f;
+    if (mode == Placement::Centered || !(aspect > 16.f / 9.f))
+        return 0.f;
+    const float width = mode == Placement::Balanced ? std::min(aspect, 21.f / 9.f) : aspect;
+    return 0.5f * (width - base) / (aspect - base);
+}
+
+inline float counter_inset(float aspect) {
+    // When the left gutter cannot contain the performance graph, clear
+    // the life gauge. Keep the counter at the top on wider gutters.
+    const float gutter = (0.5f - edge_offset(aspect, placement)) * (aspect * 544.f - 960.f);
+    return gutter < 215.f ? 166.f / 544.f : 0.f;
+}
+
 // Ally names use eight outline quads and one face quad per glyph.
 // The game already projected the name onto the expanded camera. Fit the
 // lettering around its own center, leaving other text on the HUD rectangle.
-inline bool label_anchor(const uint8_t *vertices, uint32_t count, float &x, float &y) {
+inline bool label_anchor(const uint8_t *vertices, uint32_t count, float &x, float &y, float offset = 0.f) {
     if (!vertices || !count || count % 36 != 0)
         return false;
     float left = 960.f, top = 544.f, right = 0.f, bottom = 0.f;
@@ -33,8 +59,10 @@ inline bool label_anchor(const uint8_t *vertices, uint32_t count, float &x, floa
     // Names beside off-screen arrows are laid out in fixed rows at
     // the HUD edges. Keep the names and arrows together.
     if ((std::abs(left - 43.f) < 3.f || std::abs(right - 917.f) < 3.f)
-        && std::abs(std::remainder(top - 225.5f, 30.f)) < 0.1f)
-        return false;
+        && std::abs(std::remainder(top - 225.5f, 30.f)) < 0.1f) {
+        x = 0.5f + (left < 46.f ? -offset : offset);
+        return offset != 0.f;
+    }
     if (left >= right || top >= bottom || right < 0.f || bottom < 0.f || left > 960.f || top > 544.f)
         return false;
     x = std::clamp((left + right) / 1920.f, 0.f, 1.f);
@@ -42,7 +70,40 @@ inline bool label_anchor(const uint8_t *vertices, uint32_t count, float &x, floa
     return true;
 }
 
-inline bool is_ui(const uint8_t *hash, const uint8_t *quad) {
+inline void hud_anchor(const uint8_t *vertices, uint32_t count, uint32_t stride, float aspect, float &x, float &y) {
+    const float offset = edge_offset(aspect, placement);
+    if (stride == 24 && count % 36 == 0 && label_anchor(vertices, count, x, y, offset))
+        return;
+    if (!offset || !vertices || count < 4)
+        return;
+
+    // Both the sprite and parchment formats begin with XY. Only move
+    // complete batches in known HUD regions. Leave central banners,
+    // mixed batches, full-screen effects and the Black Rite touch icon fitted.
+    float left = 960.f, top = 544.f, right = 0.f, bottom = 0.f;
+    for (uint32_t i = 0; i < count; ++i) {
+        float xy[2];
+        std::memcpy(xy, vertices + i * stride, sizeof(xy));
+        if (!std::isfinite(xy[0]) || !std::isfinite(xy[1]))
+            return;
+        left = std::min(left, xy[0]);
+        right = std::max(right, xy[0]);
+        top = std::min(top, xy[1]);
+        bottom = std::max(bottom, xy[1]);
+    }
+    const bool compass = left >= 800 && bottom <= 160;
+    const bool offerings = left >= 700 && top >= 320;
+    const bool gauge = (right <= 180 && bottom <= 175)
+        || (left >= 70 && left <= 360 && left + right <= 720 && right <= 600 && bottom <= 58);
+    const bool arrow = count == 4 && top >= 160 && bottom <= 370
+        && right - left <= 45 && bottom - top <= 45;
+    if (compass || offerings || (arrow && left >= 915))
+        x += offset;
+    else if (gauge || (arrow && right <= 45))
+        x -= offset;
+}
+
+inline bool is_ui(const uint8_t *hash, const uint8_t *quad, uint32_t vertices = 4) {
     // Same Vulkan programs, different guest hashes per region.
     uint64_t prefix = 0;
     for (int i = 0; i < 8; ++i)
@@ -62,12 +123,35 @@ inline bool is_ui(const uint8_t *hash, const uint8_t *quad) {
     // Mind's Eye and fades use the sprite program too. Leave
     // a full-screen quad on the same viewport as the world.
     unsigned corners = 0;
-    if (quad) {
+    if (quad && vertices == 8) {
+        // Mind's Eye opens with mirrored, zooming black halves. The
+        // seam stays at mid-height even as the outer edges move.
+        for (int i = 0; i < 8; ++i) {
+            float xy[2];
+            uint32_t color;
+            std::memcpy(xy, quad + i * 24, sizeof(xy));
+            std::memcpy(&color, quad + i * 24 + 12, sizeof(color));
+            const bool right = (i & 1) != (i >> 2);
+            if ((color & 0x00ffffff) || !std::isfinite(xy[0]) || !std::isfinite(xy[1])
+                || (right ? xy[0] < 960.f : xy[0] > 0.f)
+                || ((i & 2) ? (i < 4 ? xy[1] < 544.f : xy[1] > 0.f) : std::abs(xy[1] - 272.f) > 0.01f))
+                return true;
+        }
+        return false;
+    }
+    if (quad && vertices == 4) {
         for (int i = 0; i < 4; ++i) {
             float xy[2];
             std::memcpy(xy, quad + i * 24, sizeof(xy));
-            if ((xy[0] == 0.f || xy[0] == 960.f) && (xy[1] == 0.f || xy[1] == 544.f))
-                corners |= 1u << ((xy[0] != 0.f) + 2 * (xy[1] != 0.f));
+            // The darkening layer zooms past the corners while the
+            // two mirrored halves animate. Require all four quadrants.
+            uint32_t color;
+            std::memcpy(&color, quad + i * 24 + 12, sizeof(color));
+            const bool exact = (xy[0] == 0.f || xy[0] == 960.f) && (xy[1] == 0.f || xy[1] == 544.f);
+            const bool zoom = !(color & 0x00ffffff) && std::isfinite(xy[0]) && std::isfinite(xy[1])
+                && (xy[0] <= 0.f || xy[0] >= 960.f) && (xy[1] <= 0.f || xy[1] >= 544.f);
+            if (exact || zoom)
+                corners |= 1u << ((xy[0] > 0.f) + 2 * (xy[1] > 0.f));
         }
     }
     return corners != 15;

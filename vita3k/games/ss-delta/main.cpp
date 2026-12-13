@@ -193,6 +193,16 @@ SettingSpec aspect_setting() {
     return spec;
 }
 
+SettingSpec hud_placement_setting() {
+    SettingSpec spec{ "hud_placement", Kind::Choice, "balanced", 0, 0, { "centered", "balanced", "edges" },
+        "Only affects Expanded gameplay on wide screens. Balanced (the default) keeps the HUD within a\n"
+        "21:9 cap, Centered keeps the original placement, and Screen edges spreads it to the full width.\n"
+        "No effect in Original aspect. Restart to apply." };
+    spec.title = "HUD placement";
+    spec.choice_labels = { "Centered", "Balanced", "Screen edges" };
+    return spec;
+}
+
 SettingSpec native_resolution_setting() {
     SettingSpec spec{ "full_3d", Kind::Choice, "true", 0, 0, { "half", "640x368", "false", "true" },
         "720x408 is the original Vita setting. HUD and menus follow the general resolution scale. Restart the game to apply." };
@@ -211,6 +221,7 @@ game_frontend::IniLayout ini_layout() {
         {
             native_resolution_setting(),
             aspect_setting(),
+            hud_placement_setting(),
             layout::scale(),
             layout::window_scale(),
             layout::fullscreen(id, exe),
@@ -1237,7 +1248,9 @@ int main(int argc, char *argv[]) {
                 LOG_WARN("FSR requires Original aspect. Choose another filter and restart for expanded gameplay.");
             } else if (eboot_features && ss_delta::native_resolution::feature_list_has(*eboot_features, "quest_aspect")) {
                 renderer::game_aspect::is_ui = ss_delta::quest_aspect::is_ui;
-                renderer::game_aspect::label_anchor = ss_delta::quest_aspect::label_anchor;
+                renderer::game_aspect::counter_inset = ss_delta::quest_aspect::counter_inset;
+                renderer::game_aspect::hud_anchor = ss_delta::quest_aspect::hud_anchor;
+                ss_delta::quest_aspect::placement = ss_delta::quest_aspect::parse_placement(values.get("display.hud_placement"));
                 renderer::game_aspect::enabled = true;
                 aot_set_camera_aspect(renderer::game_aspect::begin_camera);
                 LOG_INFO("Expanded gameplay enabled");

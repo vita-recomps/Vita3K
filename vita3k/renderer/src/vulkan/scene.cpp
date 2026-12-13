@@ -848,28 +848,27 @@ void draw(VKContext &context, SceGxmPrimitiveType type, SceGxmIndexFormat format
     }
 
     // The stream pointers are consumed by bind_vertex_streams. Give the
-    // frontend a bounded view of a single indexed quad while still valid.
+    // frontend a bounded view of the indexed batch while still valid.
     const float aspect = game_aspect::scene;
     bool fit_ui = false;
     float anchor_x = 0.5f, anchor_y = 0.5f;
     if (aspect > 0.f && game_aspect::is_ui) {
         const auto &program = *context.record.vertex_program.get(mem);
         const auto stream = context.record.vertex_streams[0].data;
-        const uint8_t *quad = nullptr;
-        if (count == 6 && max_index == 3 && stream && !program.streams.empty()
-            && program.streams[0].stride == 24 && stream.address() <= UINT32_MAX - 96
-            && is_valid_addr_range(mem, stream.address(), stream.address() + 96))
-            quad = stream.get(mem);
-        fit_ui = game_aspect::is_ui(program.renderer_data->hash.data(), quad);
-        // Only inspect complete, tightly packed runs of indexed glyph quads.
-        // Limit the read to 16 Ki vertices and validate the guest range first.
-        if (fit_ui && game_aspect::label_anchor && stream && !program.streams.empty()
-            && program.streams[0].stride == 24 && max_index < 16384
-            && count == (max_index + 1) * 3 / 2 && count % 6 == 0) {
-            const uint32_t bytes = (max_index + 1) * 24;
+        const uint32_t stride = program.streams.empty() ? 0 : program.streams[0].stride;
+        const uint8_t *data = nullptr;
+        const uint32_t vertices = max_index + 1;
+        // A quad may be a strip or two indexed triangles. Glyph batches
+        // also use a second pass with one index per vertex.
+        if (stream && max_index < 16384 && (stride == 24 || stride == 32)
+            && vertices % 4 == 0 && (count == vertices || count == vertices * 3 / 2)) {
+            const uint32_t bytes = vertices * stride;
             if (stream.address() <= UINT32_MAX - bytes && is_valid_addr_range(mem, stream.address(), stream.address() + bytes))
-                game_aspect::label_anchor(stream.get(mem), max_index + 1, anchor_x, anchor_y);
+                data = stream.get(mem);
         }
+        fit_ui = game_aspect::is_ui(program.renderer_data->hash.data(), stride == 24 ? data : nullptr, vertices);
+        if (fit_ui && data && game_aspect::hud_anchor)
+            game_aspect::hud_anchor(data, vertices, stride, aspect, anchor_x, anchor_y);
     }
 
     // bind the vertex streams

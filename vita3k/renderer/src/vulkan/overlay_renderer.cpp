@@ -19,9 +19,11 @@
 // Code heavily referenced/taken from https://github.com/RPCS3/rpcs3/tree/master/rpcs3/Emu/RSX/Overlays
 
 #include <renderer/vulkan/overlay_renderer.h>
+#include <renderer/game_aspect.h>
 #include <renderer/vulkan/state.h>
 
 #include <overlay/font.h>
+#include <overlay/perf_overlay.h>
 #include <util/log.h>
 
 #include <algorithm>
@@ -1060,18 +1062,34 @@ void OverlayRenderer::render(vk::CommandBuffer cmd_buffer,
         .minDepth = 0.0f,
         .maxDepth = 1.0f,
     };
-    cmd_buffer.setViewport(0, vk_viewport);
-
     vk::Rect2D scissor{
         .offset = { static_cast<int32_t>(viewport_x), static_cast<int32_t>(viewport_y) },
         .extent = { static_cast<uint32_t>(viewport_w), static_cast<uint32_t>(viewport_h) },
     };
-    cmd_buffer.setScissor(0, scissor);
-
+    const float aspect = game_aspect::presented.load();
+    bool first = true, last_counter = false;
     for (auto &prepared : m_prepared_views) {
+        // The performance counter belongs to the window. Keep dialogs and
+        // settings on the fitted viewport used for their input coordinates.
+        const bool counter = aspect > 16.f / 9.f && game_aspect::counter_inset
+            && prepared.view->type_index == overlay::get_overlay_type_id<overlay::perf_overlay>();
+        const float x = counter ? 0.f : viewport_x;
+        const float inset = counter ? viewport_h * game_aspect::counter_inset(aspect) : 0.f;
+        const float y = viewport_y + inset;
+        if (first || counter != last_counter) {
+            first = false;
+            last_counter = counter;
+            vk_viewport.y = y;
+            scissor.offset.y = static_cast<int32_t>(y);
+            scissor.extent.height = static_cast<uint32_t>(viewport_h - inset);
+            vk_viewport.x = x;
+            scissor.offset.x = static_cast<int32_t>(x);
+            cmd_buffer.setViewport(0, vk_viewport);
+            cmd_buffer.setScissor(0, scissor);
+        }
         for (const auto &draw_cmd : prepared.compiled.draw_commands) {
             draw_command(cmd_buffer, draw_cmd,
-                viewport_w, viewport_h, viewport_x, viewport_y);
+                viewport_w, viewport_h, x, y);
         }
 
         const auto timestamp_us = std::chrono::duration_cast<std::chrono::microseconds>(
