@@ -22,16 +22,19 @@
 
 #include <config/state.h>
 #include <cpu/aot.h>
+#include <ctrl/state.h>
 #include <emuenv/state.h>
 #include <io/functions.h>
 #include <mem/ptr.h>
 #include <packages/sfo.h>
 #include <renderer/state.h>
 #include <util/log.h>
+#include <util/net_utils.h>
 
 #include <algorithm>
 #include <cstdlib>
 
+#include <SDL3/SDL_hints.h>
 // provides WinMain for the windowed executable, which calls main below
 #include <SDL3/SDL_main.h>
 
@@ -129,6 +132,43 @@ std::string patch_notice(const EmuEnvState &emuenv) {
     return notice;
 }
 
+game_frontend::IniSection multiplayer_settings() {
+    using game_frontend::SettingSpec;
+    using Kind = SettingSpec::Kind;
+#ifdef _WIN32
+    constexpr auto network_default = "local";
+#else
+    constexpr auto network_default = "lan";
+#endif
+    SettingSpec network{ "network", Kind::Choice, network_default, 0, 0, { "local", "lan" },
+        "Play from the Multiplayer Room. Local uses copies on this computer. LAN uses one copy on each\n"
+        "computer. Start additional local copies with --player 2, --player 3 or --player 4.\n"
+        "Each copy has its own Vita user, saves and log. Changes apply after restart." };
+    network.desktop_only = true;
+    SettingSpec adapter{ "adapter", Kind::Choice, "auto", 0, 0, { "auto" },
+        "Choose the network adapter for LAN play. Auto uses the route to the first configured peer,\n"
+        "or the default network route. Changes apply after restart.", true };
+    adapter.title = "Network adapter";
+    adapter.choice_labels = { "Auto" };
+    const auto addresses = net_utils::get_all_assigned_addrs();
+    for (size_t i = 0; i < addresses.size(); ++i) {
+        adapter.choices.push_back(std::to_string(i));
+        const auto &entry = addresses[i];
+        adapter.choice_labels.push_back(entry.name.empty() ? entry.addr : entry.addr + " - " + entry.name);
+    }
+    SettingSpec peers{ "peers", Kind::Text, "", 0, 0, {},
+        "For LAN connections without broadcasts, enter the host address or a comma-separated list of peers." };
+    peers.title = "Peers (host address)";
+    peers.live = true;
+    peers.text_entry = true;
+    peers.text_chars = "0123456789.,abcdefghijklmnopqrstuvwxyz-";
+    SettingSpec gamepad{ "gamepad", Kind::Int, "0", 0, 4, {},
+        "0 uses any gamepad in the focused window. 1–4 assigns one gamepad to this copy, even in the\n"
+        "background. Set this in re-nova-player<N>.ini for each additional copy." };
+    gamepad.desktop_only = true;
+    return { "multiplayer", "", { network, adapter, peers, gamepad } };
+}
+
 game_frontend::IniLayout ini_layout() {
     using Kind = game_frontend::SettingSpec::Kind;
     const std::string id = "re-nova", exe = id + game_frontend::executable_suffix;
@@ -160,6 +200,7 @@ game_frontend::IniLayout ini_layout() {
                     "Enable Nova's PS TV controls. L2 selects a sub-palette slot and R2 activates it.\n"
                     "L3 cycles the map and R3 toggles free aim. Changes apply after restart." } } },
             { "game", "", { layout::repatch(), confirm_button } },
+            multiplayer_settings(),
             layout::recompiled(id),
             layout::debug(id),
             layout::keyboard("With [controls] pstv_mode = true, l3 cycles the area map and r3 toggles free aim.",
@@ -178,6 +219,7 @@ int main(int argc, char *argv[]) {
     profile.title_id = TITLE_ID;
     profile.name = "Re:NOVA";
     profile.id = "re-nova";
+    profile.multiplayer = true;
     profile.smooth_mip_sampling = true;
     profile.ini = ini_layout();
     // Nova's field camera removes the first quarter of stick travel. Its turn limits are 200
@@ -185,6 +227,16 @@ int main(int argc, char *argv[]) {
     profile.stick_response.points = { { 0.25f, 0.0f }, { 1.0f, 200.0f } };
     profile.stick_response_y = game_frontend::StickResponse{ { { 0.25f, 0.0f }, { 1.0f, 110.0f } } };
     profile.hooks.configure = [](game_frontend::Context &ctx, Config &cfg) {
+        const auto &values = ctx.settings->values;
+        const bool lan = values.get("multiplayer.network") == "lan";
+        net_utils::set_local_adhoc(lan ? 0 : ctx.player);
+        const auto adapter = values.get("multiplayer.adapter");
+        cfg.adhoc_addr = adapter == "auto" ? -1 : std::atoi(adapter.c_str());
+        if (lan)
+            net_utils::set_lan_peers_text(values.get("multiplayer.peers"));
+        cfg.shader_cache_read_only = ctx.player > 1;
+        if (values.get_int("multiplayer.gamepad") > 0)
+            SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
         // a PS TV: pads on the external ports, the PS TV model (SceCtrl, SceSysmem)
         cfg.pstv_mode = ctx.settings->values.get_bool("controls.pstv_mode");
         cfg.memory_mapping = ctx.settings->values.get("display.memory_mapping");
@@ -207,6 +259,7 @@ int main(int argc, char *argv[]) {
         cfg.pipeline_wait_ms = 250;
     };
     profile.hooks.before_run = [&profile](game_frontend::Context &ctx) {
+        ctx.emuenv->ctrl.only_gamepad = ctx.settings->values.get_int("multiplayer.gamepad");
         const auto game = std::ranges::find(profile.ini.sections, "game", &game_frontend::IniSection::name);
         const auto repatch = std::ranges::find(game->settings, "repatch", &game_frontend::SettingSpec::key);
         repatch->help = patch_notice(*ctx.emuenv) + " Changes to mod loading apply after restart.";
