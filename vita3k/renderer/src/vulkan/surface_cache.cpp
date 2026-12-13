@@ -1635,7 +1635,10 @@ void VKSurfaceCache::submit_immediate_surface_sync(ColorSurfaceCacheInfo &surfac
     // submit this command
     vk::SubmitInfo submit_info{};
     submit_info.setCommandBuffers(surface_cmd);
-    state.general_queue.submit(submit_info, fence);
+    {
+        std::lock_guard<std::mutex> lock(state.queue_mutex);
+        state.general_queue.submit(submit_info, fence);
+    }
 
     // now we need to wait for the fence, then destroy it along with the command buffer
     // to prevent memory leaks
@@ -2090,7 +2093,10 @@ std::vector<uint32_t> VKSurfaceCache::dump_frame(Ptr<const void> address, uint32
     cmd_buffer.copyImageToBuffer(info.texture.image, vk::ImageLayout::eGeneral, temp_buff.buffer, image_copy);
 
     // this will cause a waitIdle, not an issue
-    vkutil::end_single_time_command(state.device, state.general_queue, state.general_command_pool, cmd_buffer);
+    {
+        std::lock_guard<std::mutex> lock(state.queue_mutex);
+        vkutil::end_single_time_command(state.device, state.general_queue, state.general_command_pool, cmd_buffer);
+    }
 
     memcpy(frame.data(), temp_buff.mapped_data, frame.size() * 4);
 
