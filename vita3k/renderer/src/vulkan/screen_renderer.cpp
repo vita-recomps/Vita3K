@@ -25,6 +25,13 @@
 #include <exception>
 
 #ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
 #include <vulkan/vulkan_win32.h>
 #elif defined(__APPLE__)
 #include <vkutil/native_surface.h>
@@ -55,6 +62,12 @@ Java_org_vita3k_emulator_EmuSurface_setSurfaceStatus(JNIEnv *, jobject, jboolean
 namespace renderer::vulkan {
 
 namespace {
+
+#ifdef _WIN32
+bool is_windows_remote_session() {
+    return GetSystemMetrics(SM_REMOTESESSION) != 0;
+}
+#endif
 
 bool window_has_drawable_size(const VKState &state) {
     const auto *frame_host = static_cast<const renderer::State &>(state).frame;
@@ -193,8 +206,16 @@ bool ScreenRenderer::setup() {
 
     const int initial_vsync = state.pending_vsync.exchange(-1, std::memory_order_relaxed);
     vsync_enabled = initial_vsync != 0;
+#ifdef _WIN32
+    remote_session_active = is_windows_remote_session();
+#endif
     present_mode = pick_present_mode(vsync_enabled);
+#ifdef _WIN32
+    LOG_INFO("Present mode: {} (vsync {}{})", vk::to_string(present_mode),
+        vsync_enabled ? "on" : "off", remote_session_active ? ", RDP session" : "");
+#else
     LOG_INFO("Present mode: {} (vsync {})", vk::to_string(present_mode), vsync_enabled ? "on" : "off");
+#endif
 
     create_render_pass();
 
@@ -748,6 +769,13 @@ vk::PresentModeKHR ScreenRenderer::pick_present_mode(bool vsync) const {
     // vsync on: keep Vita3K's preference (mailbox > fifo_relaxed > fifo)
     if (has(vk::PresentModeKHR::eMailbox))
         return vk::PresentModeKHR::eMailbox;
+#ifdef _WIN32
+    // Windows Remote Desktop's virtual display driver paces DWM vblank at 32 Hz by default,
+    // which caps FIFO / FIFO-relaxed presentation to ~32 fps. RDP is always DWM-composited
+    // (no tearing), so prefer Immediate over FIFO modes while running in an RDP session.
+    if (remote_session_active && has(vk::PresentModeKHR::eImmediate))
+        return vk::PresentModeKHR::eImmediate;
+#endif
     if (has(vk::PresentModeKHR::eFifoRelaxed))
         return vk::PresentModeKHR::eFifoRelaxed;
     if (has(vk::PresentModeKHR::eFifo))
@@ -758,15 +786,29 @@ vk::PresentModeKHR ScreenRenderer::pick_present_mode(bool vsync) const {
 
 void ScreenRenderer::apply_pending_vsync() {
     const int pending = state.pending_vsync.exchange(-1, std::memory_order_relaxed);
+#ifdef _WIN32
+    const bool remote_now = is_windows_remote_session();
+    const bool remote_changed = remote_now != remote_session_active;
+    if (pending < 0 && !remote_changed)
+        return;
+    remote_session_active = remote_now;
+#else
     if (pending < 0)
         return;
+#endif
 
-    vsync_enabled = pending != 0;
+    if (pending >= 0)
+        vsync_enabled = pending != 0;
     const vk::PresentModeKHR wanted = pick_present_mode(vsync_enabled);
     if (wanted != present_mode) {
         present_mode = wanted;
         need_rebuild = true;
+#ifdef _WIN32
+        LOG_INFO("Present mode: {} (vsync {}{})", vk::to_string(present_mode),
+            vsync_enabled ? "on" : "off", remote_session_active ? ", RDP session" : "");
+#else
         LOG_INFO("Present mode: {} (vsync {})", vk::to_string(present_mode), vsync_enabled ? "on" : "off");
+#endif
     }
 }
 
