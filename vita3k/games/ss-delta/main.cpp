@@ -1253,6 +1253,7 @@ int main(int argc, char *argv[]) {
                     renderer::game_aspect::screen_framing = ss_delta::quest_aspect::screen_framing;
                 renderer::game_aspect::counter_inset = ss_delta::quest_aspect::counter_inset;
                 renderer::game_aspect::hud_anchor = ss_delta::quest_aspect::hud_anchor;
+                renderer::game_aspect::is_snapshot = ss_delta::quest_aspect::is_snapshot;
                 ss_delta::quest_aspect::placement = ss_delta::quest_aspect::parse_placement(values.get("display.hud_placement"));
                 renderer::game_aspect::enabled = true;
                 aot_set_camera_aspect(renderer::game_aspect::begin_camera);

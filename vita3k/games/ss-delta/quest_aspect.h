@@ -72,12 +72,33 @@ inline bool label_anchor(const uint8_t *vertices, uint32_t count, float &x, floa
     return true;
 }
 
-inline void hud_anchor(const uint8_t *vertices, uint32_t count, uint32_t stride, float aspect, float &x, float &y) {
+inline bool is_snapshot(const uint8_t *fragment, const uint8_t *quad) {
+    // Sepia quest image. The page slides horizontally during the zoom out.
+    uint64_t prefix = 0;
+    for (unsigned i = 0; i < 8; ++i)
+        prefix = (prefix << 8) | fragment[i];
+    if (prefix != 0xd68345ed6181a6ceULL && prefix != 0xa58520d08a691c0cULL && prefix != 0x8650397e2961f63cULL)
+        return false;
+    for (unsigned i = 0; i < 4; ++i) {
+        float uv[2];
+        std::memcpy(uv, quad + i * 24 + 16, sizeof(uv));
+        if (uv[0] != (i & 1) || uv[1] != (i >> 1))
+            return false;
+    }
+    return true;
+}
+
+inline bool hand_sprite(float left, float top, float right, float bottom) {
+    // Both hands slide in before settling partly outside the Vita frame.
+    return std::abs(right - left - 406.f) < 0.1f &&
+        (left < 0 || right > 960) && top >= 150 && top <= 160 &&
+        bottom >= 555 && bottom <= 570;
+}
+
+inline bool hud_anchor(const uint8_t *vertices, uint32_t count, uint32_t stride, float aspect, float &x, float &y) {
     const float offset = edge_offset(aspect, placement);
-    if (stride == 24 && count % 36 == 0 && label_anchor(vertices, count, x, y, offset))
-        return;
-    if (!offset || !vertices || count < 4)
-        return;
+    if (!vertices || count < 4 || renderer::game_aspect::centered_ui)
+        return false;
 
     // Both the sprite and parchment formats begin with XY. Only move
     // complete batches in known HUD regions. Leave central banners,
@@ -87,22 +108,45 @@ inline void hud_anchor(const uint8_t *vertices, uint32_t count, uint32_t stride,
         float xy[2];
         std::memcpy(xy, vertices + i * stride, sizeof(xy));
         if (!std::isfinite(xy[0]) || !std::isfinite(xy[1]))
-            return;
+            return false;
         left = std::min(left, xy[0]);
         right = std::max(right, xy[0]);
         top = std::min(top, xy[1]);
         bottom = std::max(bottom, xy[1]);
     }
+    // The pause frame starts with its left parchment strip. All later
+    // draws, including outlined text and offerings, belong to the menu.
+    if (stride == 32 && count == 4 && left == 0 && top == 0 && right == 120 && bottom == 544) {
+        renderer::game_aspect::centered_ui = true;
+        return false;
+    }
+    if (count == 4 && stride == 24 && aspect > 16.f / 9.f && hand_sprite(left, top, right, bottom))
+        return true;
+    // Life and Magic labels underneath the hands, including their counters.
+    if (top >= 435 && bottom <= 485 && left >= 730 && right <= 907 &&
+        (top == 447 || top == 435.5f || std::abs(top - 448.5f) < 0.25f))
+        return false;
+    // Transformed spells draw a cancel hint and three action rows. The
+    // hint uses the same outlined font as projected ally names.
+    const bool action = left >= 480 && right <= 960 &&
+        ((top >= 277 && bottom <= 337 && right >= 850)
+            || (right >= 770 && (top == 352 || top == 417 || top == 482
+                || top == 361 || top == 426 || top == 491)));
+    if (!action && stride == 24 && count % 36 == 0 && label_anchor(vertices, count, x, y, offset))
+        return false;
+    if (!offset)
+        return false;
     const bool compass = left >= 800 && bottom <= 160;
     const bool offerings = left >= 700 && top >= 320;
     const bool gauge = (right <= 180 && bottom <= 175)
         || (left >= 70 && left <= 360 && left + right <= 720 && right <= 600 && bottom <= 58);
     const bool arrow = count == 4 && top >= 160 && bottom <= 370
         && right - left <= 45 && bottom - top <= 45;
-    if (compass || offerings || (arrow && left >= 915))
+    if (compass || offerings || action || (arrow && left >= 915))
         x += offset;
     else if (gauge || (arrow && right <= 45))
         x -= offset;
+    return false;
 }
 
 inline renderer::game_aspect::Framing screen_framing(const uint8_t *hash, const uint8_t *quad, uint32_t stride) {
@@ -169,6 +213,19 @@ inline bool is_ui(const uint8_t *hash, const uint8_t *quad, uint32_t vertices = 
         break;
     default:
         return false;
+    }
+    if (renderer::game_aspect::framing == renderer::game_aspect::Framing::Expanded) {
+        // Loading tips and the button prompt use the sprite program.
+        // Rotating burst layers overhang the screen and must stay wide.
+        if (!quad || !vertices)
+            return false;
+        for (uint32_t i = 0; i < vertices; ++i) {
+            float xy[2];
+            std::memcpy(xy, quad + i * 24, sizeof(xy));
+            if (!(xy[0] >= -1 && xy[0] <= 961 && xy[1] >= -1 && xy[1] <= 545))
+                return false;
+        }
+        return true;
     }
     // Mind's Eye and fades use the sprite program too. Leave
     // a full-screen quad on the same viewport as the world.

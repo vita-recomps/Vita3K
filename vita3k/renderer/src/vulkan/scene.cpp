@@ -849,11 +849,15 @@ void draw(VKContext &context, SceGxmPrimitiveType type, SceGxmIndexFormat format
 
     // The stream pointers are consumed by bind_vertex_streams. Give the
     // frontend a bounded view of the indexed batch while still valid.
-    const float aspect = game_aspect::scene;
+    float aspect = game_aspect::scene;
+    const uint8_t *adjusted_quad = nullptr;
+    bool crop_snapshot = false;
     bool fit_ui = false;
     float anchor_x = 0.5f, anchor_y = 0.5f;
     const bool effect_candidate = game_aspect::screen_framing && max_index == 3 && (count == 4 || count == 6);
-    if (game_aspect::framing == game_aspect::Framing::Camera && game_aspect::is_ui && (aspect > 0.f || effect_candidate)) {
+    const bool snapshot_candidate = !aspect && game_aspect::is_snapshot && game_aspect::snapshot_aspect > 16.f / 9.f && max_index == 3;
+    if (game_aspect::is_ui && game_aspect::framing != game_aspect::Framing::Fitted
+        && (aspect > 0.f || effect_candidate || snapshot_candidate || game_aspect::framing == game_aspect::Framing::Expanded)) {
         const auto &program = *context.record.vertex_program.get(mem);
         const auto stream = context.record.vertex_streams[0].data;
         const uint32_t stride = program.streams.empty() ? 0 : program.streams[0].stride;
@@ -868,19 +872,57 @@ void draw(VKContext &context, SceGxmPrimitiveType type, SceGxmIndexFormat format
                 data = stream.get(mem);
         }
         const auto *hash = program.renderer_data->hash.data();
-        if (effect_candidate && data)
+        if (effect_candidate && data && game_aspect::framing == game_aspect::Framing::Camera)
             game_aspect::framing = game_aspect::screen_framing(hash, data, stride);
         // A camera may initialize midway through the burst. Its first
         // draws precede the rotating sprites that identify this frame.
         // Keep those layers together without carrying over presentation.
         if (aspect > 0.f && !game_aspect::loading_before_camera && game_aspect::framing == game_aspect::Framing::Camera)
             fit_ui = game_aspect::is_ui(hash, stride == 24 ? data : nullptr, vertices);
-        if (fit_ui && data && game_aspect::hud_anchor)
-            game_aspect::hud_anchor(data, vertices, stride, aspect, anchor_x, anchor_y);
+        if (fit_ui && data && game_aspect::hud_anchor &&
+            game_aspect::hud_anchor(data, vertices, stride, aspect, anchor_x, anchor_y)
+            && stride == 24 && vertices == 4 && !get_vertex_stream_layout(program, 0).repack) {
+            adjusted_quad = data;
+            fit_ui = false;
+        }
+        if (snapshot_candidate && stride == 24 && data && game_aspect::framing == game_aspect::Framing::Camera
+            && game_aspect::is_snapshot(context.record.fragment_program_hash.data(), data)
+            && !get_vertex_stream_layout(program, 0).repack) {
+            game_aspect::drew_snapshot = true;
+            crop_snapshot = true;
+            adjusted_quad = data;
+        }
+        if (game_aspect::framing == game_aspect::Framing::Expanded && stride == 24 && data) {
+            if (!aspect)
+                aspect = game_aspect::drawable.load();
+            fit_ui = aspect > 0.f && game_aspect::is_ui(hash, data, vertices);
+        }
     }
 
     // bind the vertex streams
     bind_vertex_streams(context, mem, instance_count, max_index);
+    if (adjusted_quad) {
+        // Fit overhanging art before GPU clipping, or crop a captured
+        // image in texture space. Never write into the guest stream.
+        uint8_t quad[4 * 24];
+        std::memcpy(quad, adjusted_quad, sizeof(quad));
+        const float center = crop_snapshot ? 0.5f : 480.f;
+        const float scale = (960.f / 544.f) / (crop_snapshot ? game_aspect::snapshot_aspect : aspect);
+        for (unsigned i = 0; i < 4; ++i) {
+            auto *coordinate = quad + i * 24 + (crop_snapshot ? 16 : 0);
+            float x;
+            std::memcpy(&x, coordinate, sizeof(x));
+            x = center + (x - center) * scale;
+            std::memcpy(coordinate, &x, sizeof(x));
+        }
+        auto &ring = context.vertex_stream_ring_buffer;
+        if (!ring.handle())
+            ring.create();
+        ring.allocate(context.prerender_cmd, sizeof(quad), quad);
+        const auto buffer = ring.handle();
+        const vk::DeviceSize offset = ring.data_offset;
+        context.render_cmd.bindVertexBuffers(0, 1, &buffer, &offset);
+    }
 
     // VITA3K_SKIP_VERTEX_SHADERS=<hash prefix>,...: don't draw with these vertex shaders (to find which
     // draws hang the GPU); the draw is still prepared and traced
