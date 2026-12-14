@@ -85,6 +85,10 @@ public:
     bool need_surface_recreate = false;
     // last applied VSync state for present mode selection
     bool vsync_enabled = true;
+#ifdef _WIN32
+    // tracks Windows Remote Desktop state so session transitions update present mode
+    bool remote_session_active = false;
+#endif
 
     ScreenRenderer(VKState &state);
 
