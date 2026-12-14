@@ -304,13 +304,15 @@ int main() {
     check(feature_list_has("blitz_frame_time\tgraphics_pool\n", "graphics_pool"), "whitespace delimiters");
     check(missing_eboot_features("").size() == expected_eboot_features.size(), "stale pre-features eboot misses all");
     const auto partial_missing = missing_eboot_features("blitz_frame_time loading_race");
-    check(partial_missing.size() == 6 && partial_missing[0] == "short_teleport_frame_time"
+    check(partial_missing.size() == 7 && partial_missing[0] == "short_teleport_frame_time"
             && partial_missing[1] == "graphics_pool" && partial_missing[2] == "high_fps_physics_and_result" && partial_missing[3] == "quest_aspect"
-            && partial_missing[4] == "quest_intro_aspect" && partial_missing[5] == "damage_fall",
+            && partial_missing[4] == "quest_intro_aspect" && partial_missing[5] == "damage_fall" && partial_missing[6] == "slash_hit_timing",
         "partial missing features");
     const auto previous = missing_eboot_features("blitz_frame_time short_teleport_frame_time loading_race graphics_pool high_fps_physics_and_result quest_aspect quest_intro_aspect");
-    check(previous.size() == 1 && previous[0] == "damage_fall", "0.8.2 eboot needs the damage fall fix");
-    check(missing_eboot_features("blitz_frame_time short_teleport_frame_time loading_race graphics_pool high_fps_physics_and_result quest_aspect quest_intro_aspect damage_fall").empty(),
+    check(previous.size() == 2 && previous[0] == "damage_fall" && previous[1] == "slash_hit_timing", "0.8.2 eboot needs both combat fixes");
+    const auto after_fall = missing_eboot_features("blitz_frame_time short_teleport_frame_time loading_race graphics_pool high_fps_physics_and_result quest_aspect quest_intro_aspect damage_fall");
+    check(after_fall.size() == 1 && after_fall[0] == "slash_hit_timing", "damage fall build still needs slash timing");
+    check(missing_eboot_features("blitz_frame_time short_teleport_frame_time loading_race graphics_pool high_fps_physics_and_result quest_aspect quest_intro_aspect damage_fall slash_hit_timing").empty(),
         "up-to-date eboot has no missing features");
 
     std::cout << "PASS native modes, display choices, graphics_pool fallback, eboot features, per-mode depth UVs, table-only changes, idempotency and " << cases << " bounds cases\n";
