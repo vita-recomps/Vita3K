@@ -1,4 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <application android:icon="@mipmap/launcher_icon" />
+    <application android:icon="@mipmap/launcher_icon" android:roundIcon="@mipmap/launcher_icon">
+        <activity android:name="io.github.vitarecomps.frontend.SetupActivity"
+            android:icon="@mipmap/launcher_icon" android:label="@string/app_name" />
+        <activity android:name="io.github.vitarecomps.frontend.GameActivity"
+            android:icon="@mipmap/launcher_icon" />
+    </application>
 </manifest>
