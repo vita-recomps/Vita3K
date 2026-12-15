@@ -138,6 +138,69 @@ std::string patch_notice(const EmuEnvState &emuenv, game_frontend::MenuTranslati
     return re_nova::set_patch_notice(translations, size, from_repatch, true);
 }
 
+game_frontend::IniSection cheat_settings() {
+    using Kind = game_frontend::SettingSpec::Kind;
+    game_frontend::IniSection section{ "cheats", "Experimental. Update 1.05, local network mode only. Back up your save.",
+        { { "infinite_hp", Kind::Bool, "false", 0, 0, {}, "Refill HP while alive. Does not prevent lethal hits or stagger." },
+            { "infinite_gp", Kind::Bool, "false", 0, 0, {}, "Refill GP after using arts or techniques." },
+            { "max_gran_energy", Kind::Bool, "false", 0, 0, {}, "Keep Gran Energy at 100,000,000. Saving makes the balance permanent." } } };
+    for (auto &setting : section.settings)
+        setting.live = true;
+    section.settings[0].title = "Infinite HP";
+    section.settings[1].title = "Infinite GP";
+    return section;
+}
+
+void apply_cheats(game_frontend::Context &ctx) {
+    auto &env = *ctx.emuenv;
+    const auto &values = ctx.settings->values;
+    const bool hp = values.get_bool("cheats.infinite_hp");
+    const bool gp = values.get_bool("cheats.infinite_gp");
+    const bool energy = values.get_bool("cheats.max_gran_energy");
+    if ((!hp && !gp && !energy) || env.app_info.app_version != "1.05"
+        || values.get("multiplayer.network") != "local")
+        return;
+
+    // Resolve every tick. Never retain a guest address across loading screens.
+    const auto word = [&](Address base, Address offset = 0) -> uint32_t * {
+        const Ptr<uint32_t> p(base + offset);
+        return base && !(base & 3) && p.address() >= base && p.valid(env.mem) ? p.get(env.mem) : nullptr;
+    };
+    const auto read = [&](Address base, Address offset = 0) -> uint32_t {
+        const auto *p = word(base, offset);
+        return p ? *p : 0;
+    };
+    const Address manager = read(read(0x82493fbc), 0x3278);
+    if (read(manager) != 0x824170c0)
+        return;
+    const Address actor = read(manager, 0x3c);
+    if (read(actor) != 0x8241768c)
+        return;
+    const auto max_hp = read(actor, 0x1b0);
+    auto *health = word(actor, 0x1b4);
+    if (!health || !*health || *health > max_hp || max_hp > 99999 || read(read(0x82493f9c), 0x714) != max_hp)
+        return;
+    if (hp && *health < max_hp)
+        *health = max_hp;
+    if (gp) {
+        const auto max_gp = read(actor, 0x1b8);
+        auto *points = word(actor, 0x1bc);
+        auto *scaled = word(actor, 0x1c4);
+        if (max_gp && max_gp <= 9999 && read(actor, 0x1c0) == max_gp * 100
+            && points && *points <= max_gp && scaled && *scaled <= max_gp * 100) {
+            *scaled = max_gp * 100;
+            *points = max_gp;
+        }
+    }
+    if (energy) {
+        const Address save = read(0x82493eac);
+        auto *balance = word(save, 0x4442c);
+        const auto *quests = word(save, 0x408b4);
+        if ((read(save) & 0xfffff) == 569116 && quests && *quests <= 300 && balance && *balance < 100000000)
+            *balance = 100000000;
+    }
+}
+
 game_frontend::IniSection multiplayer_settings() {
     using game_frontend::SettingSpec;
     using Kind = SettingSpec::Kind;
@@ -229,6 +292,7 @@ game_frontend::IniLayout ini_layout() {
                     "L3 cycles the map and R3 toggles free aim. Changes apply after restart." } } },
             { "game", "", { layout::menu_language(), layout::repatch(), confirm_button, game_frontend::button_labels_setting() } },
             multiplayer_settings(),
+            cheat_settings(),
             layout::recompiled(id),
             layout::debug(id),
             layout::keyboard("With [controls] pstv_mode = true, l3 cycles the area map and r3 toggles free aim.",
@@ -262,9 +326,11 @@ int main(int argc, char *argv[]) {
     // degrees per second horizontally and 110 vertically (with the default in-game sensitivity).
     profile.stick_response.points = { { 0.25f, 0.0f }, { 1.0f, 200.0f } };
     profile.stick_response_y = game_frontend::StickResponse{ { { 0.25f, 0.0f }, { 1.0f, 110.0f } } };
-    profile.hooks.configure = [](game_frontend::Context &ctx, Config &cfg) {
+    bool local_network = false;
+    profile.hooks.configure = [&local_network](game_frontend::Context &ctx, Config &cfg) {
         const auto &values = ctx.settings->values;
         const bool lan = values.get("multiplayer.network") == "lan";
+        local_network = !lan;
         net_utils::set_local_adhoc(lan ? 0 : ctx.player);
         const auto adapter = values.get("multiplayer.adapter");
         cfg.adhoc_addr = adapter == "auto" ? -1 : std::atoi(adapter.c_str());
@@ -311,6 +377,8 @@ int main(int argc, char *argv[]) {
         swap_confirm = ctx.emuenv->cfg.sys_button == SCE_SYSTEM_PARAM_ENTER_BUTTON_CROSS;
     };
     profile.hooks.on_tick = [&, current = 30](game_frontend::Context &ctx) mutable {
+        if (local_network)
+            apply_cheats(ctx);
         if (auto *cache = ctx.emuenv->renderer ? ctx.emuenv->renderer->get_texture_cache() : nullptr) {
             auto style = ctx.settings->values.get("game.button_labels");
             std::map<std::string, std::string> face;
