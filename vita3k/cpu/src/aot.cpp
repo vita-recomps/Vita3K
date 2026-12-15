@@ -241,6 +241,7 @@ void aot_init(MemState &mem, Address sentinel) {
     ensure_modules_loaded();
     registry.enabled = false;
     aot_set_host_flags(0);
+    aot_set_live_flags_entry(0);
     registry.functions.clear();
     registry.resumes.clear();
     if (registry.modules.empty())

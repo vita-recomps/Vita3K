@@ -467,6 +467,8 @@ int main(int argc, char *argv[]) {
     bool swap_confirm = false;
     profile.hooks.before_app_start = [&](game_frontend::Context &ctx) {
         apply_confirm_button(ctx);
+        if (ctx.emuenv->app_info.app_version == "1.05" && aot_module_has_feature("eboot", "player_protection"))
+            aot_set_live_flags_entry(0x81375319); // Thumb stat setter
         swap_confirm = ctx.emuenv->cfg.sys_button == SCE_SYSTEM_PARAM_ENTER_BUTTON_CROSS;
     };
     profile.hooks.on_tick = [&, current = 30](game_frontend::Context &ctx) mutable {

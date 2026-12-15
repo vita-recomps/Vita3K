@@ -71,6 +71,9 @@ std::optional<std::string> aot_loaded_module_features(const std::string &module_
 inline constexpr uint32_t AOT_HOST_CONFIRM_CROSS = 1u << 0;
 void aot_set_host_flags(uint32_t flags);
 uint32_t aot_host_flags();
+// Refresh the context word at a profile-selected indirect function entry.
+// Long-running guest threads can otherwise keep the flags they started with.
+void aot_set_live_flags_entry(uint32_t entry);
 
 // Where a module's native code expects its code segment: the page of its first function, found by
 // the name of the ELF it was generated from without the extension (e.g. "adhoc_matching"), or 0.

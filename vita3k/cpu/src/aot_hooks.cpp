@@ -27,6 +27,7 @@
 
 namespace {
 
+std::atomic<uint32_t> live_flags_entry{ 0 };
 std::atomic<float (*)()> camera_aspect{ nullptr };
 
 AotOwner &aot_owner(armrecomp::GuestContext *ctx) {
@@ -34,6 +35,10 @@ AotOwner &aot_owner(armrecomp::GuestContext *ctx) {
 }
 
 } // namespace
+
+void aot_set_live_flags_entry(uint32_t entry) {
+    live_flags_entry.store(entry, std::memory_order_relaxed);
+}
 
 void aot_set_camera_aspect(float (*callback)()) {
     camera_aspect.store(callback);
@@ -49,6 +54,8 @@ uint32_t context_word() {
 
 void call_indirect(armrecomp::GuestContext *ctx, uint32_t addr) {
     if (const AotFn fn = aot_lookup(addr)) {
+        if (addr && addr == live_flags_entry.load(std::memory_order_relaxed))
+            ctx->reserved = context_word();
         aot_owner(ctx).aot_call_native(addr, fn);
         return;
     }
