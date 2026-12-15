@@ -602,5 +602,6 @@ if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux" OR APPLE OR ANDROID)
 	# Killzone Mercenary (PCSF00403)
 	add_game(vekta-mercenary games/vekta-mercenary/main.cpp)
 	# Phantasy Star Nova (PCSG00351)
-	add_game(re-nova games/re-nova/main.cpp)
+	add_game(re-nova games/re-nova/main.cpp games/re-nova/saves.cpp games/re-nova/saves.h
+		games/re-nova/menu_translations.cpp games/re-nova/menu_translations.h)
 endif()

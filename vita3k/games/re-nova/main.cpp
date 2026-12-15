@@ -19,6 +19,8 @@
 // (game-frontend/profile.h). The re-nova project's docs describe the port.
 //
 #include "../../game-frontend/profile.h"
+#include "saves.h"
+#include "menu_translations.h"
 
 #include <config/state.h>
 #include <cpu/aot.h>
@@ -35,6 +37,7 @@
 #include <cstdlib>
 
 #include <SDL3/SDL_hints.h>
+#include <SDL3/SDL_locale.h>
 // provides WinMain for the windowed executable, which calls main below
 #include <SDL3/SDL_main.h>
 
@@ -115,7 +118,7 @@ const char *patch_build(uintmax_t size) {
     }
 }
 
-std::string patch_notice(const EmuEnvState &emuenv) {
+std::string patch_notice(const EmuEnvState &emuenv, game_frontend::MenuTranslations &translations) {
     const fs::path installed = emuenv.vita_fs_path / "ux0" / "app" / TITLE_ID / PATCH_CPK;
     const auto &overrides = emuenv.io.read_overrides;
     const auto mod = overrides.find(read_override_key(installed));
@@ -125,12 +128,12 @@ std::string patch_notice(const EmuEnvState &emuenv) {
     const uintmax_t size = fs::file_size(file, ec);
     if (ec) {
         LOG_WARN("English patch: could not read the size of {} ({})", file, ec.message());
-        return "The patch archive was unavailable at launch.";
+        return re_nova::set_patch_notice(translations, 0, false, false);
     }
     const char *source = from_repatch ? "rePatch" : "the installed game";
     const std::string notice = fmt::format("{} from {} at launch.", patch_build(size), source);
     LOG_INFO("English patch: {} ({} bytes)", notice, size);
-    return notice;
+    return re_nova::set_patch_notice(translations, size, from_repatch, true);
 }
 
 game_frontend::IniSection multiplayer_settings() {
@@ -164,10 +167,32 @@ game_frontend::IniSection multiplayer_settings() {
     peers.text_entry = true;
     peers.text_chars = "0123456789.,abcdefghijklmnopqrstuvwxyz-";
     SettingSpec gamepad{ "gamepad", Kind::Int, "0", 0, 4, {},
-        "0 uses any gamepad in the focused window. 1–4 assigns one gamepad to this copy, even in the\n"
+        "0 uses any gamepad in the focused window. 1â€“4 assigns one gamepad to this copy, even in the\n"
         "background. Set this in re-nova-player<N>.ini for each additional copy." };
     gamepad.desktop_only = true;
     return { "multiplayer", "", { network, adapter, peers, gamepad } };
+}
+
+std::string preferred_language(std::string locale) {
+    if (locale.empty()) {
+        auto **locales = SDL_GetPreferredLocales(nullptr);
+        if (locales && locales[0]) {
+            locale = locales[0]->language;
+            if (locales[0]->country)
+                locale += std::string("-") + locales[0]->country;
+        }
+        SDL_free(locales);
+    }
+    const auto code = locale.substr(0, locale.find_first_of("-_"));
+    if (code == "zh")
+        return locale.find("Hant") != std::string::npos || locale.ends_with("TW") || locale.ends_with("HK") || locale.ends_with("MO")
+            ? "chinese_t" : "chinese_s";
+    static const std::map<std::string, std::string> names{
+        { "fr", "french" }, { "es", "spanish" }, { "de", "german" }, { "it", "italian" },
+        { "pt", "portuguese" }, { "ko", "korean" }, { "ru", "russian" }, { "ja", "japanese" }
+    };
+    const auto it = names.find(code);
+    return it != names.end() ? it->second : "english";
 }
 
 game_frontend::IniLayout ini_layout() {
@@ -200,7 +225,7 @@ game_frontend::IniLayout ini_layout() {
                 { { "pstv_mode", Kind::Bool, "false", 0, 0, {},
                     "Enable Nova's PS TV controls. L2 selects a sub-palette slot and R2 activates it.\n"
                     "L3 cycles the map and R3 toggles free aim. Changes apply after restart." } } },
-            { "game", "", { layout::repatch(), confirm_button } },
+            { "game", "", { layout::menu_language(), layout::repatch(), confirm_button } },
             multiplayer_settings(),
             layout::recompiled(id),
             layout::debug(id),
@@ -221,8 +246,16 @@ int main(int argc, char *argv[]) {
     profile.name = "Re:NOVA";
     profile.id = "re-nova";
     profile.multiplayer = true;
+    re_nova::SaveCommand save;
+    profile.usage = "  --import-save <folder|zip>  import decrypted Nova saves with backups\n"
+                    "  --export-save <folder>      export to an empty folder\n"
+                    "  --slot <0-19>               select one slot without system data\n"
+                    "  --quiet                     suppress save command dialogs\n";
+    profile.hooks.parse_arg = [&](auto &ctx, const auto &args, size_t &i) { return save.parse(ctx, args, i); };
+    profile.hooks.before_init = [&](auto &ctx) { return save.run(ctx); };
     profile.smooth_mip_sampling = true;
     profile.ini = ini_layout();
+    profile.menu_translations = re_nova::menu_translations();
     // Nova's field camera removes the first quarter of stick travel. Its turn limits are 200
     // degrees per second horizontally and 110 vertically (with the default in-game sensitivity).
     profile.stick_response.points = { { 0.25f, 0.0f }, { 1.0f, 200.0f } };
@@ -261,9 +294,10 @@ int main(int argc, char *argv[]) {
     };
     profile.hooks.before_run = [&profile](game_frontend::Context &ctx) {
         ctx.emuenv->ctrl.only_gamepad = ctx.settings->values.get_int("multiplayer.gamepad");
+        profile.ini.menu_language_fallback = preferred_language(ctx.setup_language);
         const auto game = std::ranges::find(profile.ini.sections, "game", &game_frontend::IniSection::name);
         const auto repatch = std::ranges::find(game->settings, "repatch", &game_frontend::SettingSpec::key);
-        repatch->help = patch_notice(*ctx.emuenv) + " Changes to mod loading apply after restart.";
+        repatch->help = patch_notice(*ctx.emuenv, profile.menu_translations);
     };
     profile.hooks.before_app_start = apply_confirm_button;
     profile.hooks.on_tick = [current = 30](game_frontend::Context &ctx) mutable {

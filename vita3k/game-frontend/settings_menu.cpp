@@ -267,7 +267,7 @@ SettingsMenu::SettingsMenu(const IniLayout &layout, const Values &values, const 
     : m_game_name(game_name)
     , m_translations(translations)
     , m_menu_language_setting(values.get("game.menu_language"))
-    , m_game_language_setting(values.get("game.language")) {
+    , m_game_language_setting(values.get("game.language").empty() ? layout.menu_language_fallback : values.get("game.language")) {
     visible = true;
     m_allow_input_on_pause = true;
     m_column = FIRST_COLUMN;

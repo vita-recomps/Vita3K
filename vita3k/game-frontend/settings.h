@@ -77,6 +77,7 @@ struct IniSection {
 struct IniLayout {
     std::string header; // the default file's first lines, without "; "
     std::vector<IniSection> sections;
+    std::string menu_language_fallback{}; // for games without a game.language setting
 };
 
 // [touch]: a finger held on the front touchscreen at a point while its keys or gamepad button are
