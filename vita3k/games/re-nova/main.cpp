@@ -37,6 +37,8 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <map>
+#include <tuple>
 
 #include <SDL3/SDL_hints.h>
 #include <SDL3/SDL_locale.h>
@@ -143,25 +145,42 @@ game_frontend::IniSection cheat_settings() {
     game_frontend::IniSection section{ "cheats", "Experimental. Update 1.05, local network mode only. Back up your save.",
         { { "infinite_hp", Kind::Bool, "false", 0, 0, {}, "Refill HP while alive. Does not prevent lethal hits or stagger." },
             { "infinite_gp", Kind::Bool, "false", 0, 0, {}, "Refill GP after using arts or techniques." },
+            { "invincible", Kind::Bool, "false", 0, 0, {}, "Prevent HP loss. Hit reactions still apply. Requires a rebuilt game module." },
+            { "one_hit_kills", Kind::Bool, "false", 0, 0, {}, "Reduce supported enemies to 1 HP. Any hit can defeat them." },
+            { "unlimited_healing_items", Kind::Bool, "false", 0, 0, {}, "Refill existing mate and atomizer stacks to ten. Saving keeps the change." },
             { "max_gran_energy", Kind::Bool, "false", 0, 0, {}, "Keep Gran Energy at 100,000,000. Saving makes the balance permanent." } } };
     for (auto &setting : section.settings)
         setting.live = true;
     section.settings[0].title = "Infinite HP";
     section.settings[1].title = "Infinite GP";
+    section.settings[3].title = "One-hit kills";
+    section.settings[5].title = "Max Gran Energy";
     return section;
 }
 
-void apply_cheats(game_frontend::Context &ctx) {
+struct CheatState {
+    Address protected_player = 0;
+    // Identity only. Never dereference a cached guest address.
+    using Identity = std::tuple<Address, Address, uint32_t, uint32_t>;
+    std::map<Identity, uint32_t> targets;
+};
+
+void apply_cheats(game_frontend::Context &ctx, CheatState &state) {
     auto &env = *ctx.emuenv;
     const auto &values = ctx.settings->values;
+    state.protected_player = 0;
     const bool hp = values.get_bool("cheats.infinite_hp");
     const bool gp = values.get_bool("cheats.infinite_gp");
     const bool energy = values.get_bool("cheats.max_gran_energy");
-    if ((!hp && !gp && !energy) || env.app_info.app_version != "1.05"
+    const bool invincible = values.get_bool("cheats.invincible");
+    const bool kill = values.get_bool("cheats.one_hit_kills");
+    const bool healing = values.get_bool("cheats.unlimited_healing_items");
+    if ((!hp && !gp && !energy && !invincible && !kill && !healing && state.targets.empty())
+        || env.app_info.app_version != "1.05"
         || values.get("multiplayer.network") != "local")
         return;
 
-    // Resolve every tick. Never retain a guest address across loading screens.
+    // Resolve every tick. Never write through a cached pointer.
     const auto word = [&](Address base, Address offset = 0) -> uint32_t * {
         const Ptr<uint32_t> p(base + offset);
         return base && !(base & 3) && p.address() >= base && p.valid(env.mem) ? p.get(env.mem) : nullptr;
@@ -171,15 +190,63 @@ void apply_cheats(game_frontend::Context &ctx) {
         return p ? *p : 0;
     };
     const Address manager = read(read(0x82493fbc), 0x3278);
-    if (read(manager) != 0x824170c0)
+    if (read(manager) != 0x824170c0) {
+        state = {};
         return;
+    }
     const Address actor = read(manager, 0x3c);
-    if (read(actor) != 0x8241768c)
+    if (read(actor) != 0x8241768c) {
+        state = {};
         return;
+    }
     const auto max_hp = read(actor, 0x1b0);
     auto *health = word(actor, 0x1b4);
     if (!health || !*health || *health > max_hp || max_hp > 99999 || read(read(0x82493f9c), 0x714) != max_hp)
         return;
+    if (invincible) {
+        if (aot_module_has_feature("eboot", "player_protection")) {
+            state.protected_player = actor;
+        } else {
+            static const bool warned = [] {
+                LOG_WARN("Invincible requires the player protection override. Rebuild the 1.05 game module.");
+                return true;
+            }();
+            (void)warned;
+        }
+    }
+    if (kill || !state.targets.empty()) {
+        const Address pool = read(0x82493fbc);
+        decltype(state.targets) next;
+        // The player and companions use a different vtable. Only touch confirmed enemy types.
+        for (Address offset = 0x3284; offset < 0x4000; offset += 12) {
+            const Address slot = read(pool, offset);
+            if (read(slot) != 0x824170c0)
+                continue;
+            const Address target = read(slot, 0x3c);
+            const auto type = read(target);
+            if (type != 0x82417448 && type != 0x823de1c4)
+                continue;
+            auto *life = word(target, 0x1b4);
+            const auto limit = read(target, 0x1b0);
+            if (!life || !*life || *life > limit || limit > 100000000)
+                continue;
+            const CheatState::Identity id{ slot, target, read(pool, offset - 4), limit };
+            if (kill && *life > 1) {
+                next[id] = *life;
+                *life = 1;
+            } else if (*life == 1) {
+                auto it = state.targets.find(id);
+                if (it != state.targets.end() && it->second <= limit) {
+                    if (kill)
+                        next.insert(*it);
+                    else
+                        *life = it->second;
+                }
+            }
+        }
+        state.targets.swap(next);
+    }
+
     if (hp && *health < max_hp)
         *health = max_hp;
     if (gp) {
@@ -192,12 +259,28 @@ void apply_cheats(game_frontend::Context &ctx) {
             *points = max_gp;
         }
     }
-    if (energy) {
+    if (energy || healing) {
         const Address save = read(0x82493eac);
         auto *balance = word(save, 0x4442c);
         const auto *quests = word(save, 0x408b4);
-        if ((read(save) & 0xfffff) == 569116 && quests && *quests <= 300 && balance && *balance < 100000000)
+        if ((read(save) & 0xfffff) != 569116 || !quests || *quests > 300)
+            return;
+        if (energy && balance && *balance < 100000000)
             *balance = 100000000;
+        const auto inventory = read(save, 0x2290);
+        if (healing && (inventory & 0xffff) == 200 && (inventory >> 16) <= 200) {
+            for (Address offset = 0x30; offset < 0x2290; offset += 44) {
+                if (!read(save, offset) || read(save, offset + 4) != 0x10003)
+                    continue;
+                const auto item = read(save, offset + 8) >> 16;
+                if (item < 1 || item > 6)
+                    continue;
+                // Only the quantity inside a populated 44-byte record, never the stack identity.
+                const Ptr<uint16_t> count(save + offset + 14);
+                if (count.valid(env.mem) && *count.get(env.mem) && *count.get(env.mem) < 10)
+                    *count.get(env.mem) = 10;
+            }
+        }
     }
 }
 
@@ -326,10 +409,20 @@ int main(int argc, char *argv[]) {
     // degrees per second horizontally and 110 vertically (with the default in-game sensitivity).
     profile.stick_response.points = { { 0.25f, 0.0f }, { 1.0f, 200.0f } };
     profile.stick_response_y = game_frontend::StickResponse{ { { 0.25f, 0.0f }, { 1.0f, 110.0f } } };
+    CheatState cheats;
     bool local_network = false;
     profile.hooks.configure = [&local_network](game_frontend::Context &ctx, Config &cfg) {
         const auto &values = ctx.settings->values;
         const bool lan = values.get("multiplayer.network") == "lan";
+        if (lan) {
+            const auto cheats_page = cheat_settings();
+            for (const auto &spec : cheats_page.settings) {
+                if (values.get_bool("cheats." + spec.key)) {
+                    LOG_WARN("Cheats disabled in LAN mode.");
+                    break;
+                }
+            }
+        }
         local_network = !lan;
         net_utils::set_local_adhoc(lan ? 0 : ctx.player);
         const auto adapter = values.get("multiplayer.adapter");
@@ -377,8 +470,14 @@ int main(int argc, char *argv[]) {
         swap_confirm = ctx.emuenv->cfg.sys_button == SCE_SYSTEM_PARAM_ENTER_BUTTON_CROSS;
     };
     profile.hooks.on_tick = [&, current = 30](game_frontend::Context &ctx) mutable {
-        if (local_network)
-            apply_cheats(ctx);
+        if (local_network) {
+            apply_cheats(ctx, cheats);
+            // The local actor is word aligned. Keep bit zero for the confirm override.
+            const uint32_t flags = (aot_host_flags() & AOT_HOST_CONFIRM_CROSS)
+                | (cheats.protected_player ? (cheats.protected_player | 2u) : 0u);
+            if (flags != aot_host_flags())
+                aot_set_host_flags(flags);
+        }
         if (auto *cache = ctx.emuenv->renderer ? ctx.emuenv->renderer->get_texture_cache() : nullptr) {
             auto style = ctx.settings->values.get("game.button_labels");
             std::map<std::string, std::string> face;
