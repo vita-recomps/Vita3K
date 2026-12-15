@@ -20,6 +20,8 @@
 //
 #include "../../game-frontend/profile.h"
 #include "saves.h"
+#include "../../game-frontend/button_labels.h"
+#include <cmath>
 #include "menu_translations.h"
 
 #include <config/state.h>
@@ -225,7 +227,7 @@ game_frontend::IniLayout ini_layout() {
                 { { "pstv_mode", Kind::Bool, "false", 0, 0, {},
                     "Enable Nova's PS TV controls. L2 selects a sub-palette slot and R2 activates it.\n"
                     "L3 cycles the map and R3 toggles free aim. Changes apply after restart." } } },
-            { "game", "", { layout::menu_language(), layout::repatch(), confirm_button } },
+            { "game", "", { layout::menu_language(), layout::repatch(), confirm_button, game_frontend::button_labels_setting() } },
             multiplayer_settings(),
             layout::recompiled(id),
             layout::debug(id),
@@ -299,8 +301,28 @@ int main(int argc, char *argv[]) {
         const auto repatch = std::ranges::find(game->settings, "repatch", &game_frontend::SettingSpec::key);
         repatch->help = patch_notice(*ctx.emuenv, profile.menu_translations);
     };
-    profile.hooks.before_app_start = apply_confirm_button;
-    profile.hooks.on_tick = [current = 30](game_frontend::Context &ctx) mutable {
+    using Symbol = game_frontend::ButtonSymbol;
+    game_frontend::ButtonLabels labels({
+#include "button_atlases.inc"
+    });
+    bool swap_confirm = false;
+    profile.hooks.before_app_start = [&](game_frontend::Context &ctx) {
+        apply_confirm_button(ctx);
+        swap_confirm = ctx.emuenv->cfg.sys_button == SCE_SYSTEM_PARAM_ENTER_BUTTON_CROSS;
+    };
+    profile.hooks.on_tick = [&, current = 30](game_frontend::Context &ctx) mutable {
+        if (auto *cache = ctx.emuenv->renderer ? ctx.emuenv->renderer->get_texture_cache() : nullptr) {
+            auto style = ctx.settings->values.get("game.button_labels");
+            std::map<std::string, std::string> face;
+            if (style == "auto")
+                style = game_frontend::auto_button_style(ctx.emuenv->ctrl, face, ctx.last_input);
+            const bool changed = labels.configure(style, ctx.settings->gamepad,
+                static_cast<int>(std::lround(ctx.settings->scale)), face, ctx.settings->keyboard, swap_confirm);
+            if (cache->texture_override.load() != &labels || changed) {
+                cache->texture_override = &labels;
+                cache->refresh_texture_override();
+            }
+        }
         const int requested = ctx.settings->values.get("display.frame_rate") == "60" ? 60 : 30;
         if (requested != current && apply_frame_rate(*ctx.emuenv, current, requested))
             current = requested;

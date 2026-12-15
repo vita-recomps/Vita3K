@@ -337,6 +337,7 @@ float natural_aspect(ButtonSymbol s) {
 uint32_t level_size(uint32_t format, uint32_t width, uint32_t height) {
     switch (format) {
     case SCE_GXM_TEXTURE_BASE_FORMAT_UBC1: return width * height / 2; // 8 bytes per 4x4 block
+    case SCE_GXM_TEXTURE_BASE_FORMAT_UBC2:
     case SCE_GXM_TEXTURE_BASE_FORMAT_UBC3: return width * height; // 16 bytes per 4x4 block
     case SCE_GXM_TEXTURE_BASE_FORMAT_U8: return width * height;
     default: return 0;
@@ -431,12 +432,13 @@ ButtonLabels::ButtonLabels(std::vector<ButtonAtlas> atlases)
 }
 
 bool ButtonLabels::configure(const std::string &style, const std::map<std::string, std::string> &gamepad, int scale,
-    const std::map<std::string, std::string> &face, const std::map<std::string, std::string> &keyboard) {
+    const std::map<std::string, std::string> &face, const std::map<std::string, std::string> &keyboard, bool swap_confirm) {
     scale = std::clamp(scale, 1, 4);
     std::lock_guard lock(m_mutex);
-    if (style == m_style && gamepad == m_gamepad && scale == m_scale && face == m_face && keyboard == m_keyboard)
+    if (style == m_style && gamepad == m_gamepad && scale == m_scale && face == m_face && keyboard == m_keyboard && swap_confirm == m_swap_confirm)
         return false;
-    const bool was_enabled = redraws(m_style);
+    const bool was_enabled = m_enabled.load();
+    m_swap_confirm = swap_confirm;
     m_style = style;
     m_gamepad = gamepad;
     m_scale = scale;
@@ -480,7 +482,12 @@ bool ButtonLabels::configure(const std::string &style, const std::map<std::strin
         if (!label.text.empty())
             m_labels[symbol] = label;
     }
-    const bool enabled = redraws(style);
+    if (swap_confirm && style == "playstation") {
+        m_labels.clear();
+        m_labels[ButtonSymbol::Circle] = { std::string(1, GLYPH_RING), 255, 255, 255 };
+        m_labels[ButtonSymbol::Cross] = { "X", 255, 255, 255 };
+    }
+    const bool enabled = redraws(style) || (swap_confirm && style == "playstation");
     m_enabled = enabled;
     std::string letters;
     for (const auto &[position, letter] : face)
@@ -490,7 +497,7 @@ bool ButtonLabels::configure(const std::string &style, const std::map<std::strin
     else if (style == "nintendo" || style == "handheld")
         LOG_INFO("Button labels: {} (at {}x)", style == "nintendo" ? "Nintendo" : "Android handheld", scale);
     else
-        LOG_INFO("Button labels: {}{}", enabled ? "Xbox" : "PlayStation",
+        LOG_INFO("Button labels: {}{}", style == "playstation" ? "PlayStation" : "Xbox",
             enabled ? fmt::format(" (at {}x{})", scale, letters.empty() ? "" : ", face buttons " + letters) : "");
     return enabled || was_enabled;
 }
@@ -510,7 +517,7 @@ bool ButtonLabels::make(SceGxmTextureBaseFormat format, uint32_t width, uint32_t
         return a.hash == hash && a.format == format && a.width == width && a.height == height;
     });
     std::lock_guard lock(m_mutex);
-    if (atlas == m_atlases.end() || !redraws(m_style)) {
+    if (atlas == m_atlases.end() || !m_enabled.load()) {
         if (atlas == m_atlases.end() && m_logged.insert(hash).second)
             LOG_DEBUG("Button labels: {}x{} texture {:016x} has no buttons we know", width, height, hash);
         return false;
@@ -563,7 +570,14 @@ bool ButtonLabels::make(SceGxmTextureBaseFormat format, uint32_t width, uint32_t
 
     int drawn = 0;
     for (const auto &slot : atlas->slots) {
-        const auto label = m_labels.find(slot.symbol);
+        auto mapped = slot.symbol;
+        if (m_swap_confirm) {
+            if (mapped == ButtonSymbol::Cross)
+                mapped = ButtonSymbol::Circle;
+            else if (mapped == ButtonSymbol::Circle)
+                mapped = ButtonSymbol::Cross;
+        }
+        const auto label = m_labels.find(mapped);
         if (label == m_labels.end())
             continue;
         if (font) {
@@ -601,7 +615,8 @@ bool ButtonLabels::make(SceGxmTextureBaseFormat format, uint32_t width, uint32_t
                 if (inside || x < 0 || y < 0 || x >= static_cast<int>(width) || y >= static_cast<int>(height))
                     continue;
                 const uint8_t *p = &src[(static_cast<size_t>(y) * width + x) * 4];
-                if (p[3] > 200 && p[0] + p[1] + p[2] < 3 * 90) {
+                const int brightness = p[0] + p[1] + p[2];
+                if (p[3] > 200 && (slot.dark_on_light ? brightness > 3 * 165 : brightness < 3 * 90)) {
                     for (int c = 0; c < 3; c++)
                         ink[c] += p[c];
                     count++;
@@ -609,7 +624,7 @@ bool ButtonLabels::make(SceGxmTextureBaseFormat format, uint32_t width, uint32_t
             }
         }
         for (auto &c : ink)
-            c = count ? c / count : 0;
+            c = count ? c / count : (slot.dark_on_light ? 255 : 0);
         // the symbol and a pixel around it (its soft edge)
         const uint32_t ex0 = std::max(slot.x - 1, 0) * s, ey0 = std::max(slot.y - 1, 0) * s;
         const uint32_t ex1 = std::min<uint32_t>(slot.x + slot.w + 1, width) * s, ey1 = std::min<uint32_t>(slot.y + slot.h + 1, height) * s;
@@ -619,7 +634,9 @@ bool ButtonLabels::make(SceGxmTextureBaseFormat format, uint32_t width, uint32_t
                     img.at(x, y)[c] = static_cast<uint8_t>(ink[c]);
         const ButtonSymbol sym = slot.symbol;
         const bool word = sym == ButtonSymbol::Start || sym == ButtonSymbol::Select;
-        const Label &l = label->second;
+        Label l = label->second;
+        if (slot.dark_on_light)
+            l.r = l.g = l.b = 24;
         if (l.keycap) {
             // a keycap with the key's name in it, in the symbol's place: as tall as the symbol (START and
             // SELECT: half again as tall as the word, as wide as the name needs within it), a little

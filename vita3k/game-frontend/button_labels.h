@@ -26,7 +26,7 @@
 // its textures (the hash of their data and where the symbols are) and sets the override on the texture
 // cache.
 //
-// Two kinds of texture: pictures (UBC1/UBC3: icon atlases, tutorial pictures), where a symbol is light
+// Two kinds of texture: pictures (UBC1/UBC2/UBC3: icon atlases, tutorial pictures), where a symbol is light
 // strokes in a dark ink blot and the letters come in their Xbox colours (white in the Nintendo and
 // handheld styles); and font pages (U8 with the
 // 1RRR swizzle, the value is the glyph's coverage), where a symbol's cell gets a circled letter (or a
@@ -69,10 +69,11 @@ struct ButtonSlot {
     ButtonSymbol symbol;
     uint16_t x, y, w, h;
     bool white = false;
+    bool dark_on_light = false;
 };
 
 // a texture: FNV-1a 64 of its first level as the game holds it (swizzled), its base format
-// (SceGxmTextureBaseFormat: UBC1, UBC3, or U8 for a font page), its size, a name for the log, and its
+// (SceGxmTextureBaseFormat: UBC1, UBC2, UBC3, or U8 for a font page), its size, a name for the log, and its
 // symbols. flip_y: the game keeps the picture upside down (its rows bottom to top)
 struct ButtonAtlas {
     uint64_t hash;
@@ -109,7 +110,8 @@ public:
     // [keyboard] (Vita button -> keys). Main thread. Returns true when the pictures change (then
     // refresh the texture cache's override).
     bool configure(const std::string &style, const std::map<std::string, std::string> &gamepad, int scale,
-        const std::map<std::string, std::string> &face = {}, const std::map<std::string, std::string> &keyboard = {});
+        const std::map<std::string, std::string> &face = {}, const std::map<std::string, std::string> &keyboard = {},
+        bool swap_confirm = false);
 
     bool wants(SceGxmTextureBaseFormat format, uint32_t width, uint32_t height) const override;
     bool make(SceGxmTextureBaseFormat format, uint32_t width, uint32_t height, const uint8_t *data, uint32_t size,
@@ -128,6 +130,7 @@ private:
     std::mutex m_mutex; // the configuration (main thread) and make (render thread)
     std::string m_style;
     std::map<std::string, std::string> m_gamepad, m_face, m_keyboard;
+    bool m_swap_confirm = false;
     int m_scale = 0;
     std::map<ButtonSymbol, Label> m_labels; // a symbol without one keeps its PlayStation icon
     std::set<uint64_t> m_logged;
