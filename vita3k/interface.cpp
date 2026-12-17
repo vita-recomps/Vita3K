@@ -289,6 +289,38 @@ static bool set_content_path(EmuEnvState &emuenv, const bool is_theme, fs::path 
     return true;
 }
 
+// Whether the zip's content root holds <name>, case-insensitively (dump zips vary in case).
+static bool zip_holds(const ZipPtr &zip, const std::string &content_path, const std::string &name) {
+    const mz_uint num_files = mz_zip_reader_get_num_files(zip.get());
+    for (mz_uint i = 0; i < num_files; i++) {
+        mz_zip_archive_file_stat file_stat;
+        if (!mz_zip_reader_file_stat(zip.get(), i, &file_stat) || mz_zip_reader_is_file_a_directory(zip.get(), i))
+            continue;
+        const std::string m_filename = file_stat.m_filename;
+        if (!m_filename.starts_with(content_path))
+            continue;
+        std::string relative = m_filename.substr(content_path.size());
+        string_utils::replace(relative, "\\", "/");
+        if (string_utils::tolower(relative) == name)
+            return true;
+    }
+    return false;
+}
+
+// An update unpacked over the game (utakata #10): the update's param.sfo beside the game's own files.
+// A patch holds only the update, and its files must match a PFS index; the game's index lists the game's
+// files at the game's sizes, and the update overwrites some and adds others, so no index describes the
+// mix and it can't be decrypted - and installing it would first delete the content already there.
+// volume.dat, the game's PFS volume, marks the game's files; no update carries one.
+static bool update_unpacked_over_game(const EmuEnvState &emuenv, const bool game_files_too) {
+    if (!emuenv.app_info.app_category.contains("gp") || !game_files_too)
+        return false;
+    LOG_ERROR("{} [{}]: this is the update (patch) {} unpacked over the game's files: a patch holds only the update, and its files must match a PFS index - no index describes the game and the update mixed, so it can't be decrypted, and installing it would first delete the content already there. NoNpDrm dumps keep the game in app/{} and the update in patch/{} apart: install the two separately.",
+        emuenv.app_info.app_title, emuenv.app_info.app_title_id, emuenv.app_info.app_version,
+        emuenv.app_info.app_title_id, emuenv.app_info.app_title_id);
+    return true;
+}
+
 static void set_theme_name(EmuEnvState &emuenv, const vfs::FileBuffer &buffer, const std::string &fallback_id_hint = {}) {
     std::string content_id;
     std::string title;
@@ -354,6 +386,8 @@ static bool install_archive_content(EmuEnvState &emuenv, const ZipPtr &zip, cons
     if (mz_zip_reader_extract_file_to_callback(zip.get(), (content_path + sfo_path).c_str(), &write_to_buffer, &buffer, 0)) {
         sfo::get_param_info(emuenv.app_info, buffer, emuenv.cfg.sys_lang);
         if (!set_content_path(emuenv, is_theme, output_path))
+            return false;
+        if (update_unpacked_over_game(emuenv, zip_holds(zip, content_path, "volume.dat")))
             return false;
     } else if (is_theme) {
         set_theme_name(emuenv, theme, theme_root_name);
@@ -557,6 +591,9 @@ static bool install_content(EmuEnvState &emuenv, const fs::path &content_path, c
     if (fs_utils::read_data(sfo_path, buffer)) {
         sfo::get_param_info(emuenv.app_info, buffer, emuenv.cfg.sys_lang);
         if (!set_content_path(emuenv, is_theme, dst_path))
+            return false;
+
+        if (update_unpacked_over_game(emuenv, fs::exists(content_path / "volume.dat")))
             return false;
 
         if (exists(dst_path))
