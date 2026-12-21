@@ -1,3 +1,4 @@
+#include <iterator>
 #include <memory>
 
 // Vita3K emulator project
