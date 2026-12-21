@@ -152,6 +152,8 @@ MenuTranslations build_frontend_translations() {
         { "android.controls.help", "Déplacer, redimensionner et configurer les commandes tactiles à l'écran." },
         { "android.driver.title", "Importer un pilote ZIP" },
         { "android.driver.help", "Importer une archive ZIP de pilote Vulkan personnalisé (ex. Turnip) ; sélectionnez-le dans Pilote GPU et redémarrez." },
+        { "android.addons.title", "Gérer les extensions" },
+        { "android.addons.help", "Quitter le jeu et ouvrir la configuration pour installer des DLC ou des mods." },
         { "android.diagnostic.title", "Partager le diagnostic" },
         { "android.diagnostic.help", "Partager les journaux d'installation et d'exécution avec les infos de l'appareil et de l'application." },
 
@@ -368,6 +370,8 @@ MenuTranslations build_frontend_translations() {
         { "android.controls.help", "Mover, redimensionar y configurar los controles táctiles sobre el juego." },
         { "android.driver.title", "Importar controlador ZIP" },
         { "android.driver.help", "Importa un paquete ZIP de controlador Vulkan personalizado (ej. Turnip); selecciónalo en Controlador GPU y reinicia." },
+        { "android.addons.title", "Gestionar complementos" },
+        { "android.addons.help", "Sal del juego y abre la configuración para instalar DLC o mods." },
         { "android.diagnostic.title", "Compartir diagnóstico" },
         { "android.diagnostic.help", "Comparte los registros de instalación y ejecución con los datos del dispositivo y la aplicación." },
 
@@ -584,6 +588,8 @@ MenuTranslations build_frontend_translations() {
         { "android.controls.help", "Bildschirmtasten direkt über dem Spiel verschieben, skalieren und anpassen." },
         { "android.driver.title", "Treiber-ZIP importieren" },
         { "android.driver.help", "Eigenes Vulkan-Treiber-ZIP (z. B. Turnip) importieren; danach unter GPU-Treiber wählen und neu starten." },
+        { "android.addons.title", "Add-ons verwalten" },
+        { "android.addons.help", "Spiel beenden und die Einrichtung öffnen, um DLCs oder Mods zu installieren." },
         { "android.diagnostic.title", "Diagnosebericht teilen" },
         { "android.diagnostic.help", "Setup- und Laufzeitprotokolle zusammen mit Geräte- und App-Daten teilen." },
 
@@ -800,6 +806,8 @@ MenuTranslations build_frontend_translations() {
         { "android.controls.help", "Sposta, ridimensiona e configura i comandi su schermo direttamente sopra il gioco." },
         { "android.driver.title", "Importa driver ZIP" },
         { "android.driver.help", "Importa uno ZIP di driver Vulkan personalizzato (es. Turnip); selezionalo in Driver GPU e riavvia." },
+        { "android.addons.title", "Gestisci contenuti aggiuntivi" },
+        { "android.addons.help", "Esci dal gioco e apri la configurazione per installare DLC o mod." },
         { "android.diagnostic.title", "Condividi diagnostica" },
         { "android.diagnostic.help", "Condividi i log di configurazione ed esecuzione con i dettagli di dispositivo e app." },
 
@@ -1016,6 +1024,8 @@ MenuTranslations build_frontend_translations() {
         { "android.controls.help", "Mover, redimensionar e configurar os controles na tela sobre o jogo." },
         { "android.driver.title", "Importar driver ZIP" },
         { "android.driver.help", "Importa um pacote ZIP de driver Vulkan personalizado (ex.: Turnip); selecione-o em Driver GPU e reinicie." },
+        { "android.addons.title", "Gerenciar complementos" },
+        { "android.addons.help", "Saia do jogo e abra a configuração para instalar DLCs ou mods." },
         { "android.diagnostic.title", "Compartilhar diagnóstico" },
         { "android.diagnostic.help", "Compartilha logs de instalação e execução com dados do dispositivo e do aplicativo." },
 
@@ -1232,6 +1242,8 @@ MenuTranslations build_frontend_translations() {
         { "android.controls.help", "在遊戲畫面上移動、縮放及設定虛擬按鍵配置。" },
         { "android.driver.title", "匯入驅動程式 ZIP" },
         { "android.driver.help", "匯入自訂 Vulkan 驅動程式 ZIP（例如 Turnip）；接著在「GPU 驅動程式」中選取並重新啟動。" },
+        { "android.addons.title", "管理追加內容" },
+        { "android.addons.help", "離開遊戲並開啟設定，以安裝 DLC 或模組。" },
         { "android.diagnostic.title", "分享診斷報告" },
         { "android.diagnostic.help", "分享安裝與執行紀錄以及裝置與應用程式資訊。" },
 
@@ -1448,6 +1460,8 @@ MenuTranslations build_frontend_translations() {
         { "android.controls.help", "在游戏画面上移动、缩放并配置虚拟按键布局。" },
         { "android.driver.title", "导入驱动 ZIP" },
         { "android.driver.help", "导入自定义 Vulkan 驱动 ZIP（如 Turnip）；随后在“GPU 驱动”中选择并重启生效。" },
+        { "android.addons.title", "管理追加内容" },
+        { "android.addons.help", "退出游戏并打开设置，以安装 DLC 或模组。" },
         { "android.diagnostic.title", "分享诊断报告" },
         { "android.diagnostic.help", "分享安装与运行日志以及设备和应用信息。" },
 
@@ -1664,6 +1678,8 @@ MenuTranslations build_frontend_translations() {
         { "android.controls.help", "게임 화면 위에서 가상 버튼의 위치, 크기 및 구성을 직접 편집합니다." },
         { "android.driver.title", "드라이버 ZIP 가져오기" },
         { "android.driver.help", "사용자 지정 Vulkan 드라이버 ZIP(예: Turnip)을 가져옵니다. 이후 GPU 드라이버에서 선택하고 재시작하세요." },
+        { "android.addons.title", "추가 콘텐츠 관리" },
+        { "android.addons.help", "게임을 종료하고 설정을 열어 DLC 또는 모드를 설치합니다." },
         { "android.diagnostic.title", "진단 보고서 공유" },
         { "android.diagnostic.help", "설치 및 실행 로그와 기기/앱 정보를 함께 공유합니다." },
 
@@ -1874,6 +1890,8 @@ MenuTranslations build_frontend_translations() {
         { "android.controls.help", "Переместить экранные кнопки и стики, изменить их размер и параметры." },
         { "android.driver.title", "Импортировать ZIP с драйвером" },
         { "android.driver.help", "Выберите ZIP с драйвером Vulkan (например, Turnip), затем выберите его в пункте «Видеодрайвер» и перезапустите игру." },
+        { "android.addons.title", "Управление дополнениями" },
+        { "android.addons.help", "Выйти из игры и открыть установщик дополнений и модов." },
         { "android.diagnostic.title", "Поделиться диагностикой" },
         { "android.diagnostic.help", "Отправить журналы установки и игры вместе со сведениями об устройстве и приложении." },
         { "setting.display.scale.title", "Разрешение" },
@@ -2077,6 +2095,8 @@ MenuTranslations build_frontend_translations() {
         { "android.controls.help", "画面上のボタンやスティックの位置、大きさ、動作を変更します。" },
         { "android.driver.title", "ドライバーのZIPを読み込む" },
         { "android.driver.help", "Vulkanドライバー（Turnipなど）のZIPを選びます。読み込み後、「GPUドライバー」で選んでゲームを再起動してください。" },
+        { "android.addons.title", "追加コンテンツの管理" },
+        { "android.addons.help", "ゲームを終了し、DLC や MOD をインストールするセットアップを開きます。" },
         { "android.diagnostic.title", "診断情報を共有" },
         { "android.diagnostic.help", "セットアップとゲームのログを、端末情報やアプリ情報と一緒に共有します。" },
         { "setting.display.scale.title", "解像度倍率" },

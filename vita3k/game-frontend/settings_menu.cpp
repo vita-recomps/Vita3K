@@ -372,6 +372,8 @@ SettingsMenu::SettingsMenu(const IniLayout &layout, const Values &values, const 
         };
         if (section.name == "controls")
             action("controls", "Edit touch layout", "Move, resize, and configure on-screen controls over the game.");
+        if (section.name == "game")
+            action("addons", "Manage add-ons", "Exit the game and open setup to install DLC or mods.");
         if (section.name == "debug") {
             action("driver", "Import driver ZIP", "Import a custom Vulkan driver ZIP (e.g. Turnip); select it under GPU driver and restart to apply.");
             action("diagnostic", "Share diagnostic report", "Share existing setup/runtime logs with device and application details.");
