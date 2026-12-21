@@ -847,7 +847,6 @@ int main(int argc, char *argv[]) {
     //   --quiet                    no message box for the two above (the result is in the log)
     SaveCommand save;
     game_frontend::Profile profile;
-    profile.show_trophies = true;
     profile.title_id = TITLE_ID;
     profile.other_title_ids = { ASIA_TITLE_ID, EU_TITLE_ID };
     profile.title_languages = {
