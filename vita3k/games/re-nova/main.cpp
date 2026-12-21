@@ -395,6 +395,7 @@ int main(int argc, char *argv[]) {
     profile.name = "Re:NOVA";
     profile.id = "re-nova";
     profile.multiplayer = true;
+    profile.show_trophies = true;
     re_nova::SaveCommand save;
     profile.usage = "  --import-save <folder|zip>  import decrypted Nova saves with backups\n"
                     "  --export-save <folder>      export to an empty folder\n"

@@ -17,6 +17,7 @@
 
 package io.github.vitarecomps.frontend;
 
+import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
@@ -157,6 +158,20 @@ public class GameActivity extends SDLActivity implements InputManager.InputDevic
             runOnUiThread(() -> ImportDiagnostics.share(this));
         else if ("controls".equals(action))
             runOnUiThread(this::openTouchEditor);
+        else if ("addons".equals(action))
+            runOnUiThread(this::confirmManageAddons);
+    }
+
+    private void confirmManageAddons() {
+        new AlertDialog.Builder(this)
+            .setTitle("Manage add-ons")
+            .setMessage("Exit to setup? Unsaved progress will be lost.")
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(android.R.string.ok, (dialog, which) -> {
+                startActivity(new Intent(this, BuildActivity.class));
+                finish();
+            })
+            .show();
     }
 
     private void openTouchEditor() {
