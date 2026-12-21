@@ -38,7 +38,7 @@ TrophyViewer load_trophies(EmuEnvState &emuenv, const std::string &title_id, Tro
             return viewer;
         std::string id;
         for (const auto &dir : fs::directory_iterator(root)) {
-            if (!fs::is_regular_file(dir.path() / "TROPHY.TRP"))
+            if (!dir.is_directory() || !fs::is_regular_file(dir.path() / "TROPHY.TRP"))
                 continue;
             if (!id.empty()) {
                 LOG_WARN("Multiple trophy sets for {}", title_id);

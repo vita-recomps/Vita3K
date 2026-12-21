@@ -102,19 +102,19 @@ bool load_collection(const CollectionSource &source, const std::string &np_com_i
             loaded.context.trophy_progress_output_file_path.c_str(),
             SCE_O_RDONLY, source.vita_fs_path, "trophy_collection");
         if (fh < 0) {
-            LOG_WARN("Failed to open TROPUSR.DAT for {}; showing all trophies as locked", np_com_id);
+            LOG_WARN("Failed to open TROPUSR.DAT for {}", np_com_id);
         } else {
             const bool progress_loaded = loaded.context.load_trophy_progress_file(fh);
             close_file(*source.io, fh, "trophy_collection");
             if (progress_loaded) {
                 loaded.progress = ProgressStatus::Loaded;
             } else {
-                LOG_WARN("Failed to parse TROPUSR.DAT for {}; showing all trophies as locked", np_com_id);
+                LOG_WARN("Failed to parse TROPUSR.DAT for {}", np_com_id);
                 initialize_locked_progress(loaded.context);
             }
         }
     } else {
-        LOG_INFO("TROPUSR.DAT missing for {}; showing all trophies as locked", np_com_id);
+        LOG_INFO("TROPUSR.DAT missing for {}", np_com_id);
     }
 
     const auto localized_sfm = fmt::format("TROP_{:0>2d}.SFM", source.lang);
