@@ -1092,6 +1092,7 @@ int main(int argc, char *argv[]) {
     profile.name = "Soul Sacrifice Delta";
     profile.id = "ss-delta";
     profile.ini = ini_layout();
+    profile.show_trophies = true;
     profile.menu_translations = ss_delta::menu_translations();
     profile.default_touches = { { "black_rite", 56, 494, "F", "lefttrigger", "Black Rite (touch)" } };
     // the lock-on is L held: on a phone's on-screen controls, a toggle holds it (the owner, 2026-11-21)
