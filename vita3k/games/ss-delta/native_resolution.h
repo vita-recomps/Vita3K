@@ -115,4 +115,4 @@ inline size_t patch_literals(uint8_t *bytes, size_t size, size_t table, size_t c
     }
     return changed;
 }
-}
+} // namespace ss_delta::native_resolution

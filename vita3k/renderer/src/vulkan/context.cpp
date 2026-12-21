@@ -595,8 +595,8 @@ void VKContext::start_render_pass(bool create_descriptor_set) {
     }
 
     const vk::DescriptorType input_type = state.features.support_shader_interlock ? vk::DescriptorType::eStorageImage
-        : state.features.fetch_from_copy                                           ? vk::DescriptorType::eSampledImage
-                                                                                   : vk::DescriptorType::eInputAttachment;
+        : state.features.fetch_from_copy                                          ? vk::DescriptorType::eSampledImage
+                                                                                  : vk::DescriptorType::eInputAttachment;
     vk::WriteDescriptorSet write_descr{
         .dstSet = rendertarget_set,
         .dstBinding = 0,

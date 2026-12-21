@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-#include <util/cooperative_pause.h>
 #include <threads/queue.h>
+#include <util/cooperative_pause.h>
 
 #include <atomic>
 #include <chrono>

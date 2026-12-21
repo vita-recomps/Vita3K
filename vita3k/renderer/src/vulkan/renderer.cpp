@@ -20,8 +20,8 @@
 #define __ANDROID_UNAVAILABLE_SYMBOLS_ARE_WEAK__
 #endif
 
-#include <renderer/game_aspect.h>
 #include <renderer/functions.h>
+#include <renderer/game_aspect.h>
 #include <renderer/types.h>
 #include <renderer/vulkan/functions.h>
 #include <renderer/vulkan/state.h>
@@ -41,14 +41,14 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
-#include <filesystem>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <mutex>
 #include <sstream>
 #include <string>
-#include <vector>
 #include <unordered_set>
+#include <vector>
 
 #ifdef __APPLE__
 #include <MoltenVK/mvk_vulkan.h>

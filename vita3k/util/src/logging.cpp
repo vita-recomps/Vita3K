@@ -242,8 +242,13 @@ static void log_stack_trace(const CONTEXT *ctx, char *summary_frames = nullptr, 
     CONTEXT context = *ctx;
     alignas(SYMBOL_INFO) char symbol_buffer[sizeof(SYMBOL_INFO) + MAX_SYM_NAME]{};
     SYMBOL_INFO *symbol = reinterpret_cast<SYMBOL_INFO *>(symbol_buffer);
-    for (int i = 0; i < 48 && context.Rip; i++) {
-        const DWORD64 pc = context.Rip;
+#if defined(__aarch64__) || defined(_M_ARM64)
+    auto &program_counter = context.Pc;
+#else
+    auto &program_counter = context.Rip;
+#endif
+    for (int i = 0; i < 48 && program_counter; i++) {
+        const DWORD64 pc = program_counter;
 
         HMODULE module = nullptr;
         char module_name[MAX_PATH] = "?";
@@ -279,9 +284,16 @@ static void log_stack_trace(const CONTEXT *ctx, char *summary_frames = nullptr, 
         DWORD64 image_base = 0;
         PRUNTIME_FUNCTION function = RtlLookupFunctionEntry(pc, &image_base, nullptr);
         if (!function) {
+#if defined(__aarch64__) || defined(_M_ARM64)
+            // ARM64 leaf functions keep the return address in the link register.
+            if (context.Lr == pc)
+                break;
+            program_counter = context.Lr;
+#else
             // leaf function: the return address is on top of the stack
-            context.Rip = *reinterpret_cast<DWORD64 *>(context.Rsp);
+            program_counter = *reinterpret_cast<DWORD64 *>(context.Rsp);
             context.Rsp += 8;
+#endif
         } else {
             void *handler_data = nullptr;
             DWORD64 establisher_frame = 0;

@@ -19,7 +19,9 @@ inline bool (*hud_anchor)(const uint8_t *, uint32_t, uint32_t, float, float &, f
 inline float (*counter_inset)(float) = nullptr;
 // Full-screen art can precede its camera or cover a camera being initialized.
 // These overrides belong to a single presented frame.
-enum class Framing { Camera, Fitted, Expanded };
+enum class Framing { Camera,
+    Fitted,
+    Expanded };
 inline Framing (*screen_framing)(const uint8_t *, const uint8_t *, uint32_t) = nullptr;
 inline thread_local Framing framing = Framing::Camera;
 inline thread_local bool loading_before_camera = false;

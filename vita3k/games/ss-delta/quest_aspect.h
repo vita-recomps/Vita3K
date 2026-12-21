@@ -10,7 +10,9 @@
 #include <string_view>
 
 namespace ss_delta::quest_aspect {
-enum class Placement { Centered, Balanced, Edges };
+enum class Placement { Centered,
+    Balanced,
+    Edges };
 inline Placement placement = Placement::Balanced;
 inline Placement parse_placement(std::string_view value) {
     if (value == "edges")
@@ -90,9 +92,7 @@ inline bool is_snapshot(const uint8_t *fragment, const uint8_t *quad) {
 
 inline bool hand_sprite(float left, float top, float right, float bottom) {
     // Both hands slide in before settling partly outside the Vita frame.
-    return std::abs(right - left - 406.f) < 0.1f &&
-        (left < 0 || right > 960) && top >= 150 && top <= 160 &&
-        bottom >= 555 && bottom <= 570;
+    return std::abs(right - left - 406.f) < 0.1f && (left < 0 || right > 960) && top >= 150 && top <= 160 && bottom >= 555 && bottom <= 570;
 }
 
 inline bool hud_anchor(const uint8_t *vertices, uint32_t count, uint32_t stride, float aspect, float &x, float &y) {
@@ -123,15 +123,11 @@ inline bool hud_anchor(const uint8_t *vertices, uint32_t count, uint32_t stride,
     if (count == 4 && stride == 24 && aspect > 16.f / 9.f && hand_sprite(left, top, right, bottom))
         return true;
     // Life and Magic labels underneath the hands, including their counters.
-    if (top >= 435 && bottom <= 485 && left >= 730 && right <= 907 &&
-        (top == 447 || top == 435.5f || std::abs(top - 448.5f) < 0.25f))
+    if (top >= 435 && bottom <= 485 && left >= 730 && right <= 907 && (top == 447 || top == 435.5f || std::abs(top - 448.5f) < 0.25f))
         return false;
     // Transformed spells draw a cancel hint and three action rows. The
     // hint uses the same outlined font as projected ally names.
-    const bool action = left >= 480 && right <= 960 &&
-        ((top >= 277 && bottom <= 337 && right >= 850)
-            || (right >= 770 && (top == 352 || top == 417 || top == 482
-                || top == 361 || top == 426 || top == 491)));
+    const bool action = left >= 480 && right <= 960 && ((top >= 277 && bottom <= 337 && right >= 850) || (right >= 770 && (top == 352 || top == 417 || top == 482 || top == 361 || top == 426 || top == 491)));
     if (!action && stride == 24 && count % 36 == 0 && label_anchor(vertices, count, x, y, offset))
         return false;
     if (!offset)

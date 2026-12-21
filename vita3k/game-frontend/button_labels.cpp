@@ -89,12 +89,10 @@ const Glyph *glyph(char c) {
         };
         const float rr = 0.235f; // the round letters' corners
         g['C'] = { 0.62f, { arc(0.31f, T + 0.215f, 0.215f, 180, 330), line(T, T + 0.215f, T, B - 0.215f), arc(0.31f, B - 0.215f, 0.215f, 30, 180) } };
-        g['D'] = { 0.64f, { line(T, T, T, B), line(T, T, 0.31f, T), arc(0.31f, T + rr, rr, -90, 0), line(0.545f, T + rr, 0.545f, B - rr),
-                              arc(0.31f, B - rr, rr, 0, 90), line(0.31f, B, T, B) } };
+        g['D'] = { 0.64f, { line(T, T, T, B), line(T, T, 0.31f, T), arc(0.31f, T + rr, rr, -90, 0), line(0.545f, T + rr, 0.545f, B - rr), arc(0.31f, B - rr, rr, 0, 90), line(0.31f, B, T, B) } };
         g['E'] = { 0.56f, { line(T, T, T, B), line(T, T, 0.56f - T, T), line(T, M, 0.51f - T, M), line(T, B, 0.56f - T, B) } };
         g['F'] = { 0.56f, { line(T, T, T, B), line(T, T, 0.56f - T, T), line(T, M, 0.51f - T, M) } };
-        g['G'] = { 0.66f, { arc(0.33f, T + rr, rr, 180, 330), line(T, T + rr, T, B - rr), arc(0.33f, B - rr, rr, 0, 180),
-                              line(0.66f - T, B - rr, 0.66f - T, 0.55f), line(0.66f - T, 0.55f, 0.36f, 0.55f) } };
+        g['G'] = { 0.66f, { arc(0.33f, T + rr, rr, 180, 330), line(T, T + rr, T, B - rr), arc(0.33f, B - rr, rr, 0, 180), line(0.66f - T, B - rr, 0.66f - T, 0.55f), line(0.66f - T, 0.55f, 0.36f, 0.55f) } };
         g['H'] = { 0.64f, { line(T, T, T, B), line(0.64f - T, T, 0.64f - T, B), line(T, M, 0.64f - T, M) } };
         g['I'] = { 0.44f, { line(0.22f, T, 0.22f, B), line(T, T, 0.44f - T, T), line(T, B, 0.44f - T, B) } };
         g['J'] = { 0.56f, { line(0.56f - T, T, 0.56f - T, B - 0.19f), arc(0.275f, B - 0.19f, 0.19f, 0, 180) } };
@@ -312,7 +310,8 @@ ButtonLabels::Label label_of(const std::string &name, const std::map<std::string
         { "leftshoulder", "L1" }, { "rightshoulder", "R1" }, { "lefttrigger", "L2" }, { "righttrigger", "R2" }, { "leftstick", "LS" }, { "rightstick", "RS" },
         { "start", std::string(1, GLYPH_MENU) }, { "back", std::string(1, GLYPH_VIEW) }
     };
-    const auto &others = style == "nintendo" ? nintendo_others : style == "handheld" ? handheld_others : xbox_others;
+    const auto &others = style == "nintendo" ? nintendo_others : style == "handheld" ? handheld_others
+                                                                                     : xbox_others;
     if (const auto it = others.find(button); it != others.end())
         return { it->second, 240, 240, 240 };
     return {};

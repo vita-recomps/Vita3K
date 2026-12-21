@@ -23,9 +23,9 @@
 
 #include <renderer/vulkan/types.h>
 
+#include <chrono>
 #include <config/state.h>
 #include <display/state.h>
-#include <chrono>
 #include <functional>
 #include <overlay/display_manager.h>
 #include <overlay/shader_precompile_progress.h>

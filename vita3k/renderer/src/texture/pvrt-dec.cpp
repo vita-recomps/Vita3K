@@ -848,55 +848,55 @@ static int pvrtcDecompress(uint8_t *pCompressedData, Pixel32 *pDecompressedData,
     // bands of rows on several threads (the renderer decodes every PVRTC texture it uploads: Killzone Mercenary streams
     // millions of texels a second while the player moves, and one thread decoding them dropped the frame rate)
     const auto decode_rows = [&](int firstY, int endY) {
-    // Structs used for decompression
-    PVRTCWordIndices indices;
-    std::vector<Pixel32> pPixels(ui32WordWidth * ui32WordHeight);
+        // Structs used for decompression
+        PVRTCWordIndices indices;
+        std::vector<Pixel32> pPixels(ui32WordWidth * ui32WordHeight);
 
-    // For each row of words
-    for (int wordY = firstY; wordY < endY; wordY++) {
-        // for each column of words
-        for (int wordX = -1; wordX < i32NumXWords - 1; wordX++) {
-            indices.P[0] = wrapWordIndex(i32NumXWords, wordX);
-            indices.P[1] = wrapWordIndex(i32NumYWords, wordY);
-            indices.Q[0] = wrapWordIndex(i32NumXWords, wordX + 1);
-            indices.Q[1] = wrapWordIndex(i32NumYWords, wordY);
-            indices.R[0] = wrapWordIndex(i32NumXWords, wordX);
-            indices.R[1] = wrapWordIndex(i32NumYWords, wordY + 1);
-            indices.S[0] = wrapWordIndex(i32NumXWords, wordX + 1);
-            indices.S[1] = wrapWordIndex(i32NumYWords, wordY + 1);
+        // For each row of words
+        for (int wordY = firstY; wordY < endY; wordY++) {
+            // for each column of words
+            for (int wordX = -1; wordX < i32NumXWords - 1; wordX++) {
+                indices.P[0] = wrapWordIndex(i32NumXWords, wordX);
+                indices.P[1] = wrapWordIndex(i32NumYWords, wordY);
+                indices.Q[0] = wrapWordIndex(i32NumXWords, wordX + 1);
+                indices.Q[1] = wrapWordIndex(i32NumYWords, wordY);
+                indices.R[0] = wrapWordIndex(i32NumXWords, wordX);
+                indices.R[1] = wrapWordIndex(i32NumYWords, wordY + 1);
+                indices.S[0] = wrapWordIndex(i32NumXWords, wordX + 1);
+                indices.S[1] = wrapWordIndex(i32NumYWords, wordY + 1);
 
-            // Work out the offsets into the twiddle structs, multiply by two as there are two members per word.
-            uint32_t WordOffsets[4] = {
-                TwiddleUV(i32NumXWords, i32NumYWords, indices.P[0], indices.P[1]) * 2,
-                TwiddleUV(i32NumXWords, i32NumYWords, indices.Q[0], indices.Q[1]) * 2,
-                TwiddleUV(i32NumXWords, i32NumYWords, indices.R[0], indices.R[1]) * 2,
-                TwiddleUV(i32NumXWords, i32NumYWords, indices.S[0], indices.S[1]) * 2,
-            };
+                // Work out the offsets into the twiddle structs, multiply by two as there are two members per word.
+                uint32_t WordOffsets[4] = {
+                    TwiddleUV(i32NumXWords, i32NumYWords, indices.P[0], indices.P[1]) * 2,
+                    TwiddleUV(i32NumXWords, i32NumYWords, indices.Q[0], indices.Q[1]) * 2,
+                    TwiddleUV(i32NumXWords, i32NumYWords, indices.R[0], indices.R[1]) * 2,
+                    TwiddleUV(i32NumXWords, i32NumYWords, indices.S[0], indices.S[1]) * 2,
+                };
 
-            if (!word_info.empty()) {
-                pvrtcGetDecompressedPixels4(word_info[WordOffsets[0] / 2], word_info[WordOffsets[1] / 2], word_info[WordOffsets[2] / 2],
-                    word_info[WordOffsets[3] / 2], pPixels.data(), uiII);
+                if (!word_info.empty()) {
+                    pvrtcGetDecompressedPixels4(word_info[WordOffsets[0] / 2], word_info[WordOffsets[1] / 2], word_info[WordOffsets[2] / 2],
+                        word_info[WordOffsets[3] / 2], pPixels.data(), uiII);
+                    mapDecompressedData(pOutData, ui32Width, pPixels.data(), indices, ui8Bpp);
+                    continue;
+                }
+
+                // Access individual elements to fill out PVRTCWord
+                PVRTCWord P, Q, R, S;
+                P.u32ColorData = static_cast<uint32_t>(pWordMembers[WordOffsets[0] + 1]);
+                P.u32ModulationData = static_cast<uint32_t>(pWordMembers[WordOffsets[0]]);
+                Q.u32ColorData = static_cast<uint32_t>(pWordMembers[WordOffsets[1] + 1]);
+                Q.u32ModulationData = static_cast<uint32_t>(pWordMembers[WordOffsets[1]]);
+                R.u32ColorData = static_cast<uint32_t>(pWordMembers[WordOffsets[2] + 1]);
+                R.u32ModulationData = static_cast<uint32_t>(pWordMembers[WordOffsets[2]]);
+                S.u32ColorData = static_cast<uint32_t>(pWordMembers[WordOffsets[3] + 1]);
+                S.u32ModulationData = static_cast<uint32_t>(pWordMembers[WordOffsets[3]]);
+
+                // assemble 4 words into struct to get decompressed pixels from
+                pvrtcGetDecompressedPixels(P, Q, R, S, pPixels.data(), ui8Bpp, uiII);
                 mapDecompressedData(pOutData, ui32Width, pPixels.data(), indices, ui8Bpp);
-                continue;
-            }
 
-            // Access individual elements to fill out PVRTCWord
-            PVRTCWord P, Q, R, S;
-            P.u32ColorData = static_cast<uint32_t>(pWordMembers[WordOffsets[0] + 1]);
-            P.u32ModulationData = static_cast<uint32_t>(pWordMembers[WordOffsets[0]]);
-            Q.u32ColorData = static_cast<uint32_t>(pWordMembers[WordOffsets[1] + 1]);
-            Q.u32ModulationData = static_cast<uint32_t>(pWordMembers[WordOffsets[1]]);
-            R.u32ColorData = static_cast<uint32_t>(pWordMembers[WordOffsets[2] + 1]);
-            R.u32ModulationData = static_cast<uint32_t>(pWordMembers[WordOffsets[2]]);
-            S.u32ColorData = static_cast<uint32_t>(pWordMembers[WordOffsets[3] + 1]);
-            S.u32ModulationData = static_cast<uint32_t>(pWordMembers[WordOffsets[3]]);
-
-            // assemble 4 words into struct to get decompressed pixels from
-            pvrtcGetDecompressedPixels(P, Q, R, S, pPixels.data(), ui8Bpp, uiII);
-            mapDecompressedData(pOutData, ui32Width, pPixels.data(), indices, ui8Bpp);
-
-        } // for each word
-    } // for each row of words
+            } // for each word
+        } // for each row of words
     };
 
     const int rows = i32NumYWords;
