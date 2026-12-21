@@ -103,3 +103,14 @@ target_compile_features(quick_exit_tests PRIVATE cxx_std_20)
 target_include_directories(quick_exit_tests PRIVATE ../../game-frontend)
 add_test(NAME quick_exit COMMAND quick_exit_tests)
 set_tests_properties(quick_exit PROPERTIES TIMEOUT 30)
+
+add_executable(profile_parity_tests profile_parity_tests.cpp)
+target_compile_features(profile_parity_tests PRIVATE cxx_std_20)
+target_compile_definitions(profile_parity_tests PRIVATE
+    VITA3K_PROFILE_H="${CMAKE_CURRENT_SOURCE_DIR}/../../game-frontend/profile.h"
+    VITA3K_GAMES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../../games")
+if(MSVC)
+    target_compile_options(profile_parity_tests PRIVATE /utf-8)
+endif()
+add_test(NAME profile_parity COMMAND profile_parity_tests)
+set_tests_properties(profile_parity PROPERTIES TIMEOUT 30)
