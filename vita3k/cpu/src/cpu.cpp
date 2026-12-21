@@ -15,14 +15,14 @@
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
+#include <cpu/aot.h>
 #include <cpu/disasm/functions.h>
 #include <cpu/functions.h>
-#include <cpu/aot.h>
 #ifdef VITA3K_DYNARMIC
 #include <cpu/impl/dynarmic_cpu.h>
 #endif
-#include <cpu/impl/native_cpu.h>
 #include <cpu/impl/interface.h>
+#include <cpu/impl/native_cpu.h>
 #include <cpu/state.h>
 #include <mem/ptr.h>
 #include <util/types.h>

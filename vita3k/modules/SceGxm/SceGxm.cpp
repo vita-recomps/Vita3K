@@ -15,8 +15,8 @@
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
-#include <renderer/game_aspect.h>
 #include "SceGxm.h"
+#include <renderer/game_aspect.h>
 
 #include <modules/module_parent.h>
 
@@ -33,12 +33,12 @@
 #include <xxhash.h>
 #endif
 
+#include <cpu/functions.h>
 #include <display/functions.h>
 #include <display/state.h>
 #include <gxm/functions.h>
 #include <gxm/state.h>
 #include <gxm/types.h>
-#include <cpu/functions.h>
 #include <kernel/state.h>
 #include <mem/functions.h>
 #include <mem/state.h>
@@ -52,8 +52,8 @@
 #include <util/bytes.h>
 #include <util/log.h>
 
-#include <util/tracy.h>
 #include <util/thread_qos.h>
+#include <util/tracy.h>
 TRACY_MODULE_NAME(SceGxm);
 
 template <>

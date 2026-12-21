@@ -23,8 +23,8 @@
 #include "util/float_to_half.h"
 #include "util/log.h"
 
-#include <ddspp.h>
 #include <algorithm>
+#include <ddspp.h>
 #include <fmt/format.h>
 #define STB_IMAGE_IMPLEMENTATION
 #include <stb_image.h>

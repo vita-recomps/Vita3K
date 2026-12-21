@@ -18,8 +18,8 @@
 // SPDX-License-Identifier: GPL-2.0
 // Code heavily referenced/taken from https://github.com/RPCS3/rpcs3/tree/master/rpcs3/Emu/RSX/Overlays
 
-#include <renderer/vulkan/overlay_renderer.h>
 #include <renderer/game_aspect.h>
+#include <renderer/vulkan/overlay_renderer.h>
 #include <renderer/vulkan/state.h>
 
 #include <overlay/font.h>

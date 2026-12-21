@@ -75,7 +75,8 @@ void add_sortiara_ally(EmuEnvState &emuenv, AllyState &state) {
     if (flags & (FLAG_ALLY | FLAG_FALLEN))
         return;
     int32_t affinity = static_cast<int32_t>(*word(entry + MEMBER_AFFINITY));
-    affinity = affinity > AFFINITY_MAX ? AFFINITY_MAX : affinity < 0 ? 0 : affinity;
+    affinity = affinity > AFFINITY_MAX ? AFFINITY_MAX : affinity < 0 ? 0
+                                                                     : affinity;
     *word(entry + MEMBER_AFFINITY) = static_cast<uint32_t>(affinity);
     *word(entry + MEMBER_WORD1) = 0;
     *word(entry + MEMBER_WORD2) = 0;

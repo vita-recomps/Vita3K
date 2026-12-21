@@ -31,8 +31,8 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
-#include <windows.h>
 #include <vulkan/vulkan_win32.h>
+#include <windows.h>
 #elif defined(__APPLE__)
 #include <vkutil/native_surface.h>
 #include <vulkan/vulkan_metal.h>

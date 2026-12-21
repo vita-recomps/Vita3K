@@ -19,23 +19,23 @@
 // (game-frontend/profile.h). This file holds what is particular to the game: its settings, save
 // import and export, the add-on unlock, Ad Hoc Play, its engine settings and its frame rate.
 
-#include <renderer/game_aspect.h>
 #include "../../game-frontend/button_labels.h"
 #include "../../game-frontend/profile.h"
 #include "allies.h"
-#include "dlc.h"
 #include "djonmarvel.h"
+#include "dlc.h"
 #include "frame_pacing.h"
 #include "guest_layout.h"
 #include "menu_translations.h"
 #include "native_resolution.h"
 #include "quest_aspect.h"
 #include "saves.h"
+#include <renderer/game_aspect.h>
 
 #include <config/state.h>
 #include <cpu/aot.h>
-#include <dialog/state.h>
 #include <ctrl/state.h>
+#include <dialog/state.h>
 #include <display/state.h>
 #include <emuenv/state.h>
 #include <gxm/state.h>
@@ -209,8 +209,12 @@ SettingSpec native_resolution_setting() {
     spec.title = "Native 3D resolution";
     spec.choice_labels = { "0.5x (480x272)", "640x368", "0.75x (720x408)", "1x (960x544)" };
     spec.choice_aliases = {
-        { "0", "false" }, { "no", "false" }, { "off", "false" },
-        { "1", "true" }, { "yes", "true" }, { "on", "true" },
+        { "0", "false" },
+        { "no", "false" },
+        { "off", "false" },
+        { "1", "true" },
+        { "yes", "true" },
+        { "on", "true" },
     };
     return spec;
 }
@@ -818,7 +822,9 @@ void apply_offering_durations(EmuEnvState &emuenv, bool on, CheatState &state) {
         if (!state.arms.anchor || !state.gimmicks.anchor || !state.protectors.anchor || !state.items.anchor) {
             if (++state.table_searches == 30)
                 LOG_WARN("cheats: lasting offerings: the {} table isn't found after a minute; waiting for it",
-                    !state.arms.anchor ? "arms" : !state.gimmicks.anchor ? "summon and effect" : !state.protectors.anchor ? "armour" : "offering");
+                    !state.arms.anchor ? "arms" : !state.gimmicks.anchor ? "summon and effect"
+                        : !state.protectors.anchor                       ? "armour"
+                                                                         : "offering");
             return;
         }
         LOG_INFO("cheats: duration tables: arms at {:#x}, summons and effects at {:#x}, armour at {:#x}, offerings at {:#x}",
@@ -1001,7 +1007,7 @@ void apply_cheats(EmuEnvState &emuenv, const game_frontend::Values &values, Chea
                 if (set_levels && (!life || !magic) && state.logged.insert(fmt::format("no levels {:#x}", save)).second)
                     LOG_INFO("cheats: max levels: this save's levels aren't at the known place yet (early in the story); left alone");
                 if (set_levels && life && magic && (life != LEVEL_MAX || magic != LEVEL_MAX)) {
-                    *pair = (uint32_t{LEVEL_MAX} << 16) | LEVEL_MAX;
+                    *pair = (uint32_t{ LEVEL_MAX } << 16) | LEVEL_MAX;
                     once("max levels", save);
                 }
             }
@@ -1100,9 +1106,20 @@ int main(int argc, char *argv[]) {
     // the compass during a quest (ss-delta docs/01-research.md, "Mouse camera"): nothing up to 0.4, then
     // growing about tenfold for each 0.25 more, up to some 550 from 0.95
     profile.stick_response.points = {
-        { 0.400f, 0.0f }, { 0.449f, 0.6f }, { 0.504f, 2.0f }, { 0.551f, 4.75f }, { 0.598f, 9.3f },
-        { 0.701f, 27.8f }, { 0.756f, 47.0f }, { 0.803f, 73.0f }, { 0.850f, 119.0f }, { 0.874f, 156.0f },
-        { 0.898f, 210.0f }, { 0.929f, 355.0f }, { 0.953f, 510.0f }, { 1.000f, 550.0f },
+        { 0.400f, 0.0f },
+        { 0.449f, 0.6f },
+        { 0.504f, 2.0f },
+        { 0.551f, 4.75f },
+        { 0.598f, 9.3f },
+        { 0.701f, 27.8f },
+        { 0.756f, 47.0f },
+        { 0.803f, 73.0f },
+        { 0.850f, 119.0f },
+        { 0.874f, 156.0f },
+        { 0.898f, 210.0f },
+        { 0.929f, 355.0f },
+        { 0.953f, 510.0f },
+        { 1.000f, 550.0f },
     };
     profile.multiplayer = true;
     profile.icon_resource = true;
@@ -1331,7 +1348,7 @@ int main(int argc, char *argv[]) {
             if (style == "auto")
                 style = game_frontend::auto_button_style(ctx.emuenv->ctrl, face, ctx.last_input);
             const bool changed = button_labels.configure(style, ctx.settings->gamepad, static_cast<int>(std::lround(ctx.settings->scale)), face,
-                    ctx.settings->keyboard);
+                ctx.settings->keyboard);
             if (cache->texture_override.load() != &button_labels) {
                 cache->texture_override = &button_labels;
                 cache->refresh_texture_override();
