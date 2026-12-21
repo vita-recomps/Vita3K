@@ -106,6 +106,8 @@ struct Profile {
     IniLayout ini;
     // game-specific settings menu translations (overlaid on frontend_menu_translations())
     MenuTranslations menu_translations;
+    // Show the local Vita trophy collection in the paused settings overlay.
+    bool show_trophies = false;
     // [touch] bindings when the file has no [touch] section at all (a file from before it existed)
     std::vector<TouchBinding> default_touches;
     // [touch] bindings whose point the game decides (a HUD element that moves), by binding name

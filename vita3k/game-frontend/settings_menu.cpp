@@ -263,7 +263,7 @@ void SettingsMenu::update_language() {
 
 SettingsMenu::SettingsMenu(const IniLayout &layout, const Values &values, const std::string &game_name,
     const std::vector<TouchBinding> &touches, const std::vector<TouchBinding> &default_touches,
-    const MenuTranslations &translations)
+    const MenuTranslations &translations, bool show_trophies)
     : m_game_name(game_name)
     , m_translations(translations)
     , m_menu_language_setting(values.get("game.menu_language"))
@@ -378,6 +378,8 @@ SettingsMenu::SettingsMenu(const IniLayout &layout, const Values &values, const 
         if (std::any_of(page.rows.begin(), page.rows.end(), [](const Row &r) { return r.editable; }))
             m_pages.push_back(std::move(page));
     }
+    if (show_trophies)
+        m_pages.push_back({ "trophies", "Trophies", {} });
     // the last page: Exit the game (a launcher's or a Steam Deck's player has no other way out in
     // fullscreen), confirmed with a second Cross
     {
@@ -657,6 +659,9 @@ void SettingsMenu::move_page(int direction) {
     m_row = 0;
     m_scroll = 0;
     m_note.clear();
+    m_trophies.revealed = false;
+    if (m_pages[m_page].section == "trophies" && m_trophies.status == TrophyViewer::Status::Loading)
+        m_load_trophies.store(true);
     const auto &rows = m_pages[m_page].rows;
     while (m_row + 1 < rows.size() && rows[m_row].header)
         m_row++;
@@ -960,6 +965,8 @@ void SettingsMenu::on_button_pressed(pad_button button, bool is_auto_repeat) {
             edit_button(button);
             goto done;
         }
+        if (!m_pages.empty() && m_pages[m_page].section == "trophies" && trophy_button(button, is_auto_repeat))
+            goto done;
         Row *row = nullptr;
         if (!m_pages.empty() && m_row < m_pages[m_page].rows.size())
             row = &m_pages[m_page].rows[m_row];
@@ -1040,6 +1047,136 @@ done:
     refresh();
 }
 
+void SettingsMenu::set_trophies(TrophyViewer viewer) {
+    {
+        std::lock_guard lock(m_mutex);
+        m_trophies = std::move(viewer);
+    }
+    refresh();
+}
+
+bool SettingsMenu::trophy_button(pad_button button, bool repeat) {
+    auto &view = m_trophies;
+    switch (button) {
+    case pad_button::dpad_up:
+    case pad_button::ls_up:
+        view.move(-1);
+        break;
+    case pad_button::dpad_down:
+    case pad_button::ls_down:
+        view.move(1);
+        break;
+    case pad_button::dpad_left:
+    case pad_button::ls_left:
+        view.cycle_filter(-1);
+        break;
+    case pad_button::dpad_right:
+    case pad_button::ls_right:
+        view.cycle_filter(1);
+        break;
+    case pad_button::cross:
+    case pad_button::start:
+        if (!repeat && !view.rows.empty())
+            view.revealed = !view.revealed;
+        break;
+    default:
+        return false; // normal tab and close controls
+    }
+    return true;
+}
+
+void SettingsMenu::draw_trophies(::overlay::compiled_resource &result) {
+    using Status = TrophyViewer::Status;
+    using Filter = TrophyViewer::Filter;
+    const auto &view = m_trophies;
+    constexpr int16_t left = PANEL_X + 24, width = PANEL_W - 48;
+    constexpr color4f gold{ 0.96f, 0.80f, 0.49f, 1.f };
+    const auto line = [&](const std::string &value, int x, int y, int w, int size, color4f color,
+                          overlay_element::text_align align = overlay_element::left) {
+        auto l = text(value, left + x, y, w, 24, size, color, align);
+        uint16_t tw = 0, th = 0;
+        l.measure_text(tw, th, true);
+        for (auto cut = value; tw > w && !cut.empty();) {
+            pop_utf8_codepoint(cut);
+            l.set_text(cut + "...");
+            l.measure_text(tw, th, true);
+        }
+        result.add(l.get_compiled());
+    };
+    if (view.status != Status::Ready) {
+        const auto message = view.status == Status::Loading ? tr("trophy.loading", "Loading trophies...")
+            : view.status == Status::Unreadable ? tr("trophy.error", "Could not read trophy progress.")
+                                                : tr("trophy.unavailable", "Trophies are not available yet.");
+        line(message, 0, 264, width, 16, TEXT, overlay_element::center);
+        return;
+    }
+
+    const std::array<std::string, 5> grades{ "-", tr("trophy.platinum", "Platinum"), tr("trophy.gold", "Gold"),
+        tr("trophy.silver", "Silver"), tr("trophy.bronze", "Bronze") };
+    const auto earned = tr("trophy.earned", "Unlocked"), locked = tr("trophy.locked", "Locked");
+    const auto filter = view.filter == Filter::All ? tr("trophy.all", "All") : view.filter == Filter::Earned ? earned : locked;
+    const auto total = view.entries.size();
+    line(fmt::format("{} / {}    {}%", view.unlocked, total, 100 * view.unlocked / total), 0, 121, 160, 15, TEXT);
+    result.add(rect(left + 160, 130, 278, 6, { .25f, .25f, .27f, 1.f }, 2).get_compiled());
+    if (view.unlocked)
+        result.add(rect(left + 160, 130, 278 * view.unlocked / total, 6, gold, 2).get_compiled());
+    line(fmt::format("<  {}  >    {} / {}", filter, view.rows.empty() ? 0 : view.cursor + 1, view.rows.size()),
+        444, 121, width - 444, 14, TEXT, overlay_element::right);
+    for (size_t g = 1; g < grades.size(); ++g)
+        line(fmt::format("{}  {}/{}", grades[g], view.earned[g], view.totals[g]), (g - 1) * 173, 148, 173, 13, TEXT_DIM);
+
+    const auto icon = [&](size_t i, int x, int y, int side) {
+        const auto &entry = view.entries[i];
+        auto &image = entry.icon->image;
+        if (!view.concealed(i) && !image && !entry.icon->bytes.empty())
+            image = std::make_shared<::overlay::image_info>(entry.icon->bytes);
+        if (view.concealed(i) || !image || !image->get_data()) {
+            result.add(rect(left + x, y, side, side, { .2f, .2f, .22f, 1.f }, 3).get_compiled());
+            line(view.concealed(i) ? "?" : "-", x, y + side / 2 - 10, side, 14, TEXT_DIM, overlay_element::center);
+            return;
+        }
+        ::overlay::image_view artwork;
+        artwork.set_raw_image(image.get());
+        artwork.set_pos(left + x, y);
+        artwork.set_size(side, side);
+        artwork.fore_color = entry.earned ? color4f{ 1.f, 1.f, 1.f, 1.f } : TEXT_DIM;
+        result.add(artwork.get_compiled());
+    };
+    const auto hidden = tr("trophy.hidden", "Hidden Trophy");
+    constexpr size_t visible_rows = 5;
+    const size_t first = view.rows.size() <= visible_rows ? 0
+        : std::min(view.cursor > 2 ? view.cursor - 2 : 0, view.rows.size() - visible_rows);
+    for (size_t pos = first; pos < view.rows.size() && pos < first + visible_rows; ++pos) {
+        const auto i = view.rows[pos];
+        const auto &entry = view.entries[i];
+        const int y = 175 + 40 * static_cast<int>(pos - first);
+        if (pos == view.cursor)
+            result.add(rect(left, y, width, 39, SELECTED, 4).get_compiled());
+        icon(i, 6, y + 3, 32);
+        line(view.concealed(i) ? hidden : entry.name, 48, y + 8, 356, 15, TEXT);
+        line(grades.at(entry.grade), 414, y + 9, 118, 14, TEXT);
+        line(entry.earned ? earned : locked, 535, y + 9, 145, 14,
+            entry.earned ? gold : TEXT_DIM, overlay_element::right);
+    }
+
+    result.add(rect(left, 382, width, 1, TEXT_DIM, 0).get_compiled());
+    if (view.rows.empty()) {
+        line(tr("trophy.empty", "No matching trophies."), 0, 265, width, 16, TEXT_DIM, overlay_element::center);
+    } else {
+        const auto i = view.rows[view.cursor];
+        const auto &entry = view.entries[i];
+        icon(i, 4, 392, 80);
+        line(view.concealed(i) ? hidden : entry.name, 96, 391, entry.date.empty() ? 596 : 420, 16, TEXT);
+        line(entry.date, 518, 392, 174, 13, gold, overlay_element::right);
+        auto detail = text(view.concealed(i) ? tr("trophy.reveal", "Press Cross to reveal.") : entry.detail,
+            left + 96, 417, width - 96, 61, 14, TEXT_DIM);
+        detail.set_wrap_text(true);
+        result.add(detail.get_compiled());
+    }
+    line(tr("trophy.hints", "Up/Down: browse    Left/Right: filter    L1/R1: page    Circle: close"),
+        0, FOOTER_Y, width, 12, TEXT_DIM, overlay_element::center);
+}
+
 ::overlay::compiled_resource SettingsMenu::get_compiled() {
     ::overlay::compiled_resource result;
     if (!visible)
@@ -1082,9 +1219,18 @@ done:
             if (sum + MIN_GAP * m_pages.size() <= TABS_W || size <= 11)
                 break;
         }
-        const uint16_t gap = static_cast<uint16_t>(sum < TABS_W ? (TABS_W - sum) / m_pages.size() : 0);
+        // Long translations can exceed the strip even at the minimum font.
+        // Keep a contiguous window around the active tab instead of clipping it.
+        size_t first = 0, end = m_pages.size();
+        while (end - first > 1 && sum + MIN_GAP * (end - first) > TABS_W) {
+            if (m_page - first > end - 1 - m_page)
+                sum -= widths[first++];
+            else
+                sum -= widths[--end];
+        }
+        const uint16_t gap = static_cast<uint16_t>(sum < TABS_W ? (TABS_W - sum) / (end - first) : 0);
         int16_t x = PANEL_X + 24;
-        for (size_t i = 0; i < m_pages.size(); i++) {
+        for (size_t i = first; i < end; i++) {
             const uint16_t tab_w = static_cast<uint16_t>(widths[i] + gap);
             if (i == m_page)
                 result.add(rect(x + 4, TABS_Y + 28, tab_w - 8, 3, ACCENT, 1).get_compiled());
@@ -1094,6 +1240,10 @@ done:
     }
 
     const Page *page = m_pages.empty() ? nullptr : &m_pages[m_page];
+    if (page && page->section == "trophies") {
+        draw_trophies(result);
+        return result;
+    }
     bool any_restart = false;
     if (page) {
         for (const auto &row : page->rows)

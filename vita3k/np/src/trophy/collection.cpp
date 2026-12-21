@@ -97,6 +97,7 @@ bool load_collection(const CollectionSource &source, const std::string &np_com_i
     initialize_locked_progress(loaded.context);
 
     if (fs::exists(dat_path)) {
+        loaded.progress = ProgressStatus::Unreadable;
         const SceUID fh = open_file(*source.io,
             loaded.context.trophy_progress_output_file_path.c_str(),
             SCE_O_RDONLY, source.vita_fs_path, "trophy_collection");
@@ -105,7 +106,9 @@ bool load_collection(const CollectionSource &source, const std::string &np_com_i
         } else {
             const bool progress_loaded = loaded.context.load_trophy_progress_file(fh);
             close_file(*source.io, fh, "trophy_collection");
-            if (!progress_loaded) {
+            if (progress_loaded) {
+                loaded.progress = ProgressStatus::Loaded;
+            } else {
                 LOG_WARN("Failed to parse TROPUSR.DAT for {}; showing all trophies as locked", np_com_id);
                 initialize_locked_progress(loaded.context);
             }

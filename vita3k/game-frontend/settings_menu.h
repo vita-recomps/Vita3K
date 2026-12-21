@@ -26,6 +26,7 @@
 
 #include "menu_i18n.h"
 #include "settings.h"
+#include "trophy_viewer.h"
 
 #include <overlay/user_interface.h>
 
@@ -70,7 +71,10 @@ public:
     // touches, default_touches: [touch] as read, and the game's defaults (Profile::default_touches)
     SettingsMenu(const IniLayout &layout, const Values &values, const std::string &game_name,
         const std::vector<TouchBinding> &touches = {}, const std::vector<TouchBinding> &default_touches = {},
-        const MenuTranslations &translations = {});
+        const MenuTranslations &translations = {}, bool show_trophies = false);
+
+    bool take_trophy_request() { return m_load_trophies.exchange(false); }
+    void set_trophies(TrophyViewer viewer);
 
     ::overlay::compiled_resource get_compiled() override;
     void on_button_pressed(::overlay::pad_button button, bool is_auto_repeat) override;
@@ -106,6 +110,10 @@ public:
 private:
     std::mutex m_mutex; // the pages and the selection (input thread and render thread)
     std::vector<Page> m_pages;
+    std::atomic<bool> m_load_trophies{ false };
+    TrophyViewer m_trophies;
+    void draw_trophies(::overlay::compiled_resource &result);
+    bool trophy_button(::overlay::pad_button button, bool repeat);
     std::string m_game_name;
     size_t m_page = 0, m_row = 0, m_scroll = 0;
     std::vector<Change> m_changes;

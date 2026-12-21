@@ -1328,6 +1328,7 @@ int run(Profile &profile, int argc, char *argv[]) {
     // are written to the settings file here, on the main thread, and the live ones applied.
     app::AppSessionController *session_ptr = nullptr; // set once the session exists, below
     std::shared_ptr<SettingsMenu> menu;
+    TrophyIconCache trophy_icons;
 #ifdef __ANDROID__
     bool touch_editor_requested = false;
     bool touch_editor_open = false;
@@ -1474,7 +1475,7 @@ int run(Profile &profile, int argc, char *argv[]) {
 #endif
         if (menu || !session_ptr || !emuenv.overlay_manager || !emuenv.renderer)
             return;
-        menu = emuenv.overlay_manager->create<SettingsMenu>(profile.ini, settings.values, profile.name, settings.touches, profile.default_touches, profile.menu_translations);
+        menu = emuenv.overlay_manager->create<SettingsMenu>(profile.ini, settings.values, profile.name, settings.touches, profile.default_touches, profile.menu_translations, profile.show_trophies);
         emuenv.renderer->hide_pause_overlay = true;
         session_ptr->set_pause_reason(app::AppSessionPauseReason::Menu, true);
         emuenv.overlay_manager->attach_thread_input("settings_menu", menu);
@@ -1820,6 +1821,8 @@ int run(Profile &profile, int argc, char *argv[]) {
             }
         }
         if (menu) {
+            if (menu->take_trophy_request())
+                menu->set_trophies(load_trophies(emuenv, profile.title_id, trophy_icons));
             for (const auto &change : menu->take_changes())
                 apply_change(change);
             if (menu->exit_requested()) {
