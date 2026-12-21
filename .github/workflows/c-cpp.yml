@@ -124,6 +124,7 @@ jobs:
             cmake:p
             lld:p
             ninja:p
+            python:p
             boost:p
             openssl:p
             curl:p
