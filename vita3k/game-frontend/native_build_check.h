@@ -25,8 +25,8 @@
 namespace game_frontend {
 
 enum class NativeBuildStatus {
-    NoManifest,  // setup/native-build.json absent or unreadable (dev build / legacy setup)
-    UpToDate,    // build.json matches manifest hash, ABI, and every module file's size
+    NoManifest, // setup/native-build.json absent or unreadable (dev build / legacy setup)
+    UpToDate, // build.json matches manifest hash, ABI, and every module file's size
     NeedsUpdate, // build.json missing, incomplete, stale hash/ABI, or missing/truncated module
 };
 

@@ -44,7 +44,9 @@ public:
         std::string section, key, value;
     };
     // what a Controls page row binds: a Vita button ([keyboard] and [gamepad]) or a touch ([touch])
-    enum class Binding { None, Button, Touch };
+    enum class Binding { None,
+        Button,
+        Touch };
     struct Row {
         std::string android_action;
         std::string section;
@@ -93,7 +95,14 @@ public:
     // a text_entry row being edited (Cross on it): the front end then sends the keyboard here instead
     // of to the game, and turns on text input (Android's on-screen keyboard)
     bool text_editing() const { return m_text_editing.load(); }
-    enum class TextKey { Backspace, Delete, Left, Right, Home, End, Enter, Escape };
+    enum class TextKey { Backspace,
+        Delete,
+        Left,
+        Right,
+        Home,
+        End,
+        Enter,
+        Escape };
     void text_input(const std::string &text); // typed characters (UTF-8; printable ASCII is kept)
     void text_key(TextKey key);
 

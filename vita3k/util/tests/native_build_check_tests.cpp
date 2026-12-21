@@ -5,8 +5,8 @@
 #include <iostream>
 #include <string>
 
-using game_frontend::NativeBuildStatus;
 using game_frontend::check_native_build;
+using game_frontend::NativeBuildStatus;
 
 namespace {
 

@@ -130,8 +130,14 @@ std::string join_keys(const std::vector<std::string> &keys) {
 
 std::string page_title(const std::string &section) {
     static const std::map<std::string, std::string> titles = {
-        { "paths", "Paths" }, { "display", "Display" }, { "audio", "Audio" }, { "recompiled", "Native code" },
-        { "debug", "Debug" }, { "game", "Game" }, { "multiplayer", "Multiplayer" }, { "controls", "Controls" },
+        { "paths", "Paths" },
+        { "display", "Display" },
+        { "audio", "Audio" },
+        { "recompiled", "Native code" },
+        { "debug", "Debug" },
+        { "game", "Game" },
+        { "multiplayer", "Multiplayer" },
+        { "controls", "Controls" },
     };
     const auto it = titles.find(section);
     if (it != titles.end())
@@ -323,9 +329,9 @@ SettingsMenu::SettingsMenu(const IniLayout &layout, const Values &values, const 
                 row.section = "touch";
                 row.name = touch.name;
                 row.spec.key = touch.name;
-                row.spec.title = !touch.title.empty() ? touch.title
-                    : def != default_touches.end() && !def->title.empty()      ? def->title
-                                                                               : std::string();
+                row.spec.title = !touch.title.empty()                     ? touch.title
+                    : def != default_touches.end() && !def->title.empty() ? def->title
+                                                                          : std::string();
                 // a touch the game doesn't have by default resets to what it is
                 row.default_keys = binding_keys(def != default_touches.end() ? def->keys : touch.keys, def != default_touches.end() ? def->keys : touch.keys);
                 const std::string default_pads = def != default_touches.end() ? def->gamepad : touch.gamepad;
@@ -366,8 +372,13 @@ SettingsMenu::SettingsMenu(const IniLayout &layout, const Values &values, const 
         }
 #ifdef __ANDROID__
         const auto action = [&](const char *key, const char *title, const char *help) {
-            Row row; row.android_action = key; row.spec.key = key; row.spec.title = title;
-            row.spec.help = help; row.spec.live = true; row.editable = true;
+            Row row;
+            row.android_action = key;
+            row.spec.key = key;
+            row.spec.title = title;
+            row.spec.help = help;
+            row.spec.live = true;
+            row.editable = true;
             page.rows.push_back(std::move(row));
         };
         if (section.name == "controls")
@@ -440,7 +451,10 @@ void SettingsMenu::request_close() {
 }
 
 void SettingsMenu::step(Row &row, int direction) {
-    if (!row.android_action.empty()) { m_changes.push_back({ "android_action", row.android_action, "open" }); return; }
+    if (!row.android_action.empty()) {
+        m_changes.push_back({ "android_action", row.android_action, "open" });
+        return;
+    }
     if (!row.editable || row.exit)
         return;
     const SettingSpec &spec = row.spec;
@@ -983,7 +997,8 @@ void SettingsMenu::on_button_pressed(pad_button button, bool is_auto_repeat) {
         if (!m_pages.empty() && m_row < m_pages[m_page].rows.size())
             row = &m_pages[m_page].rows[m_row];
         if (row && !row->android_action.empty() && (button == pad_button::cross || button == pad_button::start || button == pad_button::dpad_left || button == pad_button::dpad_right || button == pad_button::ls_left || button == pad_button::ls_right)) {
-            if (!is_auto_repeat && (button == pad_button::cross || button == pad_button::start)) step(*row, 1);
+            if (!is_auto_repeat && (button == pad_button::cross || button == pad_button::start))
+                step(*row, 1);
             goto done;
         }
         const bool confirm = button == pad_button::cross || button == pad_button::start;
@@ -1113,8 +1128,8 @@ void SettingsMenu::draw_trophies(::overlay::compiled_resource &result) {
     };
     if (view.status != Status::Ready) {
         const auto message = view.status == Status::Loading ? tr("trophy.loading", "Loading trophies...")
-            : view.status == Status::Unreadable ? tr("trophy.error", "Could not read trophy progress.")
-                                                : tr("trophy.unavailable", "Trophies are not available yet.");
+            : view.status == Status::Unreadable             ? tr("trophy.error", "Could not read trophy progress.")
+                                                            : tr("trophy.unavailable", "Trophies are not available yet.");
         line(message, 0, 264, width, 16, TEXT, overlay_element::center);
         return;
     }
@@ -1122,7 +1137,8 @@ void SettingsMenu::draw_trophies(::overlay::compiled_resource &result) {
     const std::array<std::string, 5> grades{ "-", tr("trophy.platinum", "Platinum"), tr("trophy.gold", "Gold"),
         tr("trophy.silver", "Silver"), tr("trophy.bronze", "Bronze") };
     const auto earned = tr("trophy.earned", "Unlocked"), locked = tr("trophy.locked", "Locked");
-    const auto filter = view.filter == Filter::All ? tr("trophy.all", "All") : view.filter == Filter::Earned ? earned : locked;
+    const auto filter = view.filter == Filter::All ? tr("trophy.all", "All") : view.filter == Filter::Earned ? earned
+                                                                                                             : locked;
     const auto total = view.entries.size();
     line(fmt::format("{} / {}    {}%", view.unlocked, total, 100 * view.unlocked / total), 0, 121, 160, 15, TEXT);
     result.add(rect(left + 160, 130, 278, 6, { .25f, .25f, .27f, 1.f }, 2).get_compiled());
@@ -1153,7 +1169,7 @@ void SettingsMenu::draw_trophies(::overlay::compiled_resource &result) {
     const auto hidden = tr("trophy.hidden", "Hidden Trophy");
     constexpr size_t visible_rows = 5;
     const size_t first = view.rows.size() <= visible_rows ? 0
-        : std::min(view.cursor > 2 ? view.cursor - 2 : 0, view.rows.size() - visible_rows);
+                                                          : std::min(view.cursor > 2 ? view.cursor - 2 : 0, view.rows.size() - visible_rows);
     for (size_t pos = first; pos < view.rows.size() && pos < first + visible_rows; ++pos) {
         const auto i = view.rows[pos];
         const auto &entry = view.entries[i];
@@ -1360,7 +1376,9 @@ void SettingsMenu::draw_trophies(::overlay::compiled_resource &result) {
                     + (m_edit_cursor < m_edit_text.size() ? m_edit_text.substr(m_edit_cursor + 1) : std::string());
             }
             label value_label = text(editing ? value : arrows_l + value + arrows_r, value_x, y + 6, value_w_max, 24, 16,
-                armed ? ACCENT : row.editable ? TEXT : TEXT_DIM, overlay_element::right);
+                armed ? ACCENT : row.editable ? TEXT
+                                              : TEXT_DIM,
+                overlay_element::right);
             uint16_t value_w = 0, value_h = 0;
             value_label.measure_text(value_w, value_h, true);
             while (value_w > value_w_max && !value.empty()) {
@@ -1424,19 +1442,17 @@ void SettingsMenu::draw_trophies(::overlay::compiled_resource &result) {
             const std::string none_word = tr("ui.value.none_word", "none");
 #ifdef __ANDROID__
             const std::string defaults = row.default_gamepads.empty() ? none_word : join_gamepad_names(row.default_gamepads);
-            help += (help.empty() ? "" : " ") + tr_fmt("ui.bind.help_android",
-                "Left/Right: the first or second button. Cross: change it, then press the new button "
-                "(LT and RT too). Square: clear it. Triangle: its defaults ({defaults}). "
-                "A button another control has changes places with it.",
-                { { "defaults", defaults } });
+            help += (help.empty() ? "" : " ") + tr_fmt("ui.bind.help_android", "Left/Right: the first or second button. Cross: change it, then press the new button "
+                                                                               "(LT and RT too). Square: clear it. Triangle: its defaults ({defaults}). "
+                                                                               "A button another control has changes places with it.",
+                        { { "defaults", defaults } });
 #else
             std::string defaults = join_keys(row.default_keys);
             if (row.fixed_gamepad.empty() && !row.default_gamepads.empty())
                 defaults += (defaults.empty() ? "" : ", ") + join_gamepad_names(row.default_gamepads);
-            help += (help.empty() ? "" : " ") + tr_fmt("ui.bind.help_desktop",
-                "Cross: change the selected one, then press the new key or button. Square: clear it. "
-                "Triangle: this control's defaults ({defaults}). A key or button another control has changes places with it.",
-                { { "defaults", defaults.empty() ? none_word : defaults } });
+            help += (help.empty() ? "" : " ") + tr_fmt("ui.bind.help_desktop", "Cross: change the selected one, then press the new key or button. Square: clear it. "
+                                                                               "Triangle: this control's defaults ({defaults}). A key or button another control has changes places with it.",
+                        { { "defaults", defaults.empty() ? none_word : defaults } });
 #endif
         } else if (!row.editable)
             help += (help.empty() ? "" : " ") + tr("ui.help.in_file", "Change it in the settings file.");
@@ -1493,9 +1509,9 @@ void SettingsMenu::draw_trophies(::overlay::compiled_resource &result) {
     const std::string hints = m_text_editing.load()
         ? tr("ui.hint.text_edit", "Type, or Up/Down: character    Left/Right: move    Square: delete    Cross, Enter: done    Circle, Esc: cancel")
         : on_binding && listening
-            ? (m_column < PAD_COLUMN ? tr("ui.hint.listen_key", "Press the new key or mouse button    Esc: cancel")
-                                     : tr_fmt("ui.hint.listen_pad", "Press the new gamepad button, LT or RT    {cancel}: cancel", { { "cancel", cancel_key } }))
-            : menu_hints;
+        ? (m_column < PAD_COLUMN ? tr("ui.hint.listen_key", "Press the new key or mouse button    Esc: cancel")
+                                 : tr_fmt("ui.hint.listen_pad", "Press the new gamepad button, LT or RT    {cancel}: cancel", { { "cancel", cancel_key } }))
+        : menu_hints;
     constexpr uint16_t FOOTER_W = PANEL_W - 48;
     uint16_t footer_size = 12;
     for (; footer_size > 10; footer_size--) {

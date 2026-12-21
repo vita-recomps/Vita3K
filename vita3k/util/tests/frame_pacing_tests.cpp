@@ -20,12 +20,12 @@
 #include <cstdlib>
 #include <iostream>
 
-#define CHECK(expr)                                                                                  \
-    do {                                                                                             \
-        if (!(expr)) {                                                                               \
-            std::cerr << "FAIL (" << __FILE__ << ":" << __LINE__ << "): " << #expr << std::endl;     \
-            std::exit(1);                                                                            \
-        }                                                                                            \
+#define CHECK(expr)                                                                              \
+    do {                                                                                         \
+        if (!(expr)) {                                                                           \
+            std::cerr << "FAIL (" << __FILE__ << ":" << __LINE__ << "): " << #expr << std::endl; \
+            std::exit(1);                                                                        \
+        }                                                                                        \
     } while (0)
 
 namespace {

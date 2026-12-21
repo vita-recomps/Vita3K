@@ -3,10 +3,10 @@
 
 #include <SDL3/SDL.h>
 #include <miniz.h>
-#include <yaml-cpp/yaml.h>
 #include <util/hash.h>
 #include <util/log.h>
 #include <util/string_utils.h>
+#include <yaml-cpp/yaml.h>
 
 #include <algorithm>
 #include <array>
@@ -27,17 +27,24 @@ constexpr Member members[] = {
 #include "djonmarvel_members.inc"
 };
 
-struct Part { const char *name; uint32_t size, crc; };
+struct Part {
+    const char *name;
+    uint32_t size, crc;
+};
 constexpr Part archives[] = {
-    {"archive.pk", 1674164315, 0xecc0c1cc}, {"archive_patch3.pk", 72061603, 0x298f0e86},
-    {"archive.pkh", 813140, 0x7bdd41e5}, {"archive_patch3.pkh", 48420, 0x94e7af4d},
-    {"archive.pfs", 1283915, 0xe47592d4}, {"archive_patch3.pfs", 81993, 0x70e91169},
+    { "archive.pk", 1674164315, 0xecc0c1cc },
+    { "archive_patch3.pk", 72061603, 0x298f0e86 },
+    { "archive.pkh", 813140, 0x7bdd41e5 },
+    { "archive_patch3.pkh", 48420, 0x94e7af4d },
+    { "archive.pfs", 1283915, 0xe47592d4 },
+    { "archive_patch3.pfs", 81993, 0x70e91169 },
 };
 
 struct Zip {
     mz_zip_archive reader{};
     FILE *file;
-    explicit Zip(const fs::path &path) : file(FOPEN(path.c_str(), "rb")) {}
+    explicit Zip(const fs::path &path)
+        : file(FOPEN(path.c_str(), "rb")) {}
     ~Zip() {
         if (reader.m_pState)
             mz_zip_reader_end(&reader);
@@ -113,7 +120,9 @@ size_t consume(void *opaque, mz_uint64 offset, const void *buf, size_t count) {
             std::string decoded(m.size, '\0');
             mz_ulong length = m.size;
             if (mz_uncompress(reinterpret_cast<unsigned char *>(decoded.data()), &length,
-                    reinterpret_cast<const unsigned char *>(s.raw.data()), m.compressed) != MZ_OK || length != m.size)
+                    reinterpret_cast<const unsigned char *>(s.raw.data()), m.compressed)
+                    != MZ_OK
+                || length != m.size)
                 return 0;
             s.raw.swap(decoded);
         }
@@ -166,11 +175,11 @@ struct ImportText {
 
 bool confirm_install(ImportText tr) {
     const SDL_MessageBoxButtonData buttons[] = {
-        {SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, tr("Cancel", "Отмена", "キャンセル")},
-        {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 1, tr("Install and select Russian", "Установить и выбрать русский язык", "インストールしてロシア語に切り替える")}
+        { SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, tr("Cancel", "Отмена", "キャンセル") },
+        { SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 1, tr("Install and select Russian", "Установить и выбрать русский язык", "インストールしてロシア語に切り替える") }
     };
-    SDL_MessageBoxData dialog{SDL_MESSAGEBOX_INFORMATION, nullptr, "Soul Sacrifice Delta",
-        tr("Install the DjonMarvel Russian translation for Soul Sacrifice Delta (EU)?", "Установить русский перевод DjonMarvel для европейской версии Soul Sacrifice Delta?", "欧州版『ソウル・サクリファイス デルタ』にDjonMarvelのロシア語訳をインストールしますか？"), 2, buttons, nullptr};
+    SDL_MessageBoxData dialog{ SDL_MESSAGEBOX_INFORMATION, nullptr, "Soul Sacrifice Delta",
+        tr("Install the DjonMarvel Russian translation for Soul Sacrifice Delta (EU)?", "Установить русский перевод DjonMarvel для европейской версии Soul Sacrifice Delta?", "欧州版『ソウル・サクリファイス デルタ』にDjonMarvelのロシア語訳をインストールしますか？"), 2, buttons, nullptr };
     int button = -1;
     return SDL_ShowMessageBox(&dialog, &button) && button == 1;
 }
@@ -207,7 +216,7 @@ std::optional<std::string> install_djonmarvel(game_frontend::Context &ctx, const
     }
     if (!raw && !converted)
         return std::nullopt;
-    const ImportText tr{ctx.setup_language};
+    const ImportText tr{ ctx.setup_language };
     const auto &fs_root = ctx.settings->vita_fs;
     if (!eu_130(fs_root / "ux0/app" / title))
         return tr("This Russian translation requires the European game (PCSF00532), update 1.30.", "Для русского перевода нужна европейская версия игры (PCSF00532) с обновлением 1.30.", "このロシア語訳には欧州版（PCSF00532）のバージョン1.30が必要です。");
@@ -217,7 +226,7 @@ std::optional<std::string> install_djonmarvel(game_frontend::Context &ctx, const
         return tr("Russian translation installation cancelled.", "Установка русского перевода отменена.", "ロシア語訳のインストールをキャンセルしました。");
 
     try {
-        Scratch work{ctx.data_dir / fs::unique_path("djonmarvel-%%%%-%%%%-%%%%")};
+        Scratch work{ ctx.data_dir / fs::unique_path("djonmarvel-%%%%-%%%%-%%%%") };
         fs::create_directories(work.dir);
         if (converted) {
             if (!unpack_converted(zip, *converted, work.dir))
@@ -225,7 +234,7 @@ std::optional<std::string> install_djonmarvel(game_frontend::Context &ctx, const
         } else {
             const Member *split = std::find_if(std::begin(members), std::end(members), [](const Member &m) { return m.patch; });
             for (int i = 0; i < 2; ++i) {
-                ArchiveStream stream{work.dir, {i ? split : std::begin(members), i ? std::end(members) : split}, {}};
+                ArchiveStream stream{ work.dir, { i ? split : std::begin(members), i ? std::end(members) : split }, {} };
                 if (!mz_zip_reader_extract_to_callback(&zip, indices[i], consume, &stream, 0) || !stream.pending.empty())
                     return tr("Could not read the verified Russian assets from the rePatch ZIP.", "Не удалось прочитать и проверить файлы перевода в архиве rePatch.", "rePatchのZIPからロシア語訳のファイルを正常に読み込めませんでした。");
             }
@@ -233,7 +242,7 @@ std::optional<std::string> install_djonmarvel(game_frontend::Context &ctx, const
         fs::ofstream meta(work.dir / "ss-delta-mod.json", std::ios::binary);
         meta << manifest;
         meta.close();
-        if (!meta || !game_frontend::install_packaged_mod(fs_root, work.dir, {title}).value_or(false))
+        if (!meta || !game_frontend::install_packaged_mod(fs_root, work.dir, { title }).value_or(false))
             return tr("Could not install the Russian translation. Check free space and remove any other Russian language pack.", "Не удалось установить перевод. Проверьте свободное место и удалите другие пакеты русского языка.", "ロシア語訳をインストールできませんでした。空き容量を確認し、ほかのロシア語パックがあれば削除してください。");
     } catch (const std::exception &e) {
         return e.what();

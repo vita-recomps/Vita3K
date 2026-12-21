@@ -31,7 +31,6 @@
 #define WIN32_LEAN_AND_MEAN
 #include <Windows.h>
 #else
-#include <util/crash_summary.h>
 #include <atomic>
 #include <csignal>
 #include <cstdio>
@@ -39,6 +38,7 @@
 #include <sys/mman.h>
 #include <unistd.h>
 #include <unwind.h>
+#include <util/crash_summary.h>
 #endif
 #ifdef __APPLE__
 #include <mach/mach.h>

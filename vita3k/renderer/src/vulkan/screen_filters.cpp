@@ -15,9 +15,9 @@
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
-#include <renderer/game_aspect.h>
 #include "renderer/vulkan/screen_filters.h"
 #include "renderer/vulkan/screen_renderer.h"
+#include <renderer/game_aspect.h>
 
 #include "renderer/vulkan/state.h"
 

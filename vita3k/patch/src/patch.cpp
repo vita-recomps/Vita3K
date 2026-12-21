@@ -18,6 +18,7 @@
 #include "patch/patch.h"
 #include "patch/instructions.h"
 #include "patch/util.h"
+#include <iterator>
 
 #include <util/fs.h>
 #include <util/log.h>

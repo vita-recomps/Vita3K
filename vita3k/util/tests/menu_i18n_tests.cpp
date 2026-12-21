@@ -15,9 +15,9 @@
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
-#include "menu_i18n.h"
 #include "../../games/shinobido2/menu_translations.h"
 #include "../../games/ss-delta/menu_translations.h"
+#include "menu_i18n.h"
 
 #include <util/system.h>
 

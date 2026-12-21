@@ -118,8 +118,7 @@ void set_uniform_buffer(VKContext &context, MemState &mem, const ShaderProgram *
         if (logged++ < 40)
             LOG_INFO("traced vertex shader: uniform block {} at {}: game size {}, program size {} words, {}", block_num, log_hex(data.address()), size,
                 program->uniform_buffer_sizes.at(block_num), offset == static_cast<std::uint32_t>(-1) ? "not bound (no offset)" : "bound");
-        if (block_num == 1)
-        {
+        if (block_num == 1) {
             traced_vertex_block1 = data.address();
             const std::lock_guard<std::mutex> lock(traced_block1_mutex);
             traced_block1_by_frame[context.frame_timestamp] = data.address();
@@ -879,8 +878,7 @@ void draw(VKContext &context, SceGxmPrimitiveType type, SceGxmIndexFormat format
         // Keep those layers together without carrying over presentation.
         if (aspect > 0.f && !game_aspect::loading_before_camera && game_aspect::framing == game_aspect::Framing::Camera)
             fit_ui = game_aspect::is_ui(hash, stride == 24 ? data : nullptr, vertices);
-        if (fit_ui && data && game_aspect::hud_anchor &&
-            game_aspect::hud_anchor(data, vertices, stride, aspect, anchor_x, anchor_y)
+        if (fit_ui && data && game_aspect::hud_anchor && game_aspect::hud_anchor(data, vertices, stride, aspect, anchor_x, anchor_y)
             && stride == 24 && vertices == 4 && !get_vertex_stream_layout(program, 0).repack) {
             adjusted_quad = data;
             fit_ui = false;
@@ -1101,8 +1099,7 @@ void draw(VKContext &context, SceGxmPrimitiveType type, SceGxmIndexFormat format
         context.render_cmd.setScissor(0, context.scissor);
     }
     if (trace_this_vertex_shader(context, mem)) {
-        trace_vs_line(context, fmt::format("    draw {} indices x{}, query {} in {}, object {}", count, instance_count, context.is_in_query ? context.current_query_idx : -1,
-                                   context.current_visibility_buffer ? log_hex(context.current_visibility_buffer->address) : std::string("none"), traced_object_id & 0xFFFF));
+        trace_vs_line(context, fmt::format("    draw {} indices x{}, query {} in {}, object {}", count, instance_count, context.is_in_query ? context.current_query_idx : -1, context.current_visibility_buffer ? log_hex(context.current_visibility_buffer->address) : std::string("none"), traced_object_id & 0xFFFF));
         if (traced_vertex_block1)
             trace_values(context, mem, "box", traced_vertex_block1 + (traced_object_id & 0xFFFF) * 32, 8);
         if (format == SCE_GXM_INDEX_FORMAT_U16 && indices && is_valid_addr_range(mem, indices.address(), indices.address() + 6)) {
@@ -1111,9 +1108,7 @@ void draw(VKContext &context, SceGxmPrimitiveType type, SceGxmIndexFormat format
         }
     }
     if (gpu_trace_on())
-        gpu_trace(context, fmt::format("draw {} indices x{}  vs {}  fs {}", count, instance_count,
-                               hex_string(context.record.vertex_program.get(mem)->renderer_data->hash).substr(0, 16),
-                               hex_string(context.record.fragment_program.get(mem)->renderer_data->hash).substr(0, 16)));
+        gpu_trace(context, fmt::format("draw {} indices x{}  vs {}  fs {}", count, instance_count, hex_string(context.record.vertex_program.get(mem)->renderer_data->hash).substr(0, 16), hex_string(context.record.fragment_program.get(mem)->renderer_data->hash).substr(0, 16)));
 
     context.vertex_uniform_storage_allocated = false;
     context.fragment_uniform_storage_allocated = false;
