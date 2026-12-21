@@ -263,11 +263,12 @@ void SettingsMenu::update_language() {
 
 SettingsMenu::SettingsMenu(const IniLayout &layout, const Values &values, const std::string &game_name,
     const std::vector<TouchBinding> &touches, const std::vector<TouchBinding> &default_touches,
-    const MenuTranslations &translations, bool show_trophies)
+    const MenuTranslations &translations, bool show_trophies, bool quick_exit)
     : m_game_name(game_name)
     , m_translations(translations)
     , m_menu_language_setting(values.get("game.menu_language"))
     , m_game_language_setting(values.get("game.language")) {
+    m_exit_prompt = quick_exit;
     visible = true;
     m_allow_input_on_pause = true;
     m_column = FIRST_COLUMN;
@@ -350,6 +351,8 @@ SettingsMenu::SettingsMenu(const IniLayout &layout, const Values &values, const 
             continue;
         Page page{ section.name, page_title(section.name), {} };
         for (const auto &spec : section.settings) {
+            if (section.name == "controls" && (spec.key == "quick_exit_key" || spec.key == "quick_exit_combo"))
+                continue; // INI only
 #ifdef __ANDROID__
             if (spec.desktop_only || (section.name == "controls" && spec.key == "on_screen_size"))
                 continue;
@@ -961,6 +964,13 @@ void SettingsMenu::on_button_pressed(pad_button button, bool is_auto_repeat) {
         if (is_auto_repeat && button == m_swallowed)
             goto done;
         m_swallowed = pad_button::pad_button_max_enum;
+        if (m_exit_prompt) {
+            if (!is_auto_repeat && (button == pad_button::cross || button == pad_button::start))
+                m_exit_requested.store(true);
+            else if (!is_auto_repeat && button == pad_button::circle)
+                request_close();
+            goto done;
+        }
         if (m_text_editing.load()) {
             edit_button(button);
             goto done;
@@ -974,16 +984,12 @@ void SettingsMenu::on_button_pressed(pad_button button, bool is_auto_repeat) {
             if (!is_auto_repeat && (button == pad_button::cross || button == pad_button::start)) step(*row, 1);
             goto done;
         }
-        // Exit the game: Cross (or Start) once arms it, a second time exits; any other button disarms.
-        // Reset all controls the same way.
         const bool confirm = button == pad_button::cross || button == pad_button::start;
         if (row && row->exit && confirm) {
-            if (m_exit_armed)
-                m_exit_requested.store(true);
-            m_exit_armed = true;
-            button = pad_button::pad_button_max_enum; // handled
-        } else
-            m_exit_armed = false;
+            if (!is_auto_repeat)
+                m_exit_prompt = true;
+            goto done;
+        }
         if (row && row->reset && confirm) {
             if (m_reset_armed)
                 reset_bindings();
@@ -1194,6 +1200,29 @@ void SettingsMenu::draw_trophies(::overlay::compiled_resource &result) {
     };
 
     result.add(rect(0, 0, virtual_width, virtual_height, { 0.f, 0.f, 0.f, 0.55f }, 0).get_compiled());
+    if (m_exit_prompt) {
+        constexpr int16_t x = 170, y = 187, width = 620;
+        result.add(rect(x, y, width, 170, PANEL, 10).get_compiled());
+        result.add(text(tr("ui.exit.title", "Exit the game"), x, y + 20, width, 34, 22, TEXT, overlay_element::center, true).get_compiled());
+        auto warning = text(tr("ui.exit.warning", "Unsaved progress will be lost."), x + 20, y + 64, width - 40, 50, 16, TEXT, overlay_element::center);
+        warning.set_wrap_text(true);
+        result.add(warning.get_compiled());
+        const auto shortcuts = [&](const char *name, const char *key) {
+            std::string suffix;
+            for (const auto &page : m_pages)
+                for (const auto &row : page.rows)
+                    if (row.binding == Binding::Button && row.name == name && !row.gamepads.empty())
+                        suffix = " / " + gamepad_display_name(row.gamepads.front());
+#ifndef __ANDROID__
+            suffix += std::string(" / ") + key;
+#endif
+            return suffix;
+        };
+        const auto actions = tr_fmt("ui.exit.actions", "Cross{confirm}: Exit     Circle{cancel}: Cancel",
+            { { "confirm", shortcuts("cross", "Enter") }, { "cancel", shortcuts("circle", "Esc") } });
+        result.add(text(actions, x, y + 121, width, 28, 15, TEXT, overlay_element::center).get_compiled());
+        return result;
+    }
     result.add(rect(PANEL_X, PANEL_Y, PANEL_W, PANEL_H, PANEL, 10).get_compiled());
     result.add(text(tr("ui.settings", "Settings"), PANEL_X + 24, PANEL_Y + 12, 300, 30, 22, TEXT, overlay_element::left, true).get_compiled());
     result.add(text(m_game_name, PANEL_X + 324, PANEL_Y + 18, PANEL_W - 348, 24, 14, TEXT_DIM, overlay_element::right).get_compiled());
@@ -1310,7 +1339,7 @@ void SettingsMenu::draw_trophies(::overlay::compiled_resource &result) {
             result.add(title_label.get_compiled());
             // the value, shortened with "..." to fit its column (a network adapter's long name)
             const bool confirmed = row.exit || row.reset; // Cross twice
-            const bool armed = (row.exit && m_exit_armed) || (row.reset && m_reset_armed);
+            const bool armed = row.reset && m_reset_armed;
             const std::string arrows_l = row.editable && !confirmed && row.android_action.empty() && selected && row.spec.kind != Kind::Bool ? "<  " : "";
             const std::string arrows_r = (arrows_l.empty() ? "" : "  >") + std::string(row.needs_restart ? "  *" : "");
             const int16_t value_right = PANEL_X + PANEL_W - 34;
@@ -1319,8 +1348,7 @@ void SettingsMenu::draw_trophies(::overlay::compiled_resource &result) {
             const uint16_t value_w_max = static_cast<uint16_t>(value_right - value_x);
             std::string value = !confirmed ? shown_value(row)
                 : !selected                ? ""
-                : armed                    ? (row.exit ? tr("ui.exit.confirm", "Cross again to exit")
-                                                       : tr("ui.bind.confirm_reset", "Cross again to reset"))
+                : armed                    ? tr("ui.bind.confirm_reset", "Cross again to reset")
                                            : tr_fmt("ui.bind.confirm_prompt", "Cross ({key})", { { "key", bound("cross", "X") } });
             const bool editing = selected && m_text_editing.load();
             if (editing) {

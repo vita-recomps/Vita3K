@@ -198,9 +198,8 @@ IniSection gamepad();
 IniSection mouse();
 // the [touch] section, with a game's default bindings as lines of `body`
 IniSection touch(const std::string &body);
-// [controls]: the on-screen controls on a phone's touchscreen (Android; the frontend adds the section
-// to every game's layout there, after [audio])
-IniSection on_screen_controls();
+// Shared exit shortcuts and, on Android, the on-screen controls.
+IniSection controls();
 } // namespace layout
 
 } // namespace game_frontend

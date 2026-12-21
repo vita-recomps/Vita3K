@@ -71,7 +71,7 @@ public:
     // touches, default_touches: [touch] as read, and the game's defaults (Profile::default_touches)
     SettingsMenu(const IniLayout &layout, const Values &values, const std::string &game_name,
         const std::vector<TouchBinding> &touches = {}, const std::vector<TouchBinding> &default_touches = {},
-        const MenuTranslations &translations = {}, bool show_trophies = false);
+        const MenuTranslations &translations = {}, bool show_trophies = false, bool quick_exit = false);
 
     bool take_trophy_request() { return m_load_trophies.exchange(false); }
     void set_trophies(TrophyViewer viewer);
@@ -119,7 +119,7 @@ private:
     std::vector<Change> m_changes;
     std::atomic<bool> m_close_requested{ false };
     std::atomic<bool> m_exit_requested{ false };
-    bool m_exit_armed = false; // Cross pressed once on Exit the game; moving away disarms it
+    bool m_exit_prompt = false; // shared by the shortcut and the Exit page
     std::atomic<bool> m_text_editing{ false };
     std::string m_edit_text; // the selected row's text while it is edited
     size_t m_edit_cursor = 0; // 0 to its length (the end: a new character)

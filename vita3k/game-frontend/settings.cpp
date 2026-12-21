@@ -734,7 +734,8 @@ IniSection touch(const std::string &body) {
     return s;
 }
 
-IniSection on_screen_controls() {
+IniSection controls() {
+#ifdef __ANDROID__
     IniSection s{ "controls", "",
         {
             { "on_screen", Kind::Bool, "true", 0, 0, {},
@@ -749,6 +750,14 @@ IniSection on_screen_controls() {
     s.settings[2].title = "Opacity";
     for (auto &spec : s.settings)
         spec.live = true;
+#else
+    IniSection s{ "controls", "" };
+#endif
+    s.settings.push_back({ "quick_exit_key", Kind::Text, "F4", 0, 0, {},
+        "Open exit confirmation with a key from [keyboard], or none to disable." });
+    s.settings.push_back({ "quick_exit_combo", Kind::Text, "leftstick+rightstick", 0, 0, {},
+        "Hold two buttons on one gamepad for one second to open exit confirmation. Use two button names\n"
+        "from [gamepad] joined by + (no triggers), or none to disable." });
     return s;
 }
 
