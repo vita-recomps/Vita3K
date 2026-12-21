@@ -155,6 +155,17 @@ int main() {
     check(pivot(828, -12, 972, 132) == 1 && pivot(708, 346, 968, 544, 32) == 1, "compass and parchment");
     check(pivot(360, 12, 600, 45) == 0.5f && pivot(0, 0, 960, 544) == 0.5f
             && pivot(5, 400, 140, 540) == 0.5f, "center prompt, fade and touch control");
+    check(pivot(698.6f, 352, 911, 392, 32) == 1 && pivot(692, 491, 789, 513) == 1
+            && pivot(881, 277, 941, 337) == 1, "spell rows, text and cancel prompt move together");
+    check(hand_sprite(-53, 154, 353, 560) && hand_sprite(603, 151.5f, 1009, 562.5f)
+            && !hand_sprite(0, 0, 960, 544), "only hand art can overhang the fitted frame");
+    check(pivot(760, 447, 890, 477, 32) == 0.5f && pivot(769, 448.6f, 835, 475) == 0.5f,
+        "Magic label stays below the hand");
+    pivot(0, 0, 120, 544, 32);
+    check(pivot(876, 358, 948, 430) == 0.5f && pivot(86, 140, 122, 176, 32) == 0.5f,
+        "pause offerings and selection stay inside the frame");
+    renderer::game_aspect::centered_ui = false;
+    check(pivot(876, 358, 948, 430) == 1, "gameplay resumes after pause");
     placement = Placement::Balanced;
     std::array<uint8_t, 96> quad{};
     const auto set_xy = [&](int index, float x, float y) {
@@ -171,8 +182,30 @@ int main() {
         return bytes;
     };
     using renderer::game_aspect::Framing;
+    for (auto prefix : { 0xd68345ed6181a6ceULL, 0xa58520d08a691c0cULL, 0x8650397e2961f63cULL }) {
+        const auto sepia = hash(prefix);
+        auto page = quad;
+        for (int i = 0; i < 4; ++i) {
+            const float uv[] = { float(i & 1), float(i >> 1) };
+            std::memcpy(page.data() + i * 24 + 16, uv, sizeof(uv));
+        }
+        check(is_snapshot(sepia.data(), page.data()), "full quest snapshot");
+        check(!is_snapshot(sepia.data(), quad.data()) && !is_snapshot(hash(0).data(), page.data()),
+            "leave other book textures alone");
+    }
     for (auto prefix : { 0xfd8e9c7b025c887bULL, 0xf1719325d55f689bULL, 0x1782d254a4440321ULL }) {
         const auto sprite = hash(prefix);
+        renderer::game_aspect::framing = Framing::Expanded;
+        auto tip = quad;
+        for (int i = 0; i < 4; ++i) {
+            const float xy[] = { i % 2 ? 752.f : 212.f, i < 2 ? 0.f : 512.f };
+            std::memcpy(tip.data() + i * 24, xy, sizeof(xy));
+        }
+        check(is_ui(sprite.data(), tip.data()), "loading tip is fitted");
+        const float overhang = -289.2f;
+        std::memcpy(tip.data(), &overhang, sizeof(overhang));
+        check(!is_ui(sprite.data(), tip.data()), "loading burst stays full width");
+        renderer::game_aspect::framing = Framing::Camera;
         std::array<uint8_t, 96> background{};
         for (int i = 0; i < 4; ++i) {
             const float xy[] = { i % 2 ? -0.5f : 960.5f, i < 2 ? 544.5f : -0.5f };
@@ -271,11 +304,15 @@ int main() {
     check(feature_list_has("blitz_frame_time\tgraphics_pool\n", "graphics_pool"), "whitespace delimiters");
     check(missing_eboot_features("").size() == expected_eboot_features.size(), "stale pre-features eboot misses all");
     const auto partial_missing = missing_eboot_features("blitz_frame_time loading_race");
-    check(partial_missing.size() == 5 && partial_missing[0] == "short_teleport_frame_time"
+    check(partial_missing.size() == 7 && partial_missing[0] == "short_teleport_frame_time"
             && partial_missing[1] == "graphics_pool" && partial_missing[2] == "high_fps_physics_and_result" && partial_missing[3] == "quest_aspect"
-            && partial_missing[4] == "quest_intro_aspect",
+            && partial_missing[4] == "quest_intro_aspect" && partial_missing[5] == "damage_fall" && partial_missing[6] == "slash_hit_timing",
         "partial missing features");
-    check(missing_eboot_features("blitz_frame_time short_teleport_frame_time loading_race graphics_pool high_fps_physics_and_result quest_aspect quest_intro_aspect").empty(),
+    const auto previous = missing_eboot_features("blitz_frame_time short_teleport_frame_time loading_race graphics_pool high_fps_physics_and_result quest_aspect quest_intro_aspect");
+    check(previous.size() == 2 && previous[0] == "damage_fall" && previous[1] == "slash_hit_timing", "0.8.2 eboot needs both combat fixes");
+    const auto after_fall = missing_eboot_features("blitz_frame_time short_teleport_frame_time loading_race graphics_pool high_fps_physics_and_result quest_aspect quest_intro_aspect damage_fall");
+    check(after_fall.size() == 1 && after_fall[0] == "slash_hit_timing", "damage fall build still needs slash timing");
+    check(missing_eboot_features("blitz_frame_time short_teleport_frame_time loading_race graphics_pool high_fps_physics_and_result quest_aspect quest_intro_aspect damage_fall slash_hit_timing").empty(),
         "up-to-date eboot has no missing features");
 
     std::cout << "PASS native modes, display choices, graphics_pool fallback, eboot features, per-mode depth UVs, table-only changes, idempotency and " << cases << " bounds cases\n";

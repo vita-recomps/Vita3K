@@ -39,7 +39,10 @@ struct TrophyRecord {
     std::string icon_path;
 };
 
+enum class ProgressStatus { Missing, Unreadable, Loaded };
+
 struct CollectionSnapshot {
+    ProgressStatus progress = ProgressStatus::Missing;
     CollectionSnapshot() { grade_unlocked.fill(0); }
 
     std::string np_com_id;

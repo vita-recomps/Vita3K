@@ -25,6 +25,7 @@
 
 #include "../archive.h"
 #include "input.h"
+#include "quick_exit.h"
 #include "native_build_check.h"
 #include "packaged_mods.h"
 #include "repatch.h"
@@ -563,6 +564,12 @@ goes to ux0/rePatch/, read in place of the game's files while [game] repatch is 
 )";
 
 int run(Profile &profile, int argc, char *argv[]) {
+    // Include shared controls in --write-ini and --help as well as normal startup.
+    {
+        auto &sections = profile.ini.sections;
+        const auto audio = std::find_if(sections.begin(), sections.end(), [](const IniSection &s) { return s.name == "audio"; });
+        sections.insert(audio == sections.end() ? sections.end() : audio + 1, layout::controls());
+    }
     // the command line: USAGE above, and the game's own options (its Hooks::parse_arg)
 #ifdef __APPLE__
     // a downloaded app Gatekeeper runs from a translocated copy starts again from its own folder
@@ -734,14 +741,6 @@ int run(Profile &profile, int argc, char *argv[]) {
     root_paths.set_log_path(ctx.data_dir);
     root_paths.set_shared_path(ctx.data_dir);
 
-#ifdef __ANDROID__
-    // the on-screen controls' settings, for every game: after [audio] (its settings menu page follows Audio)
-    {
-        auto &sections = profile.ini.sections;
-        const auto audio = std::find_if(sections.begin(), sections.end(), [](const IniSection &s) { return s.name == "audio"; });
-        sections.insert(audio == sections.end() ? sections.end() : audio + 1, layout::on_screen_controls());
-    }
-#endif
     const auto read_settings = [&] {
         Settings s = load_settings(ctx.exe_dir, profile.id, profile.ini, profile.default_touches, ctx.player, overrides);
         if (!vita_fs_override.empty())
@@ -1331,6 +1330,7 @@ int run(Profile &profile, int argc, char *argv[]) {
     // are written to the settings file here, on the main thread, and the live ones applied.
     app::AppSessionController *session_ptr = nullptr; // set once the session exists, below
     std::shared_ptr<SettingsMenu> menu;
+    TrophyIconCache trophy_icons;
 #ifdef __ANDROID__
     bool touch_editor_requested = false;
     bool touch_editor_open = false;
@@ -1343,6 +1343,18 @@ int run(Profile &profile, int argc, char *argv[]) {
         return true;
     };
     bool select_held = false, select_used = false;
+    const auto &exit_key_name = settings.values.get("controls.quick_exit_key");
+    const auto exit_key = key_from_name(exit_key_name);
+    if (exit_key == input::PhysicalKeyCode::Unbound && string_utils::tolower(exit_key_name) != "none")
+        LOG_WARN("Invalid controls.quick_exit_key: {}", exit_key_name);
+    const auto &combo = settings.values.get("controls.quick_exit_combo");
+    const auto split = combo.find('+');
+    const int first = gamepad_button_from_name(combo.substr(0, split));
+    const int second = split == std::string::npos ? -1 : gamepad_button_from_name(combo.substr(split + 1));
+    const bool combo_enabled = first >= 0 && second >= 0 && first != second;
+    if (!combo_enabled && string_utils::tolower(combo) != "none")
+        LOG_WARN("Invalid controls.quick_exit_combo: {}", combo);
+    QuickExitHold exit_hold;
     std::chrono::steady_clock::time_point select_down{};
 #ifdef __ANDROID__
     const bool swipe_camera_available = !profile.stick_response.points.empty();
@@ -1467,7 +1479,7 @@ int run(Profile &profile, int argc, char *argv[]) {
             menu->set_choices("debug", "gpu_driver", std::move(choices), std::move(labels));
     };
 #endif
-    const auto open_menu = [&] {
+    const auto open_menu = [&](bool quick_exit = false) {
         if (dump_elfs_seconds > 0)
             return;
 #ifdef __ANDROID__
@@ -1477,14 +1489,14 @@ int run(Profile &profile, int argc, char *argv[]) {
 #endif
         if (menu || !session_ptr || !emuenv.overlay_manager || !emuenv.renderer)
             return;
-        menu = emuenv.overlay_manager->create<SettingsMenu>(profile.ini, settings.values, profile.name, settings.touches, profile.default_touches, profile.menu_translations);
+        menu = emuenv.overlay_manager->create<SettingsMenu>(profile.ini, settings.values, profile.name, settings.touches, profile.default_touches, profile.menu_translations, profile.show_trophies, quick_exit);
         emuenv.renderer->hide_pause_overlay = true;
         session_ptr->set_pause_reason(app::AppSessionPauseReason::Menu, true);
         emuenv.overlay_manager->attach_thread_input("settings_menu", menu);
 #ifdef __ANDROID__
         android_settings_menu_open(true);
 #endif
-        LOG_INFO("Settings menu: open");
+        LOG_INFO("Settings menu: open{}", quick_exit ? " exit confirmation" : "");
     };
     const auto release_menu_pause = [&] {
         session_ptr->set_pause_reason(app::AppSessionPauseReason::Menu, false);
@@ -1637,6 +1649,12 @@ int run(Profile &profile, int argc, char *argv[]) {
             // (on Android the system's Back and a device's extra buttons arrive as keys too: no keyboard)
             ctx.last_input = InputDevice::Keyboard;
 #endif
+            if (!menu && exit_key != input::PhysicalKeyCode::Unbound && key_from_scancode(event.key.scancode) == exit_key
+                && !(event.key.mod & (SDL_KMOD_ALT | SDL_KMOD_CTRL | SDL_KMOD_GUI))
+                && event.key.key != SDLK_F1 && event.key.key != SDLK_ESCAPE) {
+                open_menu(true);
+                break;
+            }
             if (toggle_capture(key_from_scancode(event.key.scancode)))
                 break;
             if (event.key.key == SDLK_ESCAPE && captured)
@@ -1823,6 +1841,8 @@ int run(Profile &profile, int argc, char *argv[]) {
             }
         }
         if (menu) {
+            if (menu->take_trophy_request())
+                menu->set_trophies(load_trophies(emuenv, profile.title_id, trophy_icons));
             for (const auto &change : menu->take_changes())
                 apply_change(change);
             if (menu->exit_requested()) {
@@ -1850,16 +1870,29 @@ int run(Profile &profile, int argc, char *argv[]) {
         {
             // Select (Back, View) held for a second on any gamepad: the menu, open or closed
             bool select = false;
-            for (const auto &[_, controller] : emuenv.ctrl.controllers)
-                if (SDL_Gamepad *pad = controller.controller.get(); pad && SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_BACK))
-                    select = true;
+            SDL_JoystickID held = 0;
+            for (const auto &[_, controller] : emuenv.ctrl.controllers) {
+                SDL_Gamepad *pad = controller.controller.get();
+                if (!pad)
+                    continue;
+                select |= SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_BACK);
+                if (combo_enabled && SDL_GetGamepadButton(pad, static_cast<SDL_GamepadButton>(first))
+                    && SDL_GetGamepadButton(pad, static_cast<SDL_GamepadButton>(second)))
+                    held = SDL_GetGamepadID(pad);
+            }
             const auto now = std::chrono::steady_clock::now();
+            if (exit_hold.update(held, now, !menu))
+                open_menu(true);
+            // A custom chord containing Back takes priority over holding Back alone.
+            const bool back_chord = held && (first == SDL_GAMEPAD_BUTTON_BACK || second == SDL_GAMEPAD_BUTTON_BACK);
             if (!select)
                 select_held = false;
             else if (!select_held) {
                 select_held = true;
-                select_used = false;
+                select_used = back_chord;
                 select_down = now;
+            } else if (back_chord) {
+                select_used = true;
             } else if (!select_used && now - select_down >= std::chrono::seconds(1)) {
                 select_used = true;
                 if (menu)

@@ -13,7 +13,8 @@ inline std::atomic<float> drawable{ 0 };
 inline std::atomic<bool> enabled{ false };
 inline bool (*is_ui)(const uint8_t *, const uint8_t *, uint32_t) = nullptr;
 // Optional normalized pivot for a complete HUD batch, in guest coordinates.
-inline void (*hud_anchor)(const uint8_t *, uint32_t, uint32_t, float, float &, float &) = nullptr;
+// Return true for a sprite that must be fitted before GPU clipping.
+inline bool (*hud_anchor)(const uint8_t *, uint32_t, uint32_t, float, float &, float &) = nullptr;
 // Optional vertical inset for the diagnostic overlay, in viewport heights.
 inline float (*counter_inset)(float) = nullptr;
 // Full-screen art can precede its camera or cover a camera being initialized.
@@ -22,6 +23,12 @@ enum class Framing { Camera, Fitted, Expanded };
 inline Framing (*screen_framing)(const uint8_t *, const uint8_t *, uint32_t) = nullptr;
 inline thread_local Framing framing = Framing::Camera;
 inline thread_local bool loading_before_camera = false;
+// A modal HUD can claim the remaining UI batches of this frame.
+inline thread_local bool centered_ui = false;
+// A captured world image can be drawn on subsequent fixed-aspect pages.
+inline bool (*is_snapshot)(const uint8_t *, const uint8_t *) = nullptr;
+inline thread_local float snapshot_aspect = 0;
+inline thread_local bool drew_snapshot = false;
 inline thread_local float scene = 0;
 inline std::atomic<float> presented{ 0 };
 

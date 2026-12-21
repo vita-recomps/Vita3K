@@ -59,6 +59,12 @@ if(TARGET util AND TARGET miniz AND TARGET yaml-cpp AND NOT CMAKE_CROSSCOMPILING
     set_tests_properties(native_build_check PROPERTIES TIMEOUT 60)
 endif()
 
+add_executable(trophy_viewer_tests trophy_viewer_tests.cpp)
+target_compile_features(trophy_viewer_tests PRIVATE cxx_std_20)
+target_include_directories(trophy_viewer_tests PRIVATE ../../game-frontend)
+add_test(NAME trophy_viewer COMMAND trophy_viewer_tests)
+set_tests_properties(trophy_viewer PROPERTIES TIMEOUT 30)
+
 add_executable(menu_i18n_tests menu_i18n_tests.cpp ../../game-frontend/menu_i18n.cpp
     ../../games/ss-delta/menu_translations.cpp ../../games/shinobido2/menu_translations.cpp)
 target_compile_features(menu_i18n_tests PRIVATE cxx_std_20)
@@ -91,3 +97,9 @@ if(TARGET io AND NOT CMAKE_CROSSCOMPILING)
     add_test(NAME io_readonly_save COMMAND io_readonly_save_tests)
     set_tests_properties(io_readonly_save PROPERTIES TIMEOUT 60)
 endif()
+
+add_executable(quick_exit_tests quick_exit_tests.cpp)
+target_compile_features(quick_exit_tests PRIVATE cxx_std_20)
+target_include_directories(quick_exit_tests PRIVATE ../../game-frontend)
+add_test(NAME quick_exit COMMAND quick_exit_tests)
+set_tests_properties(quick_exit PROPERTIES TIMEOUT 30)

@@ -111,6 +111,10 @@ COMMAND(new_frame) {
     game_aspect::presented = presented;
     game_aspect::loading_before_camera = !camera_aspect && game_aspect::framing == game_aspect::Framing::Expanded;
     game_aspect::framing = game_aspect::Framing::Camera;
+    game_aspect::centered_ui = false;
+    if (!game_aspect::drew_snapshot)
+        game_aspect::snapshot_aspect = camera_aspect;
+    game_aspect::drew_snapshot = false;
 
     if (next_frame) {
         // set the predicted frame as the next one to render

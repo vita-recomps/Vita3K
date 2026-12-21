@@ -37,9 +37,11 @@
 #include <spdlog/sinks/stdout_color_sinks.h>
 #endif
 
+#include <chrono>
 #include <functional>
 #include <iostream>
 #include <mutex>
+#include <thread>
 #include <vector>
 
 namespace logging {
@@ -53,12 +55,33 @@ static std::once_flag s_async_logging_once;
 static std::function<void(std::string, int)> s_log_callback;
 static std::mutex s_log_callback_mutex;
 static char s_terminate_reason[256]{};
+#ifdef _WIN32
+static wchar_t s_log_file_path[MAX_PATH * 2]{};
+#endif
 
 static void register_log_exception_handler();
 static void rebuild_default_logger();
 
 void flush() {
     spdlog::details::registry::instance().flush_all();
+    // On an async logger, flush_all() only enqueues a flush message on the worker thread.
+    // Wait briefly for the worker thread to drain and fflush() the log file before the
+    // process terminates in a crash or std::terminate() handler.
+    if (auto tp = spdlog::thread_pool()) {
+        for (int i = 0; i < 50 && tp->queue_size() > 0; ++i) {
+#ifdef _WIN32
+            Sleep(5);
+#else
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+#endif
+        }
+        // Give the worker thread a moment to finish the final fflush() after popping.
+#ifdef _WIN32
+        Sleep(15);
+#else
+        std::this_thread::sleep_for(std::chrono::milliseconds(15));
+#endif
+    }
 }
 
 template <typename Mutex>
@@ -159,6 +182,14 @@ ExitCode add_sink(const fs::path &log_path) {
         return InitConfigFailed;
     }
 
+#ifdef _WIN32
+    const auto native_path = log_path.native();
+    if (native_path.size() < std::size(s_log_file_path)) {
+        std::wmemcpy(s_log_file_path, native_path.c_str(), native_path.size());
+        s_log_file_path[native_path.size()] = L'\0';
+    }
+#endif
+
 #ifdef _MSC_VER
     sinks.push_back(std::make_shared<spdlog::sinks::msvc_sink_mt>());
 #endif
@@ -183,6 +214,7 @@ void rebuild_default_logger() {
         spdlog::async_overflow_policy::overrun_oldest);
     spdlog::set_default_logger(std::move(logger));
     spdlog::set_pattern(LOG_PATTERN);
+    spdlog::flush_on(spdlog::level::err);
 }
 
 // log exceptions and flush log file on exceptions
@@ -256,6 +288,31 @@ static void log_stack_trace(const CONTEXT *ctx, char *summary_frames = nullptr, 
             RtlVirtualUnwind(UNW_FLAG_NHANDLER, image_base, pc, function, &context, &handler_data, &establisher_frame, nullptr);
         }
     }
+}
+
+// Direct OS-level fallback when the async logger thread cannot drain (e.g. deadlock or
+// crash on the logger thread itself).
+static void append_crash_summary_fallback(const char *summary) noexcept {
+    if (!summary || !summary[0] || !s_log_file_path[0])
+        return;
+    HANDLE h = CreateFileW(s_log_file_path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
+        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE)
+        return;
+    char buf[1024];
+    const int n = std::snprintf(buf, sizeof(buf), "\n[crash] %s\n", summary);
+    if (n > 0) {
+        DWORD written = 0;
+        WriteFile(h, buf, static_cast<DWORD>(n), &written, nullptr);
+        FlushFileBuffers(h);
+    }
+    CloseHandle(h);
+}
+
+static void flush_or_fallback(const char *summary) noexcept {
+    flush();
+    if (auto tp = spdlog::thread_pool(); tp && tp->queue_size() > 0)
+        append_crash_summary_fallback(summary);
 }
 
 static LONG WINAPI exception_handler(PEXCEPTION_POINTERS pExp) noexcept {
@@ -335,7 +392,7 @@ static LONG WINAPI exception_handler(PEXCEPTION_POINTERS pExp) noexcept {
         log_stack_trace(pExp->ContextRecord, top_frames, sizeof(top_frames), 16);
     format_crash_summary(summary, sizeof(summary), reason, top_frames);
     LOG_CRITICAL("{}", summary);
-    flush();
+    flush_or_fallback(summary);
     return EXCEPTION_CONTINUE_SEARCH;
 }
 
@@ -354,7 +411,7 @@ static void abort_handler(int) {
     LOG_CRITICAL("{}", summary);
     fprintf(stderr, "%s\n", summary);
     fflush(stderr);
-    flush();
+    flush_or_fallback(summary);
 }
 
 void register_log_exception_handler() {

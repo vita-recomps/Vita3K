@@ -1092,6 +1092,7 @@ int main(int argc, char *argv[]) {
     profile.name = "Soul Sacrifice Delta";
     profile.id = "ss-delta";
     profile.ini = ini_layout();
+    profile.show_trophies = true;
     profile.menu_translations = ss_delta::menu_translations();
     profile.default_touches = { { "black_rite", 56, 494, "F", "lefttrigger", "Black Rite (touch)" } };
     // the lock-on is L held: on a phone's on-screen controls, a toggle holds it (the owner, 2026-11-21)
@@ -1253,6 +1254,7 @@ int main(int argc, char *argv[]) {
                     renderer::game_aspect::screen_framing = ss_delta::quest_aspect::screen_framing;
                 renderer::game_aspect::counter_inset = ss_delta::quest_aspect::counter_inset;
                 renderer::game_aspect::hud_anchor = ss_delta::quest_aspect::hud_anchor;
+                renderer::game_aspect::is_snapshot = ss_delta::quest_aspect::is_snapshot;
                 ss_delta::quest_aspect::placement = ss_delta::quest_aspect::parse_placement(values.get("display.hud_placement"));
                 renderer::game_aspect::enabled = true;
                 aot_set_camera_aspect(renderer::game_aspect::begin_camera);

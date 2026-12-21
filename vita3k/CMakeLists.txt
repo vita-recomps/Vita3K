@@ -481,6 +481,7 @@ if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux" OR APPLE OR ANDROID)
 		game-frontend/frontend.cpp game-frontend/profile.h game-frontend/settings.cpp game-frontend/settings.h
 		game-frontend/input.cpp game-frontend/input.h
 		game-frontend/settings_menu.cpp game-frontend/settings_menu.h
+		game-frontend/trophy_viewer.cpp game-frontend/trophy_viewer.h
 		game-frontend/menu_i18n.cpp game-frontend/menu_i18n.h
 		game-frontend/button_labels.cpp game-frontend/button_labels.h
 		game-frontend/repatch.cpp game-frontend/repatch.h
@@ -488,7 +489,7 @@ if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux" OR APPLE OR ANDROID)
 		game-frontend/native_build_check.cpp game-frontend/native_build_check.h
 		game-frontend/importer.cpp game-frontend/importer_apple.cpp game-frontend/importer.h
 		interface.cpp interface.h)
-	target_link_libraries(game-frontend PUBLIC app audio compat config ctrl dialog display ime lang gdbstub gxm io miniz modules motion ngs overlay packages patch renderer sdl-frontend shader touch util psvpfsparser pugixml::pugixml yaml-cpp SDL3::SDL3)
+	target_link_libraries(game-frontend PUBLIC np app audio compat config ctrl dialog display ime lang gdbstub gxm io miniz modules motion ngs overlay packages patch renderer sdl-frontend shader touch util psvpfsparser pugixml::pugixml yaml-cpp SDL3::SDL3)
 	if(MSVC)
 		target_compile_options(game-frontend PUBLIC /utf-8)
 	endif()
