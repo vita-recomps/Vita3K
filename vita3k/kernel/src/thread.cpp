@@ -17,6 +17,7 @@
 
 #include <cpu/functions.h>
 #include <cpu/impl/aot_owner.h>
+#include <iterator>
 #include <kernel/thread/thread_state.h>
 
 #include <kernel/state.h>
