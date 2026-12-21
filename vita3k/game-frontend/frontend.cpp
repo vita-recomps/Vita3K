@@ -567,8 +567,15 @@ int run(Profile &profile, int argc, char *argv[]) {
     // Include shared controls in --write-ini and --help as well as normal startup.
     {
         auto &sections = profile.ini.sections;
-        const auto audio = std::find_if(sections.begin(), sections.end(), [](const IniSection &s) { return s.name == "audio"; });
-        sections.insert(audio == sections.end() ? sections.end() : audio + 1, layout::controls());
+        auto controls = layout::controls();
+        const auto existing = std::find_if(sections.begin(), sections.end(), [](const IniSection &s) { return s.name == "controls"; });
+        if (existing != sections.end()) {
+            // PS TV profiles already have [controls]. The INI reader indexes sections by name.
+            existing->settings.insert(existing->settings.end(), controls.settings.begin(), controls.settings.end());
+        } else {
+            const auto audio = std::find_if(sections.begin(), sections.end(), [](const IniSection &s) { return s.name == "audio"; });
+            sections.insert(audio == sections.end() ? sections.end() : audio + 1, std::move(controls));
+        }
     }
     // the command line: USAGE above, and the game's own options (its Hooks::parse_arg)
 #ifdef __APPLE__
