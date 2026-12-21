@@ -70,12 +70,29 @@ PhysicalKeyCode parse_key(const std::string &name) {
         return input::physical_key_from_code_name(std::string("Digit") + name);
     const std::string lower = string_utils::tolower(name);
     static const std::map<std::string, std::string> aliases{
-        { "up", "ArrowUp" }, { "down", "ArrowDown" }, { "left", "ArrowLeft" }, { "right", "ArrowRight" },
-        { "return", "Enter" }, { "enter", "Enter" }, { "space", "Space" }, { "tab", "Tab" },
-        { "backspace", "Backspace" }, { "escape", "Escape" }, { "esc", "Escape" },
-        { "left shift", "ShiftLeft" }, { "right shift", "ShiftRight" }, { "lshift", "ShiftLeft" }, { "rshift", "ShiftRight" },
-        { "left ctrl", "ControlLeft" }, { "right ctrl", "ControlRight" }, { "lctrl", "ControlLeft" }, { "rctrl", "ControlRight" },
-        { "left alt", "AltLeft" }, { "right alt", "AltRight" }, { "lalt", "AltLeft" }, { "ralt", "AltRight" },
+        { "up", "ArrowUp" },
+        { "down", "ArrowDown" },
+        { "left", "ArrowLeft" },
+        { "right", "ArrowRight" },
+        { "return", "Enter" },
+        { "enter", "Enter" },
+        { "space", "Space" },
+        { "tab", "Tab" },
+        { "backspace", "Backspace" },
+        { "escape", "Escape" },
+        { "esc", "Escape" },
+        { "left shift", "ShiftLeft" },
+        { "right shift", "ShiftRight" },
+        { "lshift", "ShiftLeft" },
+        { "rshift", "ShiftRight" },
+        { "left ctrl", "ControlLeft" },
+        { "right ctrl", "ControlRight" },
+        { "lctrl", "ControlLeft" },
+        { "rctrl", "ControlRight" },
+        { "left alt", "AltLeft" },
+        { "right alt", "AltRight" },
+        { "lalt", "AltLeft" },
+        { "ralt", "AltRight" },
         { "keypad enter", "NumpadEnter" },
     };
     if (const auto it = aliases.find(lower); it != aliases.end())
@@ -222,8 +239,12 @@ std::string key_name(PhysicalKeyCode code) {
     if (w3c.size() == 7 && w3c.starts_with("Numpad") && std::isdigit(static_cast<unsigned char>(w3c[6])))
         return "Keypad " + w3c.substr(6);
     static const std::map<std::string, std::string> names{
-        { "ShiftLeft", "Left Shift" }, { "ShiftRight", "Right Shift" }, { "ControlLeft", "Left Ctrl" },
-        { "ControlRight", "Right Ctrl" }, { "AltLeft", "Left Alt" }, { "AltRight", "Right Alt" },
+        { "ShiftLeft", "Left Shift" },
+        { "ShiftRight", "Right Shift" },
+        { "ControlLeft", "Left Ctrl" },
+        { "ControlRight", "Right Ctrl" },
+        { "AltLeft", "Left Alt" },
+        { "AltRight", "Right Alt" },
         { "NumpadEnter", "Keypad Enter" },
     };
     if (const auto it = names.find(w3c); it != names.end())
@@ -233,21 +254,52 @@ std::string key_name(PhysicalKeyCode code) {
 
 std::string key_cap_text(PhysicalKeyCode code) {
     static const std::map<std::string, std::string> short_forms{
-        { "Space", "SPC" }, { "Enter", "ENT" }, { "NumpadEnter", "ENT" }, { "Tab", "TAB" }, { "Backspace", "BS" },
-        { "Escape", "ESC" }, { "ShiftLeft", "SHF" }, { "ShiftRight", "SHF" }, { "ControlLeft", "CTL" },
-        { "ControlRight", "CTL" }, { "AltLeft", "ALT" }, { "AltRight", "ALT" },
+        { "Space", "SPC" },
+        { "Enter", "ENT" },
+        { "NumpadEnter", "ENT" },
+        { "Tab", "TAB" },
+        { "Backspace", "BS" },
+        { "Escape", "ESC" },
+        { "ShiftLeft", "SHF" },
+        { "ShiftRight", "SHF" },
+        { "ControlLeft", "CTL" },
+        { "ControlRight", "CTL" },
+        { "AltLeft", "ALT" },
+        { "AltRight", "ALT" },
 #ifdef __APPLE__
-        { "MetaLeft", "CMD" }, { "MetaRight", "CMD" },
+        { "MetaLeft", "CMD" },
+        { "MetaRight", "CMD" },
 #else
-        { "MetaLeft", "WIN" }, { "MetaRight", "WIN" },
+        { "MetaLeft", "WIN" },
+        { "MetaRight", "WIN" },
 #endif
-        { "CapsLock", "CAP" }, { "Insert", "INS" }, { "Delete", "DEL" }, { "Home", "HOM" },
-        { "End", "END" }, { "PageUp", "PGU" }, { "PageDown", "PGD" }, { "Comma", "," }, { "Period", "." },
-        { "Slash", "/" }, { "Backslash", "\\" }, { "Semicolon", ";" }, { "Quote", "'" }, { "BracketLeft", "[" },
-        { "BracketRight", "]" }, { "Minus", "-" }, { "Equal", "=" }, { "Backquote", "`" }, { "NumpadAdd", "+" },
-        { "NumpadSubtract", "-" }, { "NumpadMultiply", "*" }, { "NumpadDivide", "/" }, { "NumpadDecimal", "." },
-        { "ArrowUp", std::string(1, KEYCAP_UP) }, { "ArrowDown", std::string(1, KEYCAP_DOWN) },
-        { "ArrowLeft", std::string(1, KEYCAP_LEFT) }, { "ArrowRight", std::string(1, KEYCAP_RIGHT) },
+        { "CapsLock", "CAP" },
+        { "Insert", "INS" },
+        { "Delete", "DEL" },
+        { "Home", "HOM" },
+        { "End", "END" },
+        { "PageUp", "PGU" },
+        { "PageDown", "PGD" },
+        { "Comma", "," },
+        { "Period", "." },
+        { "Slash", "/" },
+        { "Backslash", "\\" },
+        { "Semicolon", ";" },
+        { "Quote", "'" },
+        { "BracketLeft", "[" },
+        { "BracketRight", "]" },
+        { "Minus", "-" },
+        { "Equal", "=" },
+        { "Backquote", "`" },
+        { "NumpadAdd", "+" },
+        { "NumpadSubtract", "-" },
+        { "NumpadMultiply", "*" },
+        { "NumpadDivide", "/" },
+        { "NumpadDecimal", "." },
+        { "ArrowUp", std::string(1, KEYCAP_UP) },
+        { "ArrowDown", std::string(1, KEYCAP_DOWN) },
+        { "ArrowLeft", std::string(1, KEYCAP_LEFT) },
+        { "ArrowRight", std::string(1, KEYCAP_RIGHT) },
     };
     static const std::map<int, std::string> mouse_forms{ { 1, "LMB" }, { 3, "RMB" }, { 4, "M4" }, { 5, "M5" } };
     for (const auto &[button, text] : mouse_forms)
@@ -271,8 +323,10 @@ std::string key_cap_text(PhysicalKeyCode code) {
 
 int gamepad_button_from_name(const std::string &name) {
     static const std::map<std::string, SDL_GamepadButton> names{
-        { "south", SDL_GAMEPAD_BUTTON_SOUTH }, { "east", SDL_GAMEPAD_BUTTON_EAST },
-        { "west", SDL_GAMEPAD_BUTTON_WEST }, { "north", SDL_GAMEPAD_BUTTON_NORTH },
+        { "south", SDL_GAMEPAD_BUTTON_SOUTH },
+        { "east", SDL_GAMEPAD_BUTTON_EAST },
+        { "west", SDL_GAMEPAD_BUTTON_WEST },
+        { "north", SDL_GAMEPAD_BUTTON_NORTH },
     };
     const std::string lower = string_utils::tolower(trim(name));
     if (const auto it = names.find(lower); it != names.end())
@@ -295,12 +349,32 @@ std::string gamepad_button_name(int button) {
 std::string gamepad_display_name(const std::string &name) {
     const std::string lower = string_utils::tolower(trim(name));
     static const std::map<std::string, std::string> labels{
-        { "south", "A" }, { "a", "A" }, { "east", "B" }, { "b", "B" }, { "west", "X" }, { "x", "X" },
-        { "north", "Y" }, { "y", "Y" }, { "leftshoulder", "LB" }, { "rightshoulder", "RB" },
-        { "lefttrigger", "LT" }, { "righttrigger", "RT" }, { "start", "Menu" }, { "back", "View" },
-        { "guide", "Guide" }, { "leftstick", "LS click" }, { "rightstick", "RS click" }, { "dpup", "D-pad up" },
-        { "dpdown", "D-pad down" }, { "dpleft", "D-pad left" }, { "dpright", "D-pad right" }, { "misc1", "Share" },
-        { "touchpad", "Touchpad" }, { "paddle1", "Paddle 1" }, { "paddle2", "Paddle 2" }, { "paddle3", "Paddle 3" },
+        { "south", "A" },
+        { "a", "A" },
+        { "east", "B" },
+        { "b", "B" },
+        { "west", "X" },
+        { "x", "X" },
+        { "north", "Y" },
+        { "y", "Y" },
+        { "leftshoulder", "LB" },
+        { "rightshoulder", "RB" },
+        { "lefttrigger", "LT" },
+        { "righttrigger", "RT" },
+        { "start", "Menu" },
+        { "back", "View" },
+        { "guide", "Guide" },
+        { "leftstick", "LS click" },
+        { "rightstick", "RS click" },
+        { "dpup", "D-pad up" },
+        { "dpdown", "D-pad down" },
+        { "dpleft", "D-pad left" },
+        { "dpright", "D-pad right" },
+        { "misc1", "Share" },
+        { "touchpad", "Touchpad" },
+        { "paddle1", "Paddle 1" },
+        { "paddle2", "Paddle 2" },
+        { "paddle3", "Paddle 3" },
         { "paddle4", "Paddle 4" },
     };
     if (const auto it = labels.find(lower); it != labels.end())
@@ -424,10 +498,18 @@ void apply_bindings(EmuEnvState &emuenv, const std::map<std::string, std::string
 
 void sync_claimed_gamepad_buttons(EmuEnvState &emuenv, const std::vector<short> &touch_buttons) {
     static constexpr SDL_GamepadButton managed_slots[] = {
-        SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_BUTTON_EAST, SDL_GAMEPAD_BUTTON_WEST, SDL_GAMEPAD_BUTTON_NORTH,
-        SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER,
-        SDL_GAMEPAD_BUTTON_START, SDL_GAMEPAD_BUTTON_BACK,
-        SDL_GAMEPAD_BUTTON_DPAD_UP, SDL_GAMEPAD_BUTTON_DPAD_DOWN, SDL_GAMEPAD_BUTTON_DPAD_LEFT, SDL_GAMEPAD_BUTTON_DPAD_RIGHT,
+        SDL_GAMEPAD_BUTTON_SOUTH,
+        SDL_GAMEPAD_BUTTON_EAST,
+        SDL_GAMEPAD_BUTTON_WEST,
+        SDL_GAMEPAD_BUTTON_NORTH,
+        SDL_GAMEPAD_BUTTON_LEFT_SHOULDER,
+        SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER,
+        SDL_GAMEPAD_BUTTON_START,
+        SDL_GAMEPAD_BUTTON_BACK,
+        SDL_GAMEPAD_BUTTON_DPAD_UP,
+        SDL_GAMEPAD_BUTTON_DPAD_DOWN,
+        SDL_GAMEPAD_BUTTON_DPAD_LEFT,
+        SDL_GAMEPAD_BUTTON_DPAD_RIGHT,
     };
     const std::lock_guard lock(emuenv.ctrl.mutex);
     auto &claimed = emuenv.ctrl.claimed_gamepad_buttons;

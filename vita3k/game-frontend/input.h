@@ -101,7 +101,8 @@ enum class InputDevice {
 // Keys held down, turned into buttons and stick axes in the controller's keyboard state
 class Keyboard {
 public:
-    explicit Keyboard(bool stick_clicks) : stick_clicks(stick_clicks) {}
+    explicit Keyboard(bool stick_clicks)
+        : stick_clicks(stick_clicks) {}
 
     // an SDL scancode went down or up
     void key(EmuEnvState &emuenv, int scancode, bool pressed);

@@ -109,8 +109,7 @@ static void protect_surface(MemState &mem, ColorSurfaceCacheInfo &info) {
                 *dirty = true;
             if (need_sync) {
                 if (sync_trace() && !*need_sync)
-                    trace_once(fmt::format("trap {:x} {}", base, write), fmt::format("{} of surface {:#x} {}x{} fmt {:#x} at {:#x} arms the sync",
-                                                                              write ? "write" : "read", base, w, h, fmt, addr));
+                    trace_once(fmt::format("trap {:x} {}", base, write), fmt::format("{} of surface {:#x} {}x{} fmt {:#x} at {:#x} arms the sync", write ? "write" : "read", base, w, h, fmt, addr));
                 *need_sync = true;
             }
             return true;
@@ -627,7 +626,9 @@ std::optional<TextureLookupResult> VKSurfaceCache::retrieve_color_surface_as_tex
         static std::set<std::string> seen;
         const bool viewport = state.features.use_texture_viewport && base_format == info.format;
         const bool copied = (start_sourced_line != 0) || (start_x != 0) || (info.width != width) || (info.height != height) || (info.format != base_format);
-        const char *how = viewport ? "viewport" : !copied ? "direct (or a copy if it is the render target)" : bytes_per_pixel_requested == bytes_per_pixel_in_store ? "copy" : "typeless copy";
+        const char *how = viewport ? "viewport" : !copied           ? "direct (or a copy if it is the render target)"
+            : bytes_per_pixel_requested == bytes_per_pixel_in_store ? "copy"
+                                                                    : "typeless copy";
         const std::string key = fmt::format("{:x} {}x{} {:x} {:x} {:x} {}", address, original_width, original_height,
             static_cast<uint32_t>(gxm::get_format(texture)), texture.gamma_mode, ite->first, how);
         if (seen.insert(key).second)
@@ -2114,14 +2115,8 @@ static void copy_depth_stencil_image(vk::CommandBuffer cmd, vkutil::Image &src, 
     const bool dst_new = dst.layout == vkutil::ImageLayout::Undefined;
     const vk::ImageLayout dst_layout = dst_new ? vk::ImageLayout::eTransferDstOptimal : vkutil::get_underlying_layout(dst.layout);
     const std::array<vk::ImageMemoryBarrier, 2> before{
-        vk::ImageMemoryBarrier{ .srcAccessMask = ds_access, .dstAccessMask = vk::AccessFlagBits::eTransferRead,
-            .oldLayout = src_layout, .newLayout = vk::ImageLayout::eTransferSrcOptimal,
-            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-            .image = src.image, .subresourceRange = vkutil::ds_subresource_range },
-        vk::ImageMemoryBarrier{ .srcAccessMask = ds_access, .dstAccessMask = vk::AccessFlagBits::eTransferWrite,
-            .oldLayout = dst_new ? vk::ImageLayout::eUndefined : dst_layout, .newLayout = vk::ImageLayout::eTransferDstOptimal,
-            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-            .image = dst.image, .subresourceRange = vkutil::ds_subresource_range }
+        vk::ImageMemoryBarrier{ .srcAccessMask = ds_access, .dstAccessMask = vk::AccessFlagBits::eTransferRead, .oldLayout = src_layout, .newLayout = vk::ImageLayout::eTransferSrcOptimal, .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .image = src.image, .subresourceRange = vkutil::ds_subresource_range },
+        vk::ImageMemoryBarrier{ .srcAccessMask = ds_access, .dstAccessMask = vk::AccessFlagBits::eTransferWrite, .oldLayout = dst_new ? vk::ImageLayout::eUndefined : dst_layout, .newLayout = vk::ImageLayout::eTransferDstOptimal, .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .image = dst.image, .subresourceRange = vkutil::ds_subresource_range }
     };
     cmd.pipelineBarrier(ds_stages, vk::PipelineStageFlagBits::eTransfer, vk::DependencyFlags(), {}, {}, before);
     vk::ImageSubresourceLayers layers = vkutil::color_subresource_layer;
@@ -2133,14 +2128,8 @@ static void copy_depth_stencil_image(vk::CommandBuffer cmd, vkutil::Image &src, 
     };
     cmd.copyImage(src.image, vk::ImageLayout::eTransferSrcOptimal, dst.image, vk::ImageLayout::eTransferDstOptimal, region);
     const std::array<vk::ImageMemoryBarrier, 2> after{
-        vk::ImageMemoryBarrier{ .srcAccessMask = vk::AccessFlagBits::eTransferRead, .dstAccessMask = ds_access,
-            .oldLayout = vk::ImageLayout::eTransferSrcOptimal, .newLayout = src_layout,
-            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-            .image = src.image, .subresourceRange = vkutil::ds_subresource_range },
-        vk::ImageMemoryBarrier{ .srcAccessMask = vk::AccessFlagBits::eTransferWrite, .dstAccessMask = ds_access,
-            .oldLayout = vk::ImageLayout::eTransferDstOptimal, .newLayout = dst_layout,
-            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-            .image = dst.image, .subresourceRange = vkutil::ds_subresource_range }
+        vk::ImageMemoryBarrier{ .srcAccessMask = vk::AccessFlagBits::eTransferRead, .dstAccessMask = ds_access, .oldLayout = vk::ImageLayout::eTransferSrcOptimal, .newLayout = src_layout, .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .image = src.image, .subresourceRange = vkutil::ds_subresource_range },
+        vk::ImageMemoryBarrier{ .srcAccessMask = vk::AccessFlagBits::eTransferWrite, .dstAccessMask = ds_access, .oldLayout = vk::ImageLayout::eTransferDstOptimal, .newLayout = dst_layout, .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .image = dst.image, .subresourceRange = vkutil::ds_subresource_range }
     };
     cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, ds_stages, vk::DependencyFlags(), {}, {}, after);
     if (dst_new)
@@ -2191,10 +2180,7 @@ void VKSurfaceCache::store_stencil_to_memory(vk::CommandBuffer cmd, const SceGxm
     const vk::AccessFlags ds_access = vk::AccessFlagBits::eDepthStencilAttachmentRead | vk::AccessFlagBits::eDepthStencilAttachmentWrite
         | vk::AccessFlagBits::eShaderRead | vk::AccessFlagBits::eTransferRead | vk::AccessFlagBits::eTransferWrite;
     const vk::ImageLayout layout = vkutil::get_underlying_layout(info->texture.layout);
-    vk::ImageMemoryBarrier barrier{ .srcAccessMask = ds_access, .dstAccessMask = vk::AccessFlagBits::eTransferRead,
-        .oldLayout = layout, .newLayout = vk::ImageLayout::eTransferSrcOptimal,
-        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-        .image = info->texture.image, .subresourceRange = vkutil::ds_subresource_range };
+    vk::ImageMemoryBarrier barrier{ .srcAccessMask = ds_access, .dstAccessMask = vk::AccessFlagBits::eTransferRead, .oldLayout = layout, .newLayout = vk::ImageLayout::eTransferSrcOptimal, .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .image = info->texture.image, .subresourceRange = vkutil::ds_subresource_range };
     cmd.pipelineBarrier(ds_stages, vk::PipelineStageFlagBits::eTransfer, vk::DependencyFlags(), {}, {}, barrier);
     if (state.res_multiplier != 1.0f)
         store_scaled_stencil(state, cmd, *info, *memory, offset);

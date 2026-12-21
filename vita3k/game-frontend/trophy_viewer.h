@@ -41,8 +41,13 @@ using TrophyIconCache = std::map<std::string, std::shared_ptr<TrophyIcon>>;
 
 // Detached from the writable NP context. Indices always refer to the full list.
 struct TrophyViewer {
-    enum class Status { Loading, Unavailable, Unreadable, Ready };
-    enum class Filter { All, Earned, Locked };
+    enum class Status { Loading,
+        Unavailable,
+        Unreadable,
+        Ready };
+    enum class Filter { All,
+        Earned,
+        Locked };
     struct Entry {
         std::string name, detail, date;
         int grade;

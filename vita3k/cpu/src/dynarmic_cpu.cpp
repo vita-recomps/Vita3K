@@ -17,19 +17,19 @@
 
 #include "cpu/common.h"
 #include <algorithm>
-#include <map>
-#include <sstream>
 #include <cpu/aot.h>
 #include <cpu/impl/aot_hooks.h>
 #include <cpu/impl/dynarmic_cpu.h>
 #include <cpu/state.h>
+#include <map>
+#include <sstream>
 #include <util/log.h>
 
 #include <mem/ptr.h>
 
+#include <dynarmic/backend/x64/exclusive_monitor_friend.h>
 #include <dynarmic/frontend/A32/a32_ir_emitter.h>
 #include <dynarmic/interface/A32/coprocessor.h>
-#include <dynarmic/backend/x64/exclusive_monitor_friend.h>
 #include <dynarmic/interface/exclusive_monitor.h>
 #include <dynarmic/ir/terminal.h>
 
@@ -935,7 +935,6 @@ void DynarmicCPU::aot_call_native(uint32_t addr, AotFn fn) {
     if (diff)
         aot_diff_compare(addr & ~1u, shadow_result);
 }
-
 
 int DynarmicCPU::step() {
     parent->svc_called = false;

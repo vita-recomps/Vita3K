@@ -21,7 +21,9 @@
 #include <string>
 #include <vector>
 
-namespace game_frontend { struct Context; }
+namespace game_frontend {
+struct Context;
+}
 namespace re_nova {
 struct SaveCommand {
     std::string source, destination, error;
@@ -30,4 +32,4 @@ struct SaveCommand {
     bool parse(game_frontend::Context &, const std::vector<std::string> &args, size_t &i);
     std::optional<int> run(game_frontend::Context &ctx) const;
 };
-}
+} // namespace re_nova

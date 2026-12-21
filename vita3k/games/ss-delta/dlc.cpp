@@ -789,7 +789,9 @@ public:
     // (0x81783248, from 0x8178ab88), once the player confirms "Loading complete"; the check leaves
     // it zeroed. A write into the image while that dialog is up failed the check ("Failed to load
     // save data.", the story-complete test save with gifts not yet in it, 2026-11-23).
-    enum class Checksum { None, Valid, Other };
+    enum class Checksum { None,
+        Valid,
+        Other };
     Checksum checksum() const {
         const uint32_t stored = read<uint32_t>(image + SAVE_IMAGE_CHECKSUM);
         if (stored == 0)
@@ -884,7 +886,8 @@ void grant_addon_gifts(EmuEnvState &emuenv, GiftState &state, bool japan) {
         return;
     if (const uint32_t worn = save.worn_missing(); worn && state.logged.insert(fmt::format("worn {:#x} {}", save.image, worn)).second)
         LOG_WARN("Add-ons: the raiment worn (row {}) isn't in the game's raiments (the original raiments mod removed?): "
-                 "the body isn't drawn until another raiment is put on in Portraiture > Appearance > Raiments", worn);
+                 "the body isn't drawn until another raiment is put on in Portraiture > Appearance > Raiments",
+            worn);
     std::vector<std::string> given, missing;
     for (const Gift &gift : GIFTS) {
         if (gift.japan && !japan)

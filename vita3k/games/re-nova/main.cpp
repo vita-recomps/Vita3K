@@ -18,11 +18,11 @@
 // re-nova.exe: Phantasy Star Nova (PCSG00351, update 1.05) on the shared single-game frontend
 // (game-frontend/profile.h). The re-nova project's docs describe the port.
 //
-#include "../../game-frontend/profile.h"
-#include "saves.h"
 #include "../../game-frontend/button_labels.h"
-#include <cmath>
+#include "../../game-frontend/profile.h"
 #include "menu_translations.h"
+#include "saves.h"
+#include <cmath>
 
 #include <config/state.h>
 #include <cpu/aot.h>
@@ -334,7 +334,8 @@ std::string preferred_language(std::string locale) {
     const auto code = locale.substr(0, locale.find_first_of("-_"));
     if (code == "zh")
         return locale.find("Hant") != std::string::npos || locale.ends_with("TW") || locale.ends_with("HK") || locale.ends_with("MO")
-            ? "chinese_t" : "chinese_s";
+            ? "chinese_t"
+            : "chinese_s";
     static const std::map<std::string, std::string> names{
         { "fr", "french" }, { "es", "spanish" }, { "de", "german" }, { "it", "italian" },
         { "pt", "portuguese" }, { "ko", "korean" }, { "ru", "russian" }, { "ja", "japanese" }

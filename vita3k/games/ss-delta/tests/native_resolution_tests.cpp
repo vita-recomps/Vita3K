@@ -92,7 +92,7 @@ void check_mode(int id, Mode expected) {
     check(patch_literals(bytes.data(), bytes.size(), 32, 8, mode) == 0, "not idempotent");
 }
 
-}
+} // namespace
 
 int main() {
     check_frame_aspects();
@@ -128,11 +128,14 @@ int main() {
             && parse_placement("") == Placement::Balanced && parse_placement("invalid") == Placement::Balanced,
         "placement options and fallback");
     check(edge_offset(wide, Placement::Centered) == 0.f && edge_offset(16.f / 9.f, Placement::Edges) == 0.f
-            && edge_offset(1.6f, Placement::Balanced) == 0.f, "normal and centered layouts");
+            && edge_offset(1.6f, Placement::Balanced) == 0.f,
+        "normal and centered layouts");
     check(edge_offset(21.f / 9.f, Placement::Balanced) == 0.5f && edge_offset(wide, Placement::Edges) == 0.5f,
         "full available width");
     check(std::abs(edge_offset(wide, Placement::Balanced) * (wide - 960.f / 544.f)
-              - (21.f / 9.f - 960.f / 544.f) / 2.f) < 0.0001f, "balanced width cap");
+              - (21.f / 9.f - 960.f / 544.f) / 2.f)
+            < 0.0001f,
+        "balanced width cap");
     placement = Placement::Edges;
     set_label(43.f, 225.5f);
     x = y = 0.5f;
@@ -154,11 +157,14 @@ int main() {
     check(pivot(5, 5, 165, 165) == 0 && pivot(118, 0, 482, 38) == 0, "life and health");
     check(pivot(828, -12, 972, 132) == 1 && pivot(708, 346, 968, 544, 32) == 1, "compass and parchment");
     check(pivot(360, 12, 600, 45) == 0.5f && pivot(0, 0, 960, 544) == 0.5f
-            && pivot(5, 400, 140, 540) == 0.5f, "center prompt, fade and touch control");
+            && pivot(5, 400, 140, 540) == 0.5f,
+        "center prompt, fade and touch control");
     check(pivot(698.6f, 352, 911, 392, 32) == 1 && pivot(692, 491, 789, 513) == 1
-            && pivot(881, 277, 941, 337) == 1, "spell rows, text and cancel prompt move together");
+            && pivot(881, 277, 941, 337) == 1,
+        "spell rows, text and cancel prompt move together");
     check(hand_sprite(-53, 154, 353, 560) && hand_sprite(603, 151.5f, 1009, 562.5f)
-            && !hand_sprite(0, 0, 960, 544), "only hand art can overhang the fitted frame");
+            && !hand_sprite(0, 0, 960, 544),
+        "only hand art can overhang the fitted frame");
     check(pivot(760, 447, 890, 477, 32) == 0.5f && pivot(769, 448.6f, 835, 475) == 0.5f,
         "Magic label stays below the hand");
     pivot(0, 0, 120, 544, 32);

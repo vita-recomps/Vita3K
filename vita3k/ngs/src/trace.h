@@ -137,7 +137,7 @@ inline void delivered(const MemState &mem, Voice *voice, const int frames) {
             if (!patch || !patch->is_active())
                 continue;
             const Voice *const dest = patch->dest.get(mem);
-            const float(&m)[2][2] = patch->volume_matrix;
+            const float (&m)[2][2] = patch->volume_matrix;
             double e = 0;
             for (int k = 0; k < frames; k++) {
                 const double l = pcm[k * 2] * m[0][0] + (voice->rack->channels_per_voice == 1 ? 0 : pcm[k * 2 + 1] * m[1][0]);

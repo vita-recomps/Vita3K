@@ -332,8 +332,7 @@ Settings load_settings(const fs::path &dir, const std::string &id, const IniLayo
         const std::string key = string_utils::tolower(trim(text.substr(0, eq)));
         const auto dot = key.find('.');
         const auto it = dot == std::string::npos ? sections.end() : sections.find(key.substr(0, dot));
-        const bool declared = it != sections.end() && std::any_of(it->second->settings.begin(), it->second->settings.end(),
-                                                         [&](const SettingSpec &spec) { return key == it->second->name + "." + spec.key; });
+        const bool declared = it != sections.end() && std::any_of(it->second->settings.begin(), it->second->settings.end(), [&](const SettingSpec &spec) { return key == it->second->name + "." + spec.key; });
         if (eq == std::string::npos || !declared) {
             out.warnings.push_back("--set " + text + " (no such setting; --help lists them)");
             continue;
@@ -622,10 +621,12 @@ IniSection debug(const std::string &id) {
                 "blender instead. auto: on cards with neither shader interlock nor raster-order access. on, off." },
             { "net_trace", Kind::Bool, "false", 0, 0, {},
                 fmt::format("Every Ad Hoc Play packet sent and received in {}/vita3k.log, for a connection problem\n"
-                            "(the log grows quickly: leave it off otherwise).", id) },
+                            "(the log grows quickly: leave it off otherwise).",
+                    id) },
             { "gpu", Kind::Int, "0", 0, 16, {},
                 fmt::format("The graphics card: 0 picks one (a dedicated card first); N, the Nth of the\n"
-                            "\"Vulkan devices\" {}/vita3k.log lists (for a laptop that starts on the wrong one).", id) },
+                            "\"Vulkan devices\" {}/vita3k.log lists (for a laptop that starts on the wrong one).",
+                    id) },
             { "export_textures", Kind::Choice, "off", 0, 0, { "off", "png", "dds" },
                 fmt::format("Write each texture the game draws to {}/textures/export/<title ID>/, named by its hash, to\n"
                             "make [display] custom_textures from: png (to edit) or dds (the game's compression and\n"
@@ -633,7 +634,8 @@ IniSection debug(const std::string &id) {
                     id) },
             { "hitch_log_ms", Kind::Int, "100", 0, 1000, {},
                 fmt::format("A game frame slower than this many milliseconds gets a \"Hitch\" line in {}/vita3k.log,\n"
-                            "with the shaders built meanwhile (for a stutter report). 0: off.", id) },
+                            "with the shaders built meanwhile (for a stutter report). 0: off.",
+                    id) },
 #ifdef __ANDROID__
             { "gpu_driver", Kind::Text, "auto", 0, 0, {},
                 "The Vulkan driver: auto (the driver package installed last from drivers/, such as the Turnip\n"

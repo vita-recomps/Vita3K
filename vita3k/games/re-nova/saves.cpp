@@ -33,9 +33,9 @@
 
 #include "../../game-frontend/profile.h"
 #include <SDL3/SDL_messagebox.h>
-#include <util/fs.h>
 #include <charconv>
 #include <stdexcept>
+#include <util/fs.h>
 
 namespace re_nova {
 namespace {
@@ -162,7 +162,6 @@ SceAppUtilSaveDataSlotParam slot_param() {
     param.modifiedTime.second = static_cast<unsigned short>(local.tm_sec);
     return param;
 }
-
 
 void select_files(Files &files, int slot, bool importing) {
     Files selected;

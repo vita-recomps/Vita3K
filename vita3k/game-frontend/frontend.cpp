@@ -25,9 +25,9 @@
 
 #include "../archive.h"
 #include "input.h"
-#include "quick_exit.h"
 #include "native_build_check.h"
 #include "packaged_mods.h"
+#include "quick_exit.h"
 #include "repatch.h"
 #include "settings.h"
 #include "settings_menu.h"
@@ -35,8 +35,6 @@
 #include <app/functions.h>
 #include <app/session_controller.h>
 #include <audio/state.h>
-#include <overlay/display_manager.h>
-#include <overlay/font.h>
 #include <config/state.h>
 #include <config/version.h>
 #include <cpu/aot.h>
@@ -51,6 +49,8 @@
 #include <kernel/state.h>
 #include <mem/functions.h>
 #include <modules/module_parent.h>
+#include <overlay/display_manager.h>
+#include <overlay/font.h>
 #include <packages/functions.h>
 #include <packages/license.h>
 #include <packages/pkg.h>
@@ -77,9 +77,8 @@
 #include <stb_image.h>
 #include <stb_image_write.h>
 
-#include <array>
-#include <string_view>
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -90,6 +89,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -809,7 +809,8 @@ int run(Profile &profile, int argc, char *argv[]) {
                 if (code < 0)
                     fail(fmt::format("The importer in {} could not be started.", fs_utils::path_to_utf8(game_dir / "setup")));
                 // 2: updated, but the window was closed without Play
-                return code == 2 ? 0 : code < 0 ? 1 : code;
+                return code == 2 ? 0 : code < 0 ? 1
+                                                : code;
             }
             if (build_only)
                 return 0;
@@ -834,12 +835,14 @@ int run(Profile &profile, int argc, char *argv[]) {
                 }
                 const int code = run_importer(game_dir, own_executable(), args, console);
                 if (android)
-                    return code == 2 ? 0 : code < 0 ? 1 : code;
+                    return code == 2 ? 0 : code < 0 ? 1
+                                                    : code;
                 if (add_to_steam || code != 0) {
                     if (code < 0)
                         fail(fmt::format("The importer in {} could not be started.", fs_utils::path_to_utf8(game_dir / "setup")));
                     // 2: built, but the importer's window was closed without Play
-                    return code == 2 ? 0 : code < 0 ? 1 : code;
+                    return code == 2 ? 0 : code < 0 ? 1
+                                                    : code;
                 }
                 if (build_only)
                     return 0;
@@ -939,8 +942,7 @@ int run(Profile &profile, int argc, char *argv[]) {
         // the native CPU (no JIT) unless [recompiled] jit = true; SSD_AOT_NATIVE set beforehand wins
         if (!modules.empty() && !settings.jit && !std::getenv("SSD_AOT_NATIVE"))
             set_env("SSD_AOT_NATIVE", "1");
-        LOG_INFO("CPU: {}", !modules.empty() && std::getenv("SSD_AOT_NATIVE") && std::string(std::getenv("SSD_AOT_NATIVE")) == "1"
-                ? "native code only (NativeCPU)" : "JIT with native code");
+        LOG_INFO("CPU: {}", !modules.empty() && std::getenv("SSD_AOT_NATIVE") && std::string(std::getenv("SSD_AOT_NATIVE")) == "1" ? "native code only (NativeCPU)" : "JIT with native code");
     }
 
     Config cfg{};
@@ -1441,8 +1443,7 @@ int run(Profile &profile, int argc, char *argv[]) {
         else if (key == "display.fps_counter") {
             apply_fps_counter(emuenv.cfg, change.value);
             app::sync_perf_overlay_config(emuenv);
-        }
-        else if (key == "audio.volume")
+        } else if (key == "audio.volume")
             emuenv.audio.set_global_volume(std::clamp(std::atoi(change.value.c_str()), 0, 100) / 100.f);
         else if (key == left_stick_key)
             apply_stick_sensitivity(key, emuenv.ctrl.left_stick_sensitivity);
@@ -1803,7 +1804,7 @@ int run(Profile &profile, int argc, char *argv[]) {
 #else
                                  "Build the game again: start it with --install. See {}/vita3k.log.",
 #endif
-                                 failures, profile.id));
+                    failures, profile.id));
                 SDL_Event quit{};
                 quit.type = SDL_EVENT_QUIT;
                 SDL_PushEvent(&quit);
