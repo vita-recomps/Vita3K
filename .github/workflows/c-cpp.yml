@@ -351,3 +351,4 @@ jobs:
           repository: Vita3K
           name: "Automatic CI builds"
           body: "Corresponding commit: ${{ github.sha }}\nVita3K Build: ${{ env.BUILD_VARIABLE }}"
+# Retry the shared games build after GitHub stalled run 50926534322.
