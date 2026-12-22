@@ -20,32 +20,58 @@ import javax.net.ssl.HttpsURLConnection;
 
 final class NovaTranslation {
     private static final URI PAGE = URI.create("https://arks-layer.com/nova.html");
-    private static final String PATCH = "NOVA_FileList_Vita_patch.cpk";
     private static final long ARCHIVE_LIMIT = 1024L * 1024 * 1024;
-    private static final Pattern DIRECT_LINK = Pattern.compile(
-        "<a\\b[^>]*?\\s+href\\s*=\\s*([\"'])([^\"'<>]+)\\1[^>]*>\\s*Patch\\s+ZIP\\s*\\(direct\\)\\s*</a\\s*>",
-        Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+
+    enum Download {
+        PATCH("English patch", "Patch", "ZIP", "NOVA_FileList_Vita_patch.cpk"),
+        CUTSCENES("Subtitled cutscenes", "Cutscene", "CPK", "NOVA_FileList_Vita_movie.cpk");
+
+        final String label;
+        final String file;
+        final Pattern directLink;
+
+        Download(String label, String linkName, String format, String file) {
+            this.label = label;
+            this.file = file;
+            directLink = Pattern.compile(
+                "<a\\b[^>]*?\\s+href\\s*=\\s*([\"'])([^\"'<>]+)\\1[^>]*>\\s*" + linkName
+                    + "\\s+" + format + "\\s*\\(direct\\)\\s*</a\\s*>",
+                Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+        }
+    }
 
     private NovaTranslation() {}
 
-    static synchronized void install(Path game, Path cache) throws IOException {
+    static synchronized void install(Path game, Path cache, Download content) throws IOException {
         Path page = cache.resolve("nova-translation.html");
         Path archive = cache.resolve("nova-translation.zip");
+        Path destination = game.resolve("fs/ux0/rePatch/PCSG00351");
         try {
             download(PAGE, page, 1024 * 1024);
-            URI patch = patchUrl(new String(Files.readAllBytes(page), StandardCharsets.UTF_8));
-            download(patch, archive, ARCHIVE_LIMIT);
-            installArchive(archive, game.resolve("fs/ux0/rePatch/PCSG00351"));
+            URI url = directUrl(new String(Files.readAllBytes(page), StandardCharsets.UTF_8), content);
+            if (content == Download.PATCH) {
+                download(url, archive, ARCHIVE_LIMIT);
+                installArchive(archive, destination);
+            } else {
+                Files.createDirectories(destination);
+                Path staged = destination.resolve(".nova-cutscenes.part");
+                try {
+                    download(url, staged, ARCHIVE_LIMIT);
+                    installCutscenes(staged, destination);
+                } finally {
+                    Files.deleteIfExists(staged);
+                }
+            }
         } finally {
             Files.deleteIfExists(page);
             Files.deleteIfExists(archive);
         }
     }
 
-    static URI patchUrl(String html) throws IOException {
-        Matcher match = DIRECT_LINK.matcher(html);
+    static URI directUrl(String html, Download content) throws IOException {
+        Matcher match = content.directLink.matcher(html);
         if (!match.find())
-            throw new IOException("Arks-Layer’s direct patch link is unavailable.");
+            throw new IOException("Arks-Layer’s direct download link is unavailable.");
         return official(PAGE, match.group(2).replace("&amp;", "&"));
     }
 
@@ -57,7 +83,7 @@ final class NovaTranslation {
         } catch (IllegalArgumentException ignored) {
             // Report malformed links and links to other hosts together.
         }
-        throw new IOException("The patch link must point to https://arks-layer.com.");
+        throw new IOException("The download link must point to https://arks-layer.com.");
     }
 
     private static void download(URI url, Path file, long limit) throws IOException {
@@ -100,7 +126,7 @@ final class NovaTranslation {
             List<ZipEntry> patches = new ArrayList<>();
             zip.stream().filter(entry -> !entry.isDirectory()).forEach(entry -> {
                 String name = entry.getName().replace('\\', '/');
-                if (PATCH.equalsIgnoreCase(name.substring(name.lastIndexOf('/') + 1)))
+                if (Download.PATCH.file.equalsIgnoreCase(name.substring(name.lastIndexOf('/') + 1)))
                     patches.add(entry);
             });
             if (patches.size() != 1)
@@ -112,15 +138,7 @@ final class NovaTranslation {
             Path staged = destination.resolve(".nova-english.part");
             try {
                 try (InputStream input = zip.getInputStream(patch); OutputStream output = Files.newOutputStream(staged)) {
-                    byte[] magic = new byte[4];
-                    for (int i = 0; i < magic.length; i++) {
-                        int value = input.read();
-                        if (value < 0)
-                            throw new IOException("The English patch was incomplete.");
-                        magic[i] = (byte) value;
-                    }
-                    if (!"CPK ".equals(new String(magic, StandardCharsets.US_ASCII)))
-                        throw new IOException("The English patch is not a CPK.");
+                    byte[] magic = readCpkHeader(input);
                     CRC32 crc = new CRC32();
                     crc.update(magic);
                     output.write(magic);
@@ -128,12 +146,35 @@ final class NovaTranslation {
                     if (bytes != patch.getSize() || crc.getValue() != patch.getCrc())
                         throw new IOException("The English patch ZIP is damaged.");
                 }
-                Files.move(staged, destination.resolve(PATCH), StandardCopyOption.ATOMIC_MOVE,
-                    StandardCopyOption.REPLACE_EXISTING);
+                replace(staged, destination.resolve(Download.PATCH.file));
             } finally {
                 Files.deleteIfExists(staged);
             }
         }
+    }
+
+    static void installCutscenes(Path staged, Path destination) throws IOException {
+        try (InputStream input = Files.newInputStream(staged)) {
+            readCpkHeader(input);
+        }
+        replace(staged, destination.resolve(Download.CUTSCENES.file));
+    }
+
+    private static byte[] readCpkHeader(InputStream input) throws IOException {
+        byte[] magic = new byte[4];
+        for (int i = 0; i < magic.length; i++) {
+            int value = input.read();
+            if (value < 0)
+                throw new IOException("The CPK was incomplete.");
+            magic[i] = (byte) value;
+        }
+        if (!"CPK ".equals(new String(magic, StandardCharsets.US_ASCII)))
+            throw new IOException("The download is not a CPK.");
+        return magic;
+    }
+
+    private static void replace(Path staged, Path destination) throws IOException {
+        Files.move(staged, destination, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
     }
 
     private static long copy(InputStream input, OutputStream output, long limit, CRC32 crc) throws IOException {

@@ -194,6 +194,12 @@ public class SetupActivity extends Activity {
     static final String ACTION_ADD_ADDON = "io.github.vitarecomps.frontend.ADD_ADDON";
     static final String ACTION_IMPORT_SAVE = "io.github.vitarecomps.frontend.IMPORT_SAVE";
 
+    private android.graphics.drawable.Icon shortcutIcon(String name, int fallback) {
+        int icon = getResources().getIdentifier(name, "drawable", getPackageName());
+        return icon != 0 ? android.graphics.drawable.Icon.createWithResource(this, icon)
+            : android.graphics.drawable.Icon.createWithResource("android", fallback);
+    }
+
     // "Add an add-on" and "Import a Vita save" on the launcher's long-press menu: the only ways back to
     // the setup screen and into the game's folder once the game is built, since the icon starts the game
     // straight away and Android keeps file managers out of an app's folder
@@ -207,7 +213,7 @@ public class SetupActivity extends Activity {
             android.content.pm.ShortcutInfo addon = new android.content.pm.ShortcutInfo.Builder(this, "add_addon")
                 .setShortLabel("Add an add-on")
                 .setLongLabel("Add an add-on (DLC)")
-                .setIcon(android.graphics.drawable.Icon.createWithResource("android", android.R.drawable.ic_input_add))
+                .setIcon(shortcutIcon("shortcut_add_addon", android.R.drawable.ic_input_add))
                 .setIntent(intent)
                 .build();
             Intent importIntent = new Intent(this, SetupActivity.class).setAction(ACTION_IMPORT_SAVE)
@@ -215,7 +221,7 @@ public class SetupActivity extends Activity {
             android.content.pm.ShortcutInfo importSave = new android.content.pm.ShortcutInfo.Builder(this, "import_save")
                 .setShortLabel("Import a Vita save")
                 .setLongLabel("Import a Vita save")
-                .setIcon(android.graphics.drawable.Icon.createWithResource("android", android.R.drawable.ic_menu_save))
+                .setIcon(shortcutIcon("shortcut_import_save", android.R.drawable.ic_menu_save))
                 .setIntent(importIntent)
                 .build();
             shortcuts.setDynamicShortcuts(java.util.Arrays.asList(addon, importSave));

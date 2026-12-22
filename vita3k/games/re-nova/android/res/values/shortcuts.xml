@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item type="drawable" name="shortcut_add_addon">@android:drawable/ic_input_add</item>
+    <item type="drawable" name="shortcut_import_save">@android:drawable/ic_menu_save</item>
+</resources>

@@ -10,15 +10,21 @@ import java.util.stream.Collectors;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
+import static io.github.vitarecomps.frontend.NovaTranslation.Download.CUTSCENES;
+import static io.github.vitarecomps.frontend.NovaTranslation.Download.PATCH;
+
 public final class NovaTranslationTest {
     private static final String CPK = "NOVA_FileList_Vita_patch.cpk";
 
     public static void main(String[] args) throws IOException {
         String page = "<a href='https://mega.nz/example'>Patch ZIP (MEGA)</a>"
-            + "<a class='button' href='/downloads/English%20Patch.zip'>Patch ZIP (Direct)</a>";
-        check(NovaTranslation.patchUrl(page).toString().equals("https://arks-layer.com/downloads/English%20Patch.zip"));
-        rejects(() -> NovaTranslation.patchUrl("<a href='//elsewhere.invalid/file.zip'>Patch ZIP (Direct)</a>"));
-        rejects(() -> NovaTranslation.patchUrl("<a href='patch.zip'>Patch ZIP (MEGA)</a>"));
+            + "<a class='button' href='/downloads/English%20Patch.zip'>Patch ZIP (Direct)</a>"
+            + "<a href='/downloads/movies.cpk' class='button'>Cutscene CPK (Direct)</a>";
+        check(NovaTranslation.directUrl(page, PATCH).toString().equals("https://arks-layer.com/downloads/English%20Patch.zip"));
+        check(NovaTranslation.directUrl(page, CUTSCENES).toString().equals("https://arks-layer.com/downloads/movies.cpk"));
+        rejects(() -> NovaTranslation.directUrl("<a href='//elsewhere.invalid/file.zip'>Patch ZIP (Direct)</a>", PATCH));
+        rejects(() -> NovaTranslation.directUrl("<a href='patch.zip'>Patch ZIP (MEGA)</a>", PATCH));
+        rejects(() -> NovaTranslation.directUrl("<a href='movies.cpk'>Cutscene CPK (MEGA)</a>", CUTSCENES));
 
         Path root = Files.createTempDirectory("nova-translation-test");
         try {
@@ -39,6 +45,15 @@ public final class NovaTranslationTest {
             Files.write(archive, "not a ZIP".getBytes(StandardCharsets.UTF_8));
             rejects(() -> NovaTranslation.installArchive(archive, destination));
             check(read(patch).equals("CPK English") && !Files.exists(destination.resolve(".nova-english.part")));
+
+            Path movie = destination.resolve(CUTSCENES.file);
+            Path staged = destination.resolve(".nova-cutscenes.part");
+            Files.write(staged, "CPK English movies".getBytes(StandardCharsets.UTF_8));
+            NovaTranslation.installCutscenes(staged, destination);
+            check(read(movie).equals("CPK English movies") && !Files.exists(staged));
+            Files.write(staged, "CPK".getBytes(StandardCharsets.UTF_8));
+            rejects(() -> NovaTranslation.installCutscenes(staged, destination));
+            check(read(movie).equals("CPK English movies") && read(patch).equals("CPK English"));
         } finally {
             try (var paths = Files.walk(root)) {
                 for (Path path : paths.sorted(Comparator.reverseOrder()).collect(Collectors.toList()))

@@ -298,7 +298,7 @@ public class BuildActivity extends Activity {
             refresh();
         });
         addonButton = button(tr("pick_addon", "Add an add-on or mod…"), v -> pick(REQUEST_PICK_ADDON));
-        englishButton = button("Download English patch…", v -> offerEnglishPatch());
+        englishButton = button("English translation…", v -> offerEnglishDownloads());
         addButtons(actions, buildButton, retryButton, playButton, addonButton, englishButton, startOverButton);
         column.addView(actions);
 
@@ -1106,20 +1106,20 @@ public class BuildActivity extends Activity {
         return "re-nova".equals(game().optString("id"));
     }
 
-    private void offerEnglishPatch() {
+    private void offerEnglishDownloads() {
+        NovaTranslation.Download[] downloads = NovaTranslation.Download.values();
+        String[] choices = { "English patch", "Subtitled cutscenes (optional)" };
         new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("Download English patch")
-            .setMessage("Download the English translation directly from Arks-Layer? "
-                + "This replaces any installed English patch. The optional cutscene pack is available separately.")
-            .setPositiveButton(tr("download", "Download"), (dialog, which) -> downloadEnglishPatch())
+            .setTitle("Download from Arks-Layer")
+            .setItems(choices, (dialog, which) -> downloadEnglishContent(downloads[which]))
             .setNegativeButton(android.R.string.cancel, null)
             .show();
     }
 
-    private void downloadEnglishPatch() {
+    private void downloadEnglishContent(NovaTranslation.Download content) {
         AlertDialog progress = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("English patch")
-            .setMessage("Downloading and installing the patch from Arks-Layer…")
+            .setTitle(content.label)
+            .setMessage("Downloading and installing from Arks-Layer…")
             .setCancelable(false)
             .show();
         Path gameDir = gameDir(this).toPath();
@@ -1127,11 +1127,11 @@ public class BuildActivity extends Activity {
         new Thread(() -> {
             String result;
             try {
-                NovaTranslation.install(gameDir, cache);
-                result = "English patch installed. If the game stays in Japanese, enable Mods (rePatch) in Settings → Game.";
+                NovaTranslation.install(gameDir, cache, content);
+                result = content.label + " installed. Enable Mods (rePatch) in Settings → Game to use the translation.";
             } catch (IOException e) {
-                Log.w(TAG, "English patch download", e);
-                result = "Could not install the English patch. " + e.getMessage();
+                Log.w(TAG, content.label + " download", e);
+                result = "Could not install " + content.label.toLowerCase(java.util.Locale.ROOT) + ". " + e.getMessage();
             }
             String message = result;
             main.post(() -> {
@@ -1141,7 +1141,7 @@ public class BuildActivity extends Activity {
                     refresh();
                 }
             });
-        }, "nova-english-patch").start();
+        }, "nova-translation-download").start();
     }
 
     private void play() {
