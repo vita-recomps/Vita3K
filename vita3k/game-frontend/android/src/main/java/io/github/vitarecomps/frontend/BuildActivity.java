@@ -19,6 +19,7 @@ package io.github.vitarecomps.frontend;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -55,8 +56,10 @@ import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileReader;
+import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -116,6 +119,7 @@ public class BuildActivity extends Activity {
     private ProgressBar progressBar;
     private final List<View> formViews = new ArrayList<>(); // the intro and the file picking: hidden while setting up
     private Button addButton, licenseButton, clearButton, firmwareButton, buildButton, retryButton, playButton, startOverButton, addonButton, driverButton;
+    private Button englishButton;
     private volatile String importing; // the firmware file being read and checked (null: none)
     private String firmwareReport = ""; // what the last firmware files picked turned out to be
     private ScrollView logScroll;
@@ -294,7 +298,8 @@ public class BuildActivity extends Activity {
             refresh();
         });
         addonButton = button(tr("pick_addon", "Add an add-on or mod…"), v -> pick(REQUEST_PICK_ADDON));
-        addButtons(actions, buildButton, retryButton, playButton, addonButton, startOverButton);
+        englishButton = button("Download English patch…", v -> offerEnglishPatch());
+        addButtons(actions, buildButton, retryButton, playButton, addonButton, englishButton, startOverButton);
         column.addView(actions);
 
         LinearLayout diagnostics = new LinearLayout(this);
@@ -363,8 +368,9 @@ public class BuildActivity extends Activity {
         }
         refresh();
         boolean built = step == PICK && !needsSetup(this);
-        // from the "Add an add-on" shortcut, with the game built: the file picker straight away
-        if (built && savedInstanceState == null && getIntent().getBooleanExtra(EXTRA_ADD_ADDON, false))
+        // Nova offers a download alongside the file picker.
+        if (built && !supportsEnglishDownload() && savedInstanceState == null
+            && getIntent().getBooleanExtra(EXTRA_ADD_ADDON, false))
             pick(REQUEST_PICK_ADDON);
         // Android 13+: the build's progress notification needs the player's permission (optional: the
         // build runs without it). Asked as the setup screen opens, before anything runs: asked at Build,
@@ -535,6 +541,7 @@ public class BuildActivity extends Activity {
             : built || (busy && parts.length() == 0) ? View.GONE : View.VISIBLE);
         buildButton.setVisibility(busy ? View.GONE : View.VISIBLE);
         addonButton.setVisibility(built ? View.VISIBLE : View.GONE);
+        englishButton.setVisibility(built && supportsEnglishDownload() ? View.VISIBLE : View.GONE);
         boolean stopped = busy && !running && !waitingForStep && error != null;
         retryButton.setVisibility(stopped ? View.VISIBLE : View.GONE);
         startOverButton.setVisibility(busy && !running && !waitingForStep ? View.VISIBLE : View.GONE);
@@ -1093,6 +1100,48 @@ public class BuildActivity extends Activity {
         } catch (Exception e) {
             Log.w(TAG, "setup.log", e);
         }
+    }
+
+    private boolean supportsEnglishDownload() {
+        return "re-nova".equals(game().optString("id"));
+    }
+
+    private void offerEnglishPatch() {
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Download English patch")
+            .setMessage("Download the English translation directly from Arks-Layer? "
+                + "This replaces any installed English patch. The optional cutscene pack is available separately.")
+            .setPositiveButton(tr("download", "Download"), (dialog, which) -> downloadEnglishPatch())
+            .setNegativeButton(android.R.string.cancel, null)
+            .show();
+    }
+
+    private void downloadEnglishPatch() {
+        AlertDialog progress = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("English patch")
+            .setMessage("Downloading and installing the patch from Arks-Layer…")
+            .setCancelable(false)
+            .show();
+        Path gameDir = gameDir(this).toPath();
+        Path cache = getCacheDir().toPath();
+        new Thread(() -> {
+            String result;
+            try {
+                NovaTranslation.install(gameDir, cache);
+                result = "English patch installed. If the game stays in Japanese, enable Mods (rePatch) in Settings → Game.";
+            } catch (IOException e) {
+                Log.w(TAG, "English patch download", e);
+                result = "Could not install the English patch. " + e.getMessage();
+            }
+            String message = result;
+            main.post(() -> {
+                if (!isFinishing() && !isDestroyed()) {
+                    progress.dismiss();
+                    notice = message;
+                    refresh();
+                }
+            });
+        }, "nova-english-patch").start();
     }
 
     private void play() {
