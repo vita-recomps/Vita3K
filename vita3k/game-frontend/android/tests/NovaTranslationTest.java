@@ -2,9 +2,11 @@
 package io.github.vitarecomps.frontend;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Comparator;
+import java.util.stream.Collectors;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -24,33 +26,37 @@ public final class NovaTranslationTest {
             Path destination = root.resolve("installed");
             Files.createDirectories(destination);
             Path patch = destination.resolve(CPK);
-            Files.writeString(patch, "CPK old");
+            Files.write(patch, "CPK old".getBytes(StandardCharsets.UTF_8));
 
             writeArchive(archive, "CPK English", "../../" + CPK);
             NovaTranslation.installArchive(archive, destination);
-            check(Files.readString(patch).equals("CPK English") && !Files.exists(root.resolve(CPK)));
+            check(read(patch).equals("CPK English") && !Files.exists(root.resolve(CPK)));
 
             writeArchive(archive, "<html>", CPK);
             rejects(() -> NovaTranslation.installArchive(archive, destination));
             writeArchive(archive, "CPK duplicate", CPK, "rePatch/PCSG00351/" + CPK);
             rejects(() -> NovaTranslation.installArchive(archive, destination));
-            Files.writeString(archive, "not a ZIP");
+            Files.write(archive, "not a ZIP".getBytes(StandardCharsets.UTF_8));
             rejects(() -> NovaTranslation.installArchive(archive, destination));
-            check(Files.readString(patch).equals("CPK English") && !Files.exists(destination.resolve(".nova-english.part")));
+            check(read(patch).equals("CPK English") && !Files.exists(destination.resolve(".nova-english.part")));
         } finally {
             try (var paths = Files.walk(root)) {
-                for (Path path : paths.sorted(Comparator.reverseOrder()).toList())
+                for (Path path : paths.sorted(Comparator.reverseOrder()).collect(Collectors.toList()))
                     Files.delete(path);
             }
         }
         System.out.println("NovaTranslationTest passed");
     }
 
+    private static String read(Path file) throws IOException {
+        return new String(Files.readAllBytes(file), StandardCharsets.UTF_8);
+    }
+
     private static void writeArchive(Path archive, String contents, String... names) throws IOException {
         try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(archive))) {
             for (String name : names) {
                 zip.putNextEntry(new ZipEntry(name));
-                zip.write(contents.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                zip.write(contents.getBytes(StandardCharsets.UTF_8));
                 zip.closeEntry();
             }
         }
