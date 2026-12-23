@@ -7,13 +7,13 @@ name: "CodeQL"
 
 on:
   push:
-    branches: [master]
+    branches: [games]
     paths-ignore:
       - '**.md'
 
   pull_request:
     # The branches below must be a subset of the branches above
-    branches: [master]
+    branches: [games]
     paths-ignore:
       - '**.md'
 
@@ -29,6 +29,9 @@ jobs:
   analyze:
     name: Analyze
     runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      security-events: write
 
     strategy:
       fail-fast: false
