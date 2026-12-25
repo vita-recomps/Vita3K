@@ -240,12 +240,56 @@ int main() {
         check(!is_ui(sprite.data(), quad.data()), "full-frame effect");
         set_xy(3, 1152.f, 652.8f);
         check(!is_ui(sprite.data(), quad.data()), "oversized darkening layer");
+        const uint32_t white_tint = 0x80ffffffu;
+        for (int i = 0; i < 4; ++i)
+            std::memcpy(quad.data() + i * 24 + 12, &white_tint, sizeof(white_tint));
+        check(!is_ui(sprite.data(), quad.data()), "oversized colored full-screen flash");
         set_xy(3, 960.f, 0.f);
         check(is_ui(sprite.data(), quad.data()), "duplicate corner is not a full frame");
         set_xy(3, 960.f, 544.f);
+        std::array<uint8_t, 8 * 24> splatters{};
+        constexpr float splat_xy[8][2] = {
+            { 629.5f, -509.4f }, { 893.5f, -279.6f }, { 399.7f, -245.4f }, { 663.7f, -15.6f },
+            { 511.9f, 119.5f }, { 183.3f, 427.0f }, { 204.4f, -209.0f }, { -124.2f, 98.4f }
+        };
+        for (int i = 0; i < 8; ++i) {
+            std::memcpy(splatters.data() + i * 24, splat_xy[i], sizeof(splat_xy[i]));
+            std::memcpy(splatters.data() + i * 24 + 12, &white_tint, sizeof(white_tint));
+        }
+        check(!is_ui(sprite.data(), splatters.data(), 8, 24), "multi-quad blood splatters stay full width");
+        check(!is_ui(sprite.data(), splatters.data(), 4, 24), "single fading blood splatter stays full width");
+        std::array<uint8_t, 4 * 24> compass{};
+        constexpr float compass_xy[4][2] = { { 971.8f, 50.8f }, { 909.2f, 131.8f }, { 890.8f, -11.8f }, { 828.2f, 69.2f } };
+        for (int i = 0; i < 4; ++i) {
+            std::memcpy(compass.data() + i * 24, compass_xy[i], sizeof(compass_xy[i]));
+            std::memcpy(compass.data() + i * 24 + 12, &white_tint, sizeof(white_tint));
+        }
+        check(is_ui(sprite.data(), compass.data(), 4, 24), "small rotated compass needle stays UI");
     }
-    for (auto prefix : { 0xf13403754d1fe1c7ULL, 0x89ec6d31b9b6a0e5ULL, 0x38b4c6bf118010d8ULL })
-        check(is_ui(hash(prefix).data(), quad.data()), "regional text");
+    for (auto prefix : { 0xf13403754d1fe1c7ULL, 0x89ec6d31b9b6a0e5ULL, 0x38b4c6bf118010d8ULL }) {
+        const auto text = hash(prefix);
+        check(is_ui(text.data(), quad.data()), "regional text");
+        std::array<uint8_t, 4 * 32> s32{};
+        const auto set32 = [&](const float pts[4][2]) {
+            for (int i = 0; i < 4; ++i)
+                std::memcpy(s32.data() + i * 32, pts[i], sizeof(pts[i]));
+        };
+        constexpr float parchment[4][2] = { { 968.5f, 543.5f }, { 707.5f, 543.5f }, { 968.5f, 346.5f }, { 707.5f, 346.5f } };
+        set32(parchment);
+        check(is_ui(text.data(), s32.data(), 4, 32), "offering parchment stays UI");
+        constexpr float offer_flash[4][2] = { { 1008.7f, 584.7f }, { 738.7f, 584.7f }, { 1008.7f, 314.7f }, { 738.7f, 314.7f } };
+        set32(offer_flash);
+        check(is_ui(text.data(), s32.data(), 4, 32), "offering corner flash stays UI");
+        constexpr float load_mist[4][2] = { { 61.4f, 644.2f }, { -866.7f, 725.4f }, { 19.6f, 166.5f }, { -908.5f, 247.7f } };
+        set32(load_mist);
+        check(!is_ui(text.data(), s32.data(), 4, 32), "rotated loading mist stays full width");
+        constexpr float combat_flash[4][2] = { { 1037.9f, -316.4f }, { 1037.9f, 803.6f }, { -82.1f, -316.4f }, { -82.1f, 803.6f } };
+        set32(combat_flash);
+        check(!is_ui(text.data(), s32.data(), 4, 32), "full-screen combat flash stays full width");
+        constexpr float edge_cloud[4][2] = { { 593.4f, 367.1f }, { 982.0f, 367.1f }, { 593.4f, 167.1f }, { 982.0f, 167.1f } };
+        set32(edge_cloud);
+        check(!is_ui(text.data(), s32.data(), 4, 32), "wide edge-overhanging loading cloud stays full width");
+    }
     for (auto prefix : { 0xf13403754d1fe1c7ULL, 0x89ec6d31b9b6a0e5ULL, 0x38b4c6bf118010d8ULL }) {
         constexpr unsigned stride = 32;
         std::array<uint8_t, 128> flash{};
