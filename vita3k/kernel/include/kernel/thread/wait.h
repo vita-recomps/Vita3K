@@ -18,9 +18,12 @@
 #pragma once
 
 #include <kernel/types.h>
+#include <rtc/rtc.h>
 
+#include <algorithm>
 #include <chrono>
 #include <expected>
+#include <limits>
 
 // Returned instead of a result when the waiting thread exits or is being deleted. The guest never sees it.
 struct ThreadExiting {};
@@ -42,7 +45,7 @@ struct WaitTarget {
 inline Deadline deadline_from(const SceUInt32 *timeout) {
     if (!timeout)
         return Deadline::max();
-    return std::chrono::steady_clock::now() + std::chrono::microseconds(*timeout);
+    return std::chrono::steady_clock::now() + std::chrono::microseconds(rtc_scale_wait_us(*timeout));
 }
 
 // Writes the time left before the deadline back to a guest timeout.
@@ -50,7 +53,12 @@ inline void writeback_timeout(SceUInt32 *timeout, Deadline deadline) {
     if (!timeout || deadline == Deadline::max())
         return;
     const auto left = std::chrono::duration_cast<std::chrono::microseconds>(deadline - std::chrono::steady_clock::now()).count();
-    *timeout = left > 0 ? static_cast<SceUInt32>(left) : 0;
+    if (left <= 0) {
+        *timeout = 0;
+        return;
+    }
+    const auto scaled = static_cast<uint64_t>(left) * static_cast<uint64_t>(rtc_time_scale());
+    *timeout = static_cast<SceUInt32>(std::min<uint64_t>(scaled, std::numeric_limits<SceUInt32>::max()));
 }
 
 // Turns a wait result into the value returned to the guest.

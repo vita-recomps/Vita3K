@@ -188,6 +188,8 @@ MenuTranslations build_frontend_translations() {
         { "setting.controls.on_screen_size.help", "Taille des contrôles à l'écran, en pourcentage (50-150)." },
         { "setting.controls.on_screen_opacity.title", "Opacité" },
         { "setting.controls.on_screen_opacity.help", "Opacité des contrôles à l'écran, en pourcentage (10-100)." },
+        { "setting.controls.speed_up_factor.title", "Facteur d'accélération" },
+        { "setting.controls.speed_up_factor.help", "Multiplicateur de vitesse du jeu en maintenant la touche ou le bouton d'accélération (2x, 3x ou 4x). Désactivé en multijoueur Ad Hoc, dans les menus et les dialogues système." },
 
         { "setting.mouse.camera.title", "Caméra souris" },
         { "setting.mouse.camera.help", "Désactivé : la souris ne sert que d'écran tactile et le curseur n'est jamais capturé." },
@@ -406,6 +408,8 @@ MenuTranslations build_frontend_translations() {
         { "setting.controls.on_screen_size.help", "Tamaño de los controles en pantalla, en porcentaje (50-150)." },
         { "setting.controls.on_screen_opacity.title", "Opacidad" },
         { "setting.controls.on_screen_opacity.help", "Opacidad de los controles en pantalla, en porcentaje (10-100)." },
+        { "setting.controls.speed_up_factor.title", "Factor de aceleración" },
+        { "setting.controls.speed_up_factor.help", "Multiplicador de velocidad del juego al mantener la tecla o el botón de aceleración (2x, 3x o 4x). Desactivado en multijugador Ad Hoc, menús y diálogos del sistema." },
 
         { "setting.mouse.camera.title", "Cámara con ratón" },
         { "setting.mouse.camera.help", "No: el ratón solo actúa como pantalla táctil y el cursor nunca se captura." },
@@ -624,6 +628,8 @@ MenuTranslations build_frontend_translations() {
         { "setting.controls.on_screen_size.help", "Größe der Bildschirmsteuerung in Prozent (50-150)." },
         { "setting.controls.on_screen_opacity.title", "Deckkraft" },
         { "setting.controls.on_screen_opacity.help", "Deckkraft der Bildschirmsteuerung in Prozent (10-100)." },
+        { "setting.controls.speed_up_factor.title", "Geschwindigkeitsfaktor" },
+        { "setting.controls.speed_up_factor.help", "Spielgeschwindigkeits-Multiplikator beim Halten der Schnellvorlauf-Taste oder -Schaltfläche (2x, 3x oder 4x). Im Ad-Hoc-Mehrspieler, in Menüs und Systemdialogen deaktiviert." },
 
         { "setting.mouse.camera.title", "Mauskamera" },
         { "setting.mouse.camera.help", "Aus: Die Maus dient nur als Touchscreen und der Cursor wird nie gefangen." },
@@ -842,6 +848,8 @@ MenuTranslations build_frontend_translations() {
         { "setting.controls.on_screen_size.help", "Dimensione dei comandi su schermo in percentuale (50-150)." },
         { "setting.controls.on_screen_opacity.title", "Opacità" },
         { "setting.controls.on_screen_opacity.help", "Opacità dei comandi su schermo in percentuale (10-100)." },
+        { "setting.controls.speed_up_factor.title", "Fattore di accelerazione" },
+        { "setting.controls.speed_up_factor.help", "Moltiplicatore di velocità del gioco tenendo premuto il tasto o pulsante di accelerazione (2x, 3x o 4x). Disattivato nel multigiocatore Ad Hoc, nei menu e nelle finestre di sistema." },
 
         { "setting.mouse.camera.title", "Telecamera mouse" },
         { "setting.mouse.camera.help", "No: il mouse funziona solo come touchscreen e il cursore non viene mai catturato." },
@@ -1060,6 +1068,8 @@ MenuTranslations build_frontend_translations() {
         { "setting.controls.on_screen_size.help", "Tamanho dos controles na tela, em porcentagem (50-150)." },
         { "setting.controls.on_screen_opacity.title", "Opacidade" },
         { "setting.controls.on_screen_opacity.help", "Opacidade dos controles na tela, em porcentagem (10-100)." },
+        { "setting.controls.speed_up_factor.title", "Fator de aceleração" },
+        { "setting.controls.speed_up_factor.help", "Multiplicador de velocidade do jogo ao segurar a tecla ou o botão de aceleração (2x, 3x ou 4x). Desativado no multijogador Ad Hoc, em menus e diálogos do sistema." },
 
         { "setting.mouse.camera.title", "Câmera do mouse" },
         { "setting.mouse.camera.help", "Desligado: o mouse funciona apenas como tela de toque e o cursor nunca é capturado." },
@@ -1278,6 +1288,8 @@ MenuTranslations build_frontend_translations() {
         { "setting.controls.on_screen_size.help", "虛擬按鍵大小百分比（50-150）。" },
         { "setting.controls.on_screen_opacity.title", "不透明度" },
         { "setting.controls.on_screen_opacity.help", "虛擬按鍵不透明度百分比（10-100）。" },
+        { "setting.controls.speed_up_factor.title", "加速倍率" },
+        { "setting.controls.speed_up_factor.help", "按住加速鍵或手把按鈕時的遊戲速度倍率（2x、3x 或 4x）。在 Ad Hoc 多人連線、選單與系統對話框中會自動停用。" },
 
         { "setting.mouse.camera.title", "用滑鼠控制視角" },
         { "setting.mouse.camera.help", "鎖定游標後可移動滑鼠轉動視角。關閉後，滑鼠僅用於模擬觸控。" },
@@ -1496,6 +1508,8 @@ MenuTranslations build_frontend_translations() {
         { "setting.controls.on_screen_size.help", "虚拟按键大小百分比（50-150）。" },
         { "setting.controls.on_screen_opacity.title", "不透明度" },
         { "setting.controls.on_screen_opacity.help", "虚拟按键不透明度百分比（10-100）。" },
+        { "setting.controls.speed_up_factor.title", "加速倍率" },
+        { "setting.controls.speed_up_factor.help", "按住加速键或手柄按钮时的游戏速度倍率（2x、3x 或 4x）。在 Ad Hoc 多人联机、菜单和系统对话框中会自动停用。" },
 
         { "setting.mouse.camera.title", "用鼠标控制视角" },
         { "setting.mouse.camera.help", "锁定光标后可移动鼠标转动视角。关闭后，鼠标仅用于模拟触屏。" },
@@ -1714,6 +1728,8 @@ MenuTranslations build_frontend_translations() {
         { "setting.controls.on_screen_size.help", "가상 버튼 크기 백분율(50-150)." },
         { "setting.controls.on_screen_opacity.title", "불투명도" },
         { "setting.controls.on_screen_opacity.help", "가상 버튼 불투명도 백분율(10-100)." },
+        { "setting.controls.speed_up_factor.title", "배속 배율" },
+        { "setting.controls.speed_up_factor.help", "배속 키나 게임패드 버튼을 누르고 있을 때의 게임 속도 배율(2x, 3x 또는 4x)입니다. Ad Hoc 멀티플레이, 메뉴 및 시스템 대화상자에서는 비활성화됩니다." },
 
         { "setting.mouse.camera.title", "마우스로 시점 조작" },
         { "setting.mouse.camera.help", "커서를 고정한 뒤 마우스로 시점을 움직입니다. 끄면 마우스로 터치 조작만 할 수 있습니다." },
@@ -1923,6 +1939,8 @@ MenuTranslations build_frontend_translations() {
         { "setting.controls.on_screen_size.help", "Размер экранных элементов управления в процентах (50–150)." },
         { "setting.controls.on_screen_opacity.title", "Непрозрачность" },
         { "setting.controls.on_screen_opacity.help", "Непрозрачность экранных элементов управления в процентах (10–100)." },
+        { "setting.controls.speed_up_factor.title", "Множитель ускорения" },
+        { "setting.controls.speed_up_factor.help", "Множитель скорости игры при удержании клавиши или кнопки ускорения (2x, 3x или 4x). Отключается в Ad Hoc-мультиплеере, меню и системных диалогах." },
         { "setting.mouse.camera.title", "Камера мышью" },
         { "setting.mouse.camera.help", "При отключении мышь только имитирует касания, а курсор остаётся свободным." },
         { "setting.mouse.capture_key.title", "Захват курсора" },
@@ -2128,6 +2146,8 @@ MenuTranslations build_frontend_translations() {
         { "setting.controls.on_screen_size.help", "画面上の操作ボタンの大きさを調整します（50～150%）。" },
         { "setting.controls.on_screen_opacity.title", "ボタンの不透明度" },
         { "setting.controls.on_screen_opacity.help", "画面上の操作ボタンの濃さを調整します（10～100%）。" },
+        { "setting.controls.speed_up_factor.title", "早送り倍率" },
+        { "setting.controls.speed_up_factor.help", "早送りキーまたはゲームパッドのボタンを押し続けている間のゲーム速度倍率（2x、3x、4x）。アドホックマルチプレイ、メニュー、システムダイアログ中は無効になります。" },
         { "setting.mouse.camera.title", "マウスでカメラ操作" },
         { "setting.mouse.camera.help", "オフにするとカーソルは固定されず、マウスはタッチ操作専用になります。" },
         { "setting.mouse.capture_key.title", "カーソル固定／解除" },

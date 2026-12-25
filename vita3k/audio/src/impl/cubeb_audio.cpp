@@ -17,6 +17,7 @@
 
 #include "audio/impl/cubeb_audio.h"
 #include "util/log.h"
+#include <rtc/rtc.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -153,6 +154,8 @@ void CubebAudioAdapter::audio_output(AudioOutPort &out_port, const void *buffer)
         return;
 
     if (port.nb_buffers_ready == port.audio_buffers.size()) {
+        if (rtc_time_scale() > 1)
+            return; // drop overflow during fast-forward instead of stalling the guest
         port.cond_var.wait(lock);
         if (out_port.stopping)
             return;
