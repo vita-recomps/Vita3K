@@ -22,6 +22,7 @@
 #include <emuenv/state.h>
 #include <kernel/state.h>
 #include <renderer/state.h>
+#include <rtc/rtc.h>
 
 #include <chrono>
 #include <motion/functions.h>
@@ -123,7 +124,8 @@ static void vblank_sync_thread(EmuEnvState &emuenv) {
     std::chrono::steady_clock::time_point next_vblank{};
 
     while (!display.abort.load()) {
-        const int vblank_rate = std::max(1, display.vblank_rate.load(std::memory_order_relaxed));
+        const int base_vblank_rate = std::max(1, display.vblank_rate.load(std::memory_order_relaxed));
+        const int vblank_rate = std::max(1, base_vblank_rate * rtc_time_scale());
         {
             const std::lock_guard<std::mutex> guard(display.mutex);
 

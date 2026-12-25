@@ -20,6 +20,7 @@
 #include <kernel/sync_primitives.h>
 
 #include <kernel/types.h>
+#include <rtc/rtc.h>
 #include <util/log.h>
 
 SyncPrimitive::SyncPrimitive(SceUInt32 attr, const char *name)
@@ -161,9 +162,7 @@ SceInt32 SimpleEvent::cancel(SceUInt32 *num_wait_threads) {
 // *********
 
 inline uint64_t get_current_time() {
-    return std::chrono::duration_cast<std::chrono::microseconds>(
-        std::chrono::high_resolution_clock::now().time_since_epoch())
-        .count();
+    return rtc_scaled_us();
 }
 
 Timer::Timer(SceUInt32 attr, const char *name)
@@ -253,7 +252,7 @@ SceInt32 Timer::wait(const ThreadStatePtr &thread, SceUInt32 *result_pattern, Sc
         Deadline deadline = Deadline::max();
         if (is_first && next_event != std::numeric_limits<uint64_t>::max()) {
             const uint64_t wait_time = next_event > current_time ? next_event - current_time : 0;
-            deadline = std::chrono::steady_clock::now() + std::chrono::microseconds(wait_time);
+            deadline = std::chrono::steady_clock::now() + std::chrono::microseconds(rtc_scale_wait_us(wait_time));
         }
 
         guard.unlock();
