@@ -29,6 +29,7 @@
 #include <functional>
 #include <overlay/display_manager.h>
 #include <overlay/shader_precompile_progress.h>
+#include <rtc/rtc.h>
 #include <util/log.h>
 #include <util/thread_qos.h>
 
@@ -253,6 +254,7 @@ static void render_loop(renderer::State &state, DisplayState &display, GxmState 
             state.swap_window();
         }
     }
+    auto last_present = std::chrono::steady_clock::now();
     while (!state.render_abort.load(std::memory_order_relaxed)) {
 #ifdef TRACY_ENABLE
         ZoneScopedN("Game rendering");
@@ -264,6 +266,21 @@ static void render_loop(renderer::State &state, DisplayState &display, GxmState 
 
         if (state.render_abort.load(std::memory_order_relaxed))
             break;
+
+        std::vector<std::function<void()>> tasks;
+        {
+            std::lock_guard<std::mutex> lock(state.render_thread_tasks_mutex);
+            tasks.swap(state.render_thread_tasks);
+        }
+
+        const auto now = std::chrono::steady_clock::now();
+        // During fast-forward, throttle swapchain presents to ~60 Hz so VSync (FIFO)
+        // does not cap the guest's frame rate while GXM batches keep draining at full speed.
+        if (rtc_time_scale() > 1 && tasks.empty() && !state.async_flip_requested.load(std::memory_order_relaxed)
+            && now - last_present < std::chrono::milliseconds(16)) {
+            state.should_display = false;
+            continue;
+        }
 
         if (state.overlay_manager) {
             auto precompile = state.overlay_manager->get<overlay::shader_precompile_progress>();
@@ -280,16 +297,10 @@ static void render_loop(renderer::State &state, DisplayState &display, GxmState 
         }
 
         state.render_frame(display, gxm, mem);
-        {
-            std::vector<std::function<void()>> tasks;
-            {
-                std::lock_guard<std::mutex> lock(state.render_thread_tasks_mutex);
-                tasks.swap(state.render_thread_tasks);
-            }
-            for (auto &task : tasks)
-                task();
-        }
+        for (auto &task : tasks)
+            task();
         state.swap_window();
+        last_present = now;
         state.async_flip_requested.store(false, std::memory_order_relaxed);
 
 #ifdef TRACY_ENABLE

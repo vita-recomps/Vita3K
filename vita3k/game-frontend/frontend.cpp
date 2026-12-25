@@ -31,6 +31,7 @@
 #include "repatch.h"
 #include "settings.h"
 #include "settings_menu.h"
+#include "speed_up.h"
 
 #include <app/functions.h>
 #include <app/session_controller.h>
@@ -40,9 +41,12 @@
 #include <cpu/aot.h>
 #include <cpu/aot_abi.h>
 #include <ctrl/state.h>
+#include <dialog/state.h>
 #include <display/state.h>
 #include <emuenv/state.h>
 #include <gxm/state.h>
+#include <net/state.h>
+#include <rtc/rtc.h>
 #include <ime/functions.h>
 #include <io/functions.h>
 #include <io/state.h>
@@ -1364,6 +1368,41 @@ int run(Profile &profile, int argc, char *argv[]) {
     if (!combo_enabled && string_utils::tolower(combo) != "none")
         LOG_WARN("Invalid controls.quick_exit_combo: {}", combo);
     QuickExitHold exit_hold;
+    const auto &speed_key_name = settings.values.get("controls.speed_up_key");
+    const auto speed_key = key_from_name(speed_key_name);
+    if (speed_key == input::PhysicalKeyCode::Unbound && string_utils::tolower(speed_key_name) != "none")
+        LOG_WARN("Invalid controls.speed_up_key: {}", speed_key_name);
+    const auto parse_speed_pad_input = [](const std::string &raw) -> SpeedUpPadInput {
+        const std::string low = string_utils::tolower(raw);
+        if (low == "lefttrigger")
+            return { -1, SDL_GAMEPAD_AXIS_LEFT_TRIGGER };
+        if (low == "righttrigger")
+            return { -1, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER };
+        const int btn = gamepad_button_from_name(raw);
+        return btn >= 0 ? SpeedUpPadInput{ btn, -1 } : SpeedUpPadInput{};
+    };
+    const auto &speed_btn_spec = settings.values.get("controls.speed_up_button");
+    SpeedUpPadBinding speed_pad{};
+    if (string_utils::tolower(speed_btn_spec) != "none" && !speed_btn_spec.empty()) {
+        const auto plus = speed_btn_spec.find('+');
+        if (plus == std::string::npos) {
+            speed_pad.first = parse_speed_pad_input(speed_btn_spec);
+        } else {
+            const auto a = parse_speed_pad_input(speed_btn_spec.substr(0, plus));
+            const auto b = parse_speed_pad_input(speed_btn_spec.substr(plus + 1));
+            if (a.valid() && b.valid() && !(a == b)) {
+                speed_pad.first = a;
+                speed_pad.second = b;
+            }
+        }
+        if (!speed_pad.enabled())
+            LOG_WARN("Invalid controls.speed_up_button: {}", speed_btn_spec);
+    }
+    bool speed_key_held = false;
+    int active_speed_scale = 1;
+    struct SpeedScaleGuard {
+        ~SpeedScaleGuard() { rtc_set_time_scale(1); }
+    } speed_scale_guard;
     std::chrono::steady_clock::time_point select_down{};
 #ifdef __ANDROID__
     const bool swipe_camera_available = !profile.stick_response.points.empty();
@@ -1663,6 +1702,8 @@ int run(Profile &profile, int argc, char *argv[]) {
                 open_menu(true);
                 break;
             }
+            if (speed_key != input::PhysicalKeyCode::Unbound && key_from_scancode(event.key.scancode) == speed_key)
+                speed_key_held = true;
             if (toggle_capture(key_from_scancode(event.key.scancode)))
                 break;
             if (event.key.key == SDLK_ESCAPE && captured)
@@ -1709,6 +1750,8 @@ int run(Profile &profile, int argc, char *argv[]) {
                 keyboard.key(emuenv, event.key.scancode, true);
             break;
         case SDL_EVENT_KEY_UP:
+            if (speed_key != input::PhysicalKeyCode::Unbound && key_from_scancode(event.key.scancode) == speed_key)
+                speed_key_held = false;
             keyboard.key(emuenv, event.key.scancode, false);
             break;
         case SDL_EVENT_MOUSE_MOTION:
@@ -1777,6 +1820,7 @@ int run(Profile &profile, int argc, char *argv[]) {
 #endif
             break;
         case SDL_EVENT_WINDOW_FOCUS_LOST:
+            speed_key_held = false;
             keyboard.release_all(emuenv);
             touch.renderer_focused = false;
             touch.mouse_button_left = false;
@@ -1879,6 +1923,14 @@ int run(Profile &profile, int argc, char *argv[]) {
             // Select (Back, View) held for a second on any gamepad: the menu, open or closed
             bool select = false;
             SDL_JoystickID held = 0;
+            const auto pad_input_down = [](SDL_Gamepad *pad, const SpeedUpPadInput &in) -> bool {
+                if (in.button >= 0)
+                    return SDL_GetGamepadButton(pad, static_cast<SDL_GamepadButton>(in.button));
+                if (in.axis >= 0)
+                    return SDL_GetGamepadAxis(pad, static_cast<SDL_GamepadAxis>(in.axis)) >= 16384;
+                return false;
+            };
+            bool speed_pad_held = false;
             for (const auto &[_, controller] : emuenv.ctrl.controllers) {
                 SDL_Gamepad *pad = controller.controller.get();
                 if (!pad)
@@ -1887,6 +1939,32 @@ int run(Profile &profile, int argc, char *argv[]) {
                 if (combo_enabled && SDL_GetGamepadButton(pad, static_cast<SDL_GamepadButton>(first))
                     && SDL_GetGamepadButton(pad, static_cast<SDL_GamepadButton>(second)))
                     held = SDL_GetGamepadID(pad);
+                if (speed_pad.enabled() && pad_input_down(pad, speed_pad.first)
+                    && (!speed_pad.second.valid() || pad_input_down(pad, speed_pad.second)))
+                    speed_pad_held = true;
+            }
+            bool adhoc_active = false;
+            {
+                const std::lock_guard net_lock(emuenv.netctl.mutex);
+                adhoc_active = emuenv.netctl.adhocState != SCE_NET_CTL_STATE_DISCONNECTED;
+            }
+            bool dialog_running = false;
+            {
+                const std::lock_guard dialog_lock(emuenv.common_dialog.mutex);
+                dialog_running = emuenv.common_dialog.status == SCE_COMMON_DIALOG_STATUS_RUNNING;
+            }
+            bool touch_editor_blocking = false;
+#ifdef __ANDROID__
+            touch_editor_blocking = touch_editor_open;
+#endif
+            const bool speed_blocked = menu || touch_editor_blocking || is_any_ime_active(emuenv)
+                || dialog_running || adhoc_active || emuenv.kernel.is_threads_paused();
+            const int speed_factor = parse_speed_up_factor(settings.values.get("controls.speed_up_factor"));
+            const int target_scale = effective_speed_up_scale(speed_key_held || speed_pad_held, speed_factor, speed_blocked);
+            if (target_scale != active_speed_scale) {
+                rtc_set_time_scale(target_scale);
+                active_speed_scale = target_scale;
+                LOG_INFO("Speed-up: {}x", active_speed_scale);
             }
             const auto now = std::chrono::steady_clock::now();
             if (exit_hold.update(held, now, !menu))
@@ -2069,9 +2147,10 @@ int run(Profile &profile, int argc, char *argv[]) {
         // the same fields as Vita3K's window title, which tools/v3kdrive.py reads
         const auto &cc = emuenv.cfg.current_config;
         const auto size = emuenv.display.next_rendered_frame.image_size;
-        const auto title = fmt::format("{} | {} | {} FPS ({} ms) | {}x{} | {}", ctx.window_name, cc.backend_renderer,
+        const auto title = fmt::format("{} | {} | {} FPS ({} ms) | {}x{} | {}{}", ctx.window_name, cc.backend_renderer,
             emuenv.fps, emuenv.ms_per_frame, static_cast<int>(size.x * cc.resolution_multiplier),
-            static_cast<int>(size.y * cc.resolution_multiplier), cc.screen_filter);
+            static_cast<int>(size.y * cc.resolution_multiplier), cc.screen_filter,
+            active_speed_scale > 1 ? fmt::format(" | {}x", active_speed_scale) : "");
         SDL_SetWindowTitle(window, title.c_str());
     };
 

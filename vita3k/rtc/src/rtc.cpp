@@ -19,10 +19,49 @@
 
 #include <util/log.h>
 
+#include <atomic>
+#include <mutex>
+
+namespace {
+
+std::mutex g_clock_mutex;
+RtcScaledClock g_scaled_clock;
+std::atomic<int> g_time_scale{ 1 };
+
+std::uint64_t steady_now_us() {
+    const auto now = std::chrono::steady_clock::now();
+    return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(now.time_since_epoch()).count());
+}
+
+} // namespace
+
+int rtc_time_scale() {
+    return g_time_scale.load(std::memory_order_relaxed);
+}
+
+void rtc_set_time_scale(int scale) {
+    const std::lock_guard<std::mutex> lock(g_clock_mutex);
+    const int applied = g_scaled_clock.set_scale(scale, steady_now_us());
+    g_time_scale.store(applied, std::memory_order_relaxed);
+}
+
+std::uint64_t rtc_scaled_us() {
+    const std::lock_guard<std::mutex> lock(g_clock_mutex);
+    return g_scaled_clock.now(steady_now_us());
+}
+
+std::uint64_t rtc_scale_wait_us(std::uint64_t guest_us) {
+    if (guest_us == 0)
+        return 0;
+    const int scale = rtc_time_scale();
+    if (scale <= 1)
+        return guest_us;
+    const std::uint64_t scaled = guest_us / static_cast<std::uint64_t>(scale);
+    return scaled > 0 ? scaled : 1;
+}
+
 static std::uint64_t rtc_ticks_since_epoch() {
-    const auto now = std::chrono::high_resolution_clock::now();
-    const auto now_timepoint = std::chrono::time_point_cast<VitaClocks>(now);
-    return now_timepoint.time_since_epoch().count();
+    return rtc_scaled_us();
 }
 
 std::uint64_t rtc_base_ticks() {

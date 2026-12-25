@@ -17,6 +17,7 @@
 
 #include "audio/impl/sdl_audio.h"
 #include "util/log.h"
+#include <rtc/rtc.h>
 #include <SDL3/SDL_audio.h>
 #include <SDL3/SDL_hints.h>
 #include <SDL3/SDL_init.h>
@@ -115,12 +116,21 @@ void SDLAudioAdapter::audio_output(AudioOutPort &out_port, const void *buffer) {
 
     //  Put audio to the port's stream and see how much is left to play.
     SDLAudioOutPort &port = static_cast<SDLAudioOutPort &>(out_port);
+    const int scale = rtc_time_scale();
+    const float target_ratio = static_cast<float>(scale);
+    if (port.freq_ratio != target_ratio) {
+        if (SDL_SetAudioStreamFrequencyRatio(port.stream.get(), target_ratio))
+            port.freq_ratio = target_ratio;
+    }
     // If there's lots of audio left to play, stop this thread.
     // The audio callback will wake it up later when it's running out of data.
+    const int threshold = get_threshold_samples(device_buffer_samples);
     const int samples_available = get_rest_sample(port);
-    if (samples_available > get_threshold_samples(device_buffer_samples)) {
+    if (samples_available > threshold) {
+        if (scale > 1 && samples_available > threshold * 2)
+            return; // drop overflow during fast-forward instead of stalling the guest
         std::unique_lock<std::mutex> lock(port.mutex);
-        port.cond_var.wait_for(lock, std::chrono::microseconds(port.len_microseconds * 2));
+        port.cond_var.wait_for(lock, std::chrono::microseconds(rtc_scale_wait_us(port.len_microseconds * 2)));
         if (out_port.stopping)
             return;
     }

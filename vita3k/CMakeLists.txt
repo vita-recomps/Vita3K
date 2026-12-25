@@ -489,7 +489,7 @@ if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux" OR APPLE OR ANDROID)
 		game-frontend/native_build_check.cpp game-frontend/native_build_check.h
 		game-frontend/importer.cpp game-frontend/importer_apple.cpp game-frontend/importer.h
 		interface.cpp interface.h)
-	target_link_libraries(game-frontend PUBLIC np app audio compat config ctrl dialog display ime lang gdbstub gxm io miniz modules motion ngs overlay packages patch renderer sdl-frontend shader touch util psvpfsparser pugixml::pugixml yaml-cpp SDL3::SDL3)
+	target_link_libraries(game-frontend PUBLIC np app audio compat config ctrl dialog display ime lang gdbstub gxm io miniz modules motion net ngs overlay packages patch renderer sdl-frontend shader touch util psvpfsparser pugixml::pugixml yaml-cpp SDL3::SDL3)
 	if(MSVC)
 		target_compile_options(game-frontend PUBLIC /utf-8)
 	endif()
