@@ -877,7 +877,7 @@ void draw(VKContext &context, SceGxmPrimitiveType type, SceGxmIndexFormat format
         // draws precede the rotating sprites that identify this frame.
         // Keep those layers together without carrying over presentation.
         if (aspect > 0.f && !game_aspect::loading_before_camera && game_aspect::framing == game_aspect::Framing::Camera)
-            fit_ui = game_aspect::is_ui(hash, stride == 24 ? data : nullptr, vertices);
+            fit_ui = game_aspect::is_ui(hash, data, vertices, stride);
         if (fit_ui && data && game_aspect::hud_anchor && game_aspect::hud_anchor(data, vertices, stride, aspect, anchor_x, anchor_y)
             && stride == 24 && vertices == 4 && !get_vertex_stream_layout(program, 0).repack) {
             adjusted_quad = data;
@@ -893,7 +893,7 @@ void draw(VKContext &context, SceGxmPrimitiveType type, SceGxmIndexFormat format
         if (game_aspect::framing == game_aspect::Framing::Expanded && stride == 24 && data) {
             if (!aspect)
                 aspect = game_aspect::drawable.load();
-            fit_ui = aspect > 0.f && game_aspect::is_ui(hash, data, vertices);
+            fit_ui = aspect > 0.f && game_aspect::is_ui(hash, data, vertices, stride);
         }
     }
 

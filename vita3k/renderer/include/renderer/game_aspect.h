@@ -11,7 +11,7 @@ namespace renderer::game_aspect {
 // scenes and presentation, even when the guest is several frames ahead.
 inline std::atomic<float> drawable{ 0 };
 inline std::atomic<bool> enabled{ false };
-inline bool (*is_ui)(const uint8_t *, const uint8_t *, uint32_t) = nullptr;
+inline bool (*is_ui)(const uint8_t *, const uint8_t *, uint32_t, uint32_t) = nullptr;
 // Optional normalized pivot for a complete HUD batch, in guest coordinates.
 // Return true for a sprite that must be fitted before GPU clipping.
 inline bool (*hud_anchor)(const uint8_t *, uint32_t, uint32_t, float, float &, float &) = nullptr;
