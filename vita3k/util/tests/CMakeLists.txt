@@ -104,6 +104,15 @@ target_include_directories(quick_exit_tests PRIVATE ../../game-frontend)
 add_test(NAME quick_exit COMMAND quick_exit_tests)
 set_tests_properties(quick_exit PROPERTIES TIMEOUT 30)
 
+if(TARGET rtc AND NOT CMAKE_CROSSCOMPILING)
+    add_executable(speed_up_tests speed_up_tests.cpp)
+    target_compile_features(speed_up_tests PRIVATE cxx_std_20)
+    target_include_directories(speed_up_tests PRIVATE ../../game-frontend)
+    target_link_libraries(speed_up_tests PRIVATE rtc)
+    add_test(NAME speed_up COMMAND speed_up_tests)
+    set_tests_properties(speed_up PROPERTIES TIMEOUT 30)
+endif()
+
 add_executable(profile_parity_tests profile_parity_tests.cpp)
 target_compile_features(profile_parity_tests PRIVATE cxx_std_20)
 target_compile_definitions(profile_parity_tests PRIVATE

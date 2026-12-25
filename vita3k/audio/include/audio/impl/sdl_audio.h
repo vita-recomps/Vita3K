@@ -46,6 +46,7 @@ using AudioStreamPtr = std::shared_ptr<SDL_AudioStream>;
 
 struct SDLAudioOutPort : public AudioOutPort {
     int channels = 2;
+    float freq_ratio = 1.0f;
     AudioStreamPtr stream;
     SDLAudioAdapter &adapter;
     std::mutex mutex;

@@ -23,6 +23,7 @@
 #include <kernel/sync_primitives.h>
 #include <kernel/types.h>
 #include <packages/functions.h>
+#include <rtc/rtc.h>
 
 #include <chrono>
 #include <thread>
@@ -32,9 +33,7 @@
 TRACY_MODULE_NAME(SceThreadmgr);
 
 inline static uint64_t get_current_time() {
-    return std::chrono::duration_cast<std::chrono::microseconds>(
-        std::chrono::high_resolution_clock::now().time_since_epoch())
-        .count();
+    return rtc_scaled_us();
 }
 
 // Waits on a simple event or a timer, which are both events.
@@ -1188,13 +1187,13 @@ static int delay_thread(KernelState &kernel, SceUID thread_id, SceUInt delay_us)
         return SCE_KERNEL_ERROR_INVALID_ARGUMENT;
 
     const ThreadStatePtr thread = kernel.get_thread(thread_id);
-    const Deadline deadline = std::chrono::steady_clock::now() + std::chrono::microseconds(delay_us);
+    const Deadline deadline = std::chrono::steady_clock::now() + std::chrono::microseconds(rtc_scale_wait_us(delay_us));
     return guest_result(thread->delay_until(deadline, false));
 }
 
 static int delay_thread_cb(KernelState &kernel, SceUID thread_id, SceUInt delay_us) {
     // Time spent in callbacks counts toward the delay
-    const Deadline deadline = std::chrono::steady_clock::now() + std::chrono::microseconds(delay_us);
+    const Deadline deadline = std::chrono::steady_clock::now() + std::chrono::microseconds(rtc_scale_wait_us(delay_us));
     const ThreadStatePtr thread = kernel.get_thread(thread_id);
     return guest_result(thread->delay_until(deadline, true));
 }

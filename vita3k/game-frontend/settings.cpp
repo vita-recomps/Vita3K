@@ -760,6 +760,18 @@ IniSection controls() {
     s.settings.push_back({ "quick_exit_combo", Kind::Text, "leftstick+rightstick", 0, 0, {},
         "Hold two buttons on one gamepad for one second to open exit confirmation. Use two button names\n"
         "from [gamepad] joined by + (no triggers), or none to disable." });
+    SettingSpec speed_factor{ "speed_up_factor", Kind::Choice, "2", 0, 0, { "2", "3", "4" },
+        "Game speed multiplier while holding the speed-up key or gamepad button (2x, 3x, or 4x).\n"
+        "Disabled during Ad Hoc multiplayer, menus, and system dialogs." };
+    speed_factor.title = "Speed-up factor";
+    speed_factor.choice_labels = { "2x", "3x", "4x" };
+    speed_factor.live = true;
+    s.settings.push_back(std::move(speed_factor));
+    s.settings.push_back({ "speed_up_key", Kind::Text, "F3", 0, 0, {},
+        "Hold a key from [keyboard] to speed up the game, or none to disable." });
+    s.settings.push_back({ "speed_up_button", Kind::Text, "none", 0, 0, {},
+        "Hold a gamepad button or trigger (or two joined by +) from [gamepad] to speed up the game,\n"
+        "or none to disable (e.g. rightstick or back+rightshoulder)." });
     return s;
 }
 

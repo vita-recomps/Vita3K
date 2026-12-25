@@ -357,7 +357,9 @@ SettingsMenu::SettingsMenu(const IniLayout &layout, const Values &values, const 
             continue;
         Page page{ section.name, page_title(section.name), {} };
         for (const auto &spec : section.settings) {
-            if (section.name == "controls" && (spec.key == "quick_exit_key" || spec.key == "quick_exit_combo"))
+            if (section.name == "controls"
+                && (spec.key == "quick_exit_key" || spec.key == "quick_exit_combo"
+                    || spec.key == "speed_up_key" || spec.key == "speed_up_button"))
                 continue; // INI only
 #ifdef __ANDROID__
             if (spec.desktop_only || (section.name == "controls" && spec.key == "on_screen_size"))

@@ -19,6 +19,7 @@
 
 #include <util/types.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <string>
@@ -91,6 +92,46 @@ inline time_t rtc_timegm(struct tm *tm) {
     return ret;
 }
 #endif
+
+constexpr int RTC_TIME_SCALE_MIN = 1;
+constexpr int RTC_TIME_SCALE_MAX = 4;
+
+// Piecewise-linear monotonic scaled clock: virtual time advances at `scale` times real time
+// without jumping backwards or forwards when `scale` changes.
+struct RtcScaledClock {
+    bool initialized = false;
+    int scale = 1;
+    std::uint64_t anchor_real_us = 0;
+    std::uint64_t anchor_virt_us = 0;
+
+    static int clamp_scale(int requested) {
+        return std::clamp(requested, RTC_TIME_SCALE_MIN, RTC_TIME_SCALE_MAX);
+    }
+
+    std::uint64_t now(std::uint64_t real_us) {
+        if (!initialized) {
+            initialized = true;
+            anchor_real_us = real_us;
+            anchor_virt_us = real_us;
+            return anchor_virt_us;
+        }
+        const std::uint64_t elapsed = real_us >= anchor_real_us ? (real_us - anchor_real_us) : 0;
+        return anchor_virt_us + elapsed * static_cast<std::uint64_t>(scale);
+    }
+
+    int set_scale(int requested, std::uint64_t real_us) {
+        const int clamped = clamp_scale(requested);
+        anchor_virt_us = now(real_us);
+        anchor_real_us = real_us;
+        scale = clamped;
+        return scale;
+    }
+};
+
+int rtc_time_scale();
+void rtc_set_time_scale(int scale);
+std::uint64_t rtc_scaled_us();
+std::uint64_t rtc_scale_wait_us(std::uint64_t guest_us);
 
 std::uint64_t rtc_base_ticks();
 std::uint64_t rtc_get_ticks(uint64_t base_tick);
