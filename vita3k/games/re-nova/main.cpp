@@ -449,11 +449,14 @@ int main(int argc, char *argv[]) {
             cfg.anisotropic_filtering = 16;
         // Nova's quarter-resolution post-process uses USSE's base-2 exponentials.
         cfg.exp_log_base2 = true;
-        // a draw whose pipeline is still compiling waits for it (up to 250 ms, from a budget that refills
+        // Close-up bridge cutscenes place the camera inside or behind console/chair geometry that
+        // the Vita clips at the near plane; depth clamping draws those polygons at z=0 over actors.
+        cfg.depth_clip = true;
+        // a draw whose pipeline is still compiling waits for it (up to 2000 ms, from a budget that refills
         // at a quarter of the time passing) rather than being skipped: cutscenes, mostly seen once,
-        // showed characters missing until a camera cut. With an empty cache the opening waited 120 ms in
-        // all (54 ms at most in a frame) and drew everything a warm cache draws
-        cfg.pipeline_wait_ms = 250;
+        // showed characters or assets missing on cold shader caches when a burst of 14-20 new pipelines
+        // exceeded the old 250 ms budget on mid-range CPUs/GPUs (RADV Polaris, Ryzen Z1 Extreme).
+        cfg.pipeline_wait_ms = 2000;
     };
     profile.hooks.before_run = [&profile](game_frontend::Context &ctx) {
         ctx.emuenv->ctrl.only_gamepad = ctx.settings->values.get_int("multiplayer.gamepad");
