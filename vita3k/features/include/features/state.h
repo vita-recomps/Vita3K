@@ -38,6 +38,7 @@ struct FeatureState {
     bool clamp_color_varyings = false; ///< Are the COLOR0 and COLOR1 vertex outputs clamped to [0, 1]? (Config::clamp_color_varyings, per game)
     bool zero_init_registers = false; ///< Do the shaders' register banks start at zero instead of undefined? (Config::zero_init_registers, per game)
     bool depth_store_scenes = false; ///< Does a scene that doesn't store its depth-stencil surface leave it unchanged? (Config::depth_store_scenes, per game)
+    bool depth_clip = false; ///< Clip fragments outside [0, 1] against the near/far planes instead of clamping depth? (Config::depth_clip, per game)
 
     bool is_programmable_blending_supported() const {
         return support_shader_interlock || support_texture_barrier || direct_fragcolor;

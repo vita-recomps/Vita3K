@@ -745,6 +745,9 @@ void draw(VKContext &context, SceGxmPrimitiveType type, SceGxmIndexFormat format
             context.refresh_pipeline = true;
         }
 
+        if (new_pipeline == nullptr)
+            context.refresh_pipeline = true;
+
         if (new_pipeline != context.current_pipeline) {
             context.current_pipeline = new_pipeline;
 

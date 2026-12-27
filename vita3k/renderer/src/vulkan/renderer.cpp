@@ -1042,6 +1042,11 @@ void VKState::late_init(const Config &cfg, const std::string_view game_id, MemSt
     if (const char *v = std::getenv("VITA3K_DEPTH_STORE_SCENES"); v && (v[0] == '0' || v[0] == '1'))
         features.depth_store_scenes = v[0] == '1';
     LOG_INFO_IF(features.depth_store_scenes, "Depth: scenes that don't store their depth-stencil surface leave it unchanged");
+    features.depth_clip = cfg.depth_clip;
+    // VITA3K_DEPTH_CLIP=0 or 1 overrides the game's choice (debugging aid)
+    if (const char *v = std::getenv("VITA3K_DEPTH_CLIP"); v && (v[0] == '0' || v[0] == '1'))
+        features.depth_clip = v[0] == '1';
+    LOG_INFO_IF(features.depth_clip, "Depth: near/far plane clipping enabled (depth clamp off)");
     pipeline_cache.pipeline_wait_ms = cfg.pipeline_wait_ms;
     // VITA3K_PIPELINE_WAIT_MS=<ms> overrides the game's choice (debugging aid)
     if (const char *v = std::getenv("VITA3K_PIPELINE_WAIT_MS"); v && *v)
@@ -1398,6 +1403,7 @@ uint32_t VKState::get_features_mask() {
             bool use_rgb_attributes : 1;
             bool use_scaled_attributes : 1;
             bool exp_log_base2 : 1;
+            bool depth_clip : 1;
         };
         uint32_t value;
     } features_mask;
@@ -1410,6 +1416,7 @@ uint32_t VKState::get_features_mask() {
     features_mask.use_rgb_attributes = features.support_rgb_attributes;
     features_mask.use_scaled_attributes = pipeline_cache.support_scaled_vertex_attribute;
     features_mask.exp_log_base2 = features.exp_log_base2;
+    features_mask.depth_clip = features.depth_clip;
 
     return features_mask.value;
 }

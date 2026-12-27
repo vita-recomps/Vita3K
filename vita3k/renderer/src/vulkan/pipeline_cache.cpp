@@ -903,8 +903,8 @@ vk::Pipeline PipelineCache::compile_pipeline(SceGxmPrimitiveType type, vk::Rende
     const bool use_shader_interlock = state.features.support_shader_interlock && reads_framebuffer(*gxm_fragment_shader, fragment_program);
 
     const vk::PipelineRasterizationStateCreateInfo rasterizer{
-        // the PS Vita clamps depth below 0 instead of clipping (the shader recompiler leaves it to this)
-        .depthClampEnable = state.features.support_depth_clamp,
+        // unless depth_clip is enabled for the game, the PS Vita clamps depth below 0 instead of clipping
+        .depthClampEnable = !state.features.depth_clip && state.features.support_depth_clamp,
         .polygonMode = translate_polygon_mode(record.front_polygon_mode),
         .cullMode = translate_cull_mode(record.cull_mode),
         // front face is always counter clockwise
@@ -1016,14 +1016,22 @@ vk::Pipeline PipelineCache::retrieve_pipeline(VKContext &context, SceGxmPrimitiv
     // if the pipeline is in the pipeline cache, we can expect its creation time to be almost instantaneous
     bool already_in_cache = false;
 
+    // When pipeline_wait_ms is enabled, never defer draws targeting a newly created or
+    // infrequently rendered surface (such as one-shot character texture compositing): skipping
+    // them can leave models or textures missing for the entire scene.
+    const bool allow_async = consider_for_async && (pipeline_wait_ms == 0 || can_use_deferred_compilation);
+
     auto it = pipelines.find(key);
     if (it != pipelines.end()) {
         if (it->second != nullptr) {
-            if (it->second == pipeline_compiling)
+            if (it->second == pipeline_compiling) {
                 // pipeline is still compiling
+                if (!allow_async)
+                    return wait_for_pipeline(it->second, true);
                 return pipeline_wait_ms > 0 ? wait_for_pipeline(it->second) : nullptr;
-            else
+            } else {
                 return it->second;
+            }
         }
         already_in_cache = true;
     } else {
@@ -1039,8 +1047,7 @@ vk::Pipeline PipelineCache::retrieve_pipeline(VKContext &context, SceGxmPrimitiv
     context.shader_hints.color_format = record.color_surface.colorFormat;
     context.shader_hints.attributes = &vertex_program_gxm.attributes;
 
-    // note: the flag can_use_deferred_compilation is not considered here because it causes way too many false positives
-    const bool compile_pipeline_async = !already_in_cache && consider_for_async && use_async_compilation;
+    const bool compile_pipeline_async = !already_in_cache && allow_async && use_async_compilation;
 
     if (compile_pipeline_async) {
         // create the pipeline compile request
@@ -1086,10 +1093,21 @@ vk::Pipeline PipelineCache::retrieve_pipeline(VKContext &context, SceGxmPrimitiv
 // to pipeline_wait_ms: a single new pipeline waits for as long as it takes (up to that), while a burst
 // of them, as when a level loads, can't take more than a quarter of the time; past that, draws are
 // skipped as before.
-vk::Pipeline PipelineCache::wait_for_pipeline(vk::Pipeline &slot) {
+vk::Pipeline PipelineCache::wait_for_pipeline(vk::Pipeline &slot, bool unbounded) {
     const renderer::frame_stats::Timer timer(renderer::frame_stats::pipeline_wait_us);
     constexpr uint64_t compiling = ~0ULL;
     std::atomic_ref<uint64_t> value(*reinterpret_cast<uint64_t *>(&slot));
+    if (unbounded) {
+        uint64_t pipeline;
+        {
+            std::unique_lock<std::mutex> lock(compiled_mutex);
+            compiled.wait(lock, [&] {
+                pipeline = value.load(std::memory_order_acquire);
+                return pipeline != compiling;
+            });
+        }
+        return std::bit_cast<vk::Pipeline>(pipeline);
+    }
     const auto start = std::chrono::steady_clock::now();
     const double refill = 0.25 * std::chrono::duration<double, std::milli>(start - wait_budget_time).count();
     wait_budget_ms = std::min(static_cast<double>(pipeline_wait_ms), wait_budget_ms + refill);

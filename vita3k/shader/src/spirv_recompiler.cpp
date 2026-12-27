@@ -1935,7 +1935,7 @@ static spv::Function *make_vert_finalize_function(spv::Builder &b, const SpirvSh
                     // fragment; clamping the vertex here instead breaks clipping for triangles crossing the
                     // near plane (their z no longer varies linearly), which shifts their clipped vertices
                     // and garbles their attributes (ss-delta: ST03A's water while the camera skims it)
-                    if (!features.support_depth_clamp)
+                    if (!features.support_depth_clamp && !features.depth_clip)
                         z = b.createBuiltinCall(f32, utils.std_builtins, GLSLstd450FMax, { z, zero });
 
                     if (!translation_state.is_vulkan) {

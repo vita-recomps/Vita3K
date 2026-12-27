@@ -77,6 +77,9 @@ struct Config {
     // on the hardware, where only a store writes it to memory (FeatureState::depth_store_scenes); set by a
     // game's front end, not saved in config.yml
     bool depth_store_scenes = false;
+    // depth: clip fragments outside [0, 1] against the near/far planes instead of clamping them
+    // (FeatureState::depth_clip); set by a game's front end, not saved in config.yml
+    bool depth_clip = false;
     // pipelines: a draw whose pipeline is still being compiled in the background waits up to this many
     // milliseconds for it instead of being skipped, from a budget that refills at a quarter of the time
     // that passes (PipelineCache::pipeline_wait_ms); set by a game's front end, not saved in config.yml

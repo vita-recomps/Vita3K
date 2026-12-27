@@ -113,7 +113,7 @@ private:
     // signalled by the compile threads each time a pipeline is done
     std::mutex compiled_mutex;
     std::condition_variable compiled;
-    vk::Pipeline wait_for_pipeline(vk::Pipeline &slot);
+    vk::Pipeline wait_for_pipeline(vk::Pipeline &slot, bool unbounded = false);
 
 public:
     // if not 0, next time the pipeline cache should be saved (in seconds since epoch)
