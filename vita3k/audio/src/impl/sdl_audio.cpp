@@ -17,10 +17,10 @@
 
 #include "audio/impl/sdl_audio.h"
 #include "util/log.h"
-#include <rtc/rtc.h>
 #include <SDL3/SDL_audio.h>
 #include <SDL3/SDL_hints.h>
 #include <SDL3/SDL_init.h>
+#include <rtc/rtc.h>
 
 #include <cstdlib>
 #include <string_view>
