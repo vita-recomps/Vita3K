@@ -45,14 +45,13 @@
 #include <display/state.h>
 #include <emuenv/state.h>
 #include <gxm/state.h>
-#include <net/state.h>
-#include <rtc/rtc.h>
 #include <ime/functions.h>
 #include <io/functions.h>
 #include <io/state.h>
 #include <kernel/state.h>
 #include <mem/functions.h>
 #include <modules/module_parent.h>
+#include <net/state.h>
 #include <overlay/display_manager.h>
 #include <overlay/font.h>
 #include <packages/functions.h>
@@ -60,6 +59,7 @@
 #include <packages/pkg.h>
 #include <renderer/state.h>
 #include <renderer/texture_cache.h>
+#include <rtc/rtc.h>
 #include <sdl-frontend/session.h>
 #include <touch/state.h>
 #include <util/log.h>
