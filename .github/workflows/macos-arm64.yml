@@ -1,0 +1,71 @@
+name: macOS ARM64 CI
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Weekly non-blocking check to catch Apple/MoltenVK/CMake drift before release day.
+    - cron: "0 4 * * 1"
+
+env:
+  BUILD_CONFIG: Release
+  QT_VERSION: '6.11.0'
+
+concurrency:
+  group: macos-arm64-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos-arm64:
+    name: Desktop (macos-arm64)
+    runs-on: macos-latest
+    if: github.repository == 'vita-recomps/Vita3K'
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          submodules: recursive
+
+      - name: Restore cache
+        uses: actions/cache@v6
+        with:
+          path: ~/Library/Caches/ccache
+          key: cache-macos-arm64-${{ env.BUILD_CONFIG }}-${{ hashFiles('CMakeLists.txt', 'CMakePresets.json', 'cmake/**', '.ci/**', '.github/workflows/macos-arm64.yml', 'vcpkg.json') }}
+          restore-keys: |
+            cache-macos-arm64-${{ env.BUILD_CONFIG }}-
+
+      - name: Set up build environment (macOS)
+        run: bash ./.ci/setup-macos.sh
+
+      - name: Reset ccache statistics
+        run: ccache -z
+
+      - name: Install Qt 6.11.0
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          modules: qtmultimedia
+          cache: true
+          install-deps: 'false'
+
+      - name: Build desktop target (macOS ARM64)
+        run: bash ./.ci/build-desktop.sh --preset ci-macos-arm64 --config ${{ env.BUILD_CONFIG }}
+
+      - name: Compute artifact paths
+        shell: bash
+        run: |
+          echo "GIT_SHORT_SHA=$(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
+          echo "ARTIFACT_NAME=vita3k-$(git rev-parse --short HEAD)-macos-arm64" >> "$GITHUB_ENV"
+          echo "ARTIFACT_DIR=artifacts/vita3k-$(git rev-parse --short HEAD)-macos-arm64" >> "$GITHUB_ENV"
+
+      - name: Stage desktop artifact (macOS ARM64)
+        run: bash ./.ci/package-desktop.sh --platform macos-arm64 --preset ci-macos-arm64 --config ${{ env.BUILD_CONFIG }} --output-dir "${{ env.ARTIFACT_DIR }}"
+
+      - name: Print ccache statistics
+        run: ccache -s
+
+      - name: Upload desktop artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.ARTIFACT_NAME }}
+          path: ${{ env.ARTIFACT_DIR }}
