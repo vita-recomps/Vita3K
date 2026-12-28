@@ -1,0 +1,43 @@
+name: Retry Mac jobs
+
+on:
+  workflow_run:
+    workflows: ["Build CI"]
+    types: [completed]
+    branches: [games]
+  schedule:
+    # Catch missed events and retries that did not trigger a new workflow_run.
+    - cron: "17,47 * * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Report the decision without restarting jobs
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  checks: read
+  actions: write
+
+concurrency: retry-mac-jobs
+
+jobs:
+  retry:
+    if: >-
+      github.repository == 'vita-recomps/Vita3K' &&
+      github.ref == 'refs/heads/games' &&
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.event == 'push' &&
+        contains(fromJSON('["failure","cancelled"]'), github.event.workflow_run.conclusion)))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .ci
+      - name: Check latest games build for runner shortages
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 .ci/retry_mac_jobs.py ${{ inputs.dry_run && '--dry-run' || '' }}
