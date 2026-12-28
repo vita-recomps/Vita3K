@@ -54,18 +54,6 @@ jobs:
             cache_path: C:\msys2-ccache
             qt_install_deps: 'false'
 
-          - platform: macos-x64
-            runs_on: macos-latest
-            cmake_preset: ci-macos-x64
-            cache_path: ~/Library/Caches/ccache
-            qt_install_deps: 'false'
-
-          - platform: macos-arm64
-            runs_on: macos-latest
-            cmake_preset: ci-macos-arm64
-            cache_path: ~/Library/Caches/ccache
-            qt_install_deps: 'false'
-
     steps:
       - uses: actions/checkout@v7
         with:
@@ -84,10 +72,6 @@ jobs:
       - name: Set up build environment (Linux)
         run: bash ./.ci/setup-linux.sh ${{ matrix.arch }} with-appimage
         if: startsWith(matrix.platform, 'linux-')
-
-      - name: Set up build environment (macOS)
-        run: bash ./.ci/setup-macos.sh
-        if: startsWith(matrix.platform, 'macos-')
 
       - name: Set up build environment (Windows MSVC)
         shell: pwsh
@@ -134,10 +118,6 @@ jobs:
             qt6-svg:p
             qt6-tools:p
 
-      - name: Reset ccache statistics
-        run: ccache -z
-        if: startsWith(matrix.platform, 'macos-')
-
       - name: Install Qt 6.11.0 (Windows MSVC)
         uses: jurplel/install-qt-action@v4
         if: matrix.platform == 'windows-x64'
@@ -160,11 +140,11 @@ jobs:
           cache: true
           install-deps: ${{ matrix.qt_install_deps }}
 
-      - name: Build desktop target (Linux/macOS)
+      - name: Build desktop target (Linux)
         env:
           VITA3K_LINUXDEPLOY_COMMAND: ${{ matrix.linuxdeploy_command }}
         run: bash ./.ci/build-desktop.sh --preset ${{ matrix.cmake_preset }} --config ${{ env.BUILD_CONFIG }}
-        if: startsWith(matrix.platform, 'linux-') || startsWith(matrix.platform, 'macos-')
+        if: startsWith(matrix.platform, 'linux-')
 
       - name: Build desktop target (Windows MSVC)
         shell: bash
@@ -186,9 +166,9 @@ jobs:
           echo "ARTIFACT_NAME=vita3k-$(git rev-parse --short HEAD)-${{ matrix.platform }}" >> "$GITHUB_ENV"
           echo "ARTIFACT_DIR=artifacts/vita3k-$(git rev-parse --short HEAD)-${{ matrix.platform }}" >> "$GITHUB_ENV"
 
-      - name: Stage desktop artifact (Linux/macOS)
+      - name: Stage desktop artifact (Linux)
         run: bash ./.ci/package-desktop.sh --platform ${{ matrix.platform }} --preset ${{ matrix.cmake_preset }} --config ${{ env.BUILD_CONFIG }} --output-dir "${{ env.ARTIFACT_DIR }}"
-        if: startsWith(matrix.platform, 'linux-') || startsWith(matrix.platform, 'macos-')
+        if: startsWith(matrix.platform, 'linux-')
 
       - name: Stage desktop artifact (Windows MSVC)
         shell: bash
@@ -199,10 +179,6 @@ jobs:
         shell: msys2 {0}
         run: bash ./.ci/package-desktop.sh --platform ${{ matrix.platform }} --preset ${{ matrix.cmake_preset }} --config ${{ env.BUILD_CONFIG }} --output-dir "${{ env.ARTIFACT_DIR }}"
         if: matrix.platform == 'windows-arm64'
-
-      - name: Print ccache statistics
-        run: ccache -s
-        if: startsWith(matrix.platform, 'macos-')
 
       - name: Print sccache statistics
         run: sccache --show-stats
