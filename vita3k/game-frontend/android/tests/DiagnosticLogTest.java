@@ -64,9 +64,26 @@ public class DiagnosticLogTest {
             if (!DiagnosticLog.tail(f.toFile(), 192 * 1024)
                     .equals("[network line omitted]\n[network line omitted]\n" + status + "\r\n" + module + "\r\n"))
                 throw new AssertionError("CRLF peer addresses redacted and other lines kept");
+            // Redacted comment lines ([network line omitted]) must not clobber the active INI section
+            String iniSample = "[debug]\n"
+                    + "shader_blend = auto\n"
+                    + "; Every Ad Hoc Play packet sent and received in ss-delta/vita3k.log, for a connection problem\n"
+                    + "net_trace = false\n"
+                    + "gpu = 0\n"
+                    + "gpu_driver = system\n";
+            Files.writeString(f, iniSample);
+            String[][] allowlist = {
+                { "debug", "shader_blend" },
+                { "debug", "gpu" },
+                { "debug", "gpu_driver" },
+            };
+            String filtered = DiagnosticLog.filterIniAllowlist(DiagnosticLog.tail(f.toFile(), 256 * 1024), allowlist);
+            String expectedFiltered = "[debug]\nshader_blend = auto\ngpu = 0\ngpu_driver = system\n";
+            if (!filtered.equals(expectedFiltered))
+                throw new AssertionError("INI allowlist after redacted comment: got " + filtered);
             System.out.println(
                     "PASS: bounded tail, key-line redaction, input preserved, partial-line"
-                            + " handling, invalid limit, redact helper, peer-address redaction");
+                            + " handling, invalid limit, redact helper, peer-address redaction, INI allowlist");
         } finally {
             Files.deleteIfExists(f);
         }

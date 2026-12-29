@@ -309,31 +309,9 @@ public final class ImportDiagnostics {
         text.append("\n--- ").append(ini.getName()).append(" (allowlisted settings, last modified ")
                 .append(new Date(ini.lastModified())).append(") ---\n");
         try {
-            String section = "";
-            String written = null;
-            StringBuilder kept = new StringBuilder();
-            for (String line : DiagnosticLog.tail(ini, SETTINGS_BYTES).split("\n")) {
-                String trimmed = line.trim();
-                if (trimmed.startsWith("[")) {
-                    section = trimmed;
-                    continue;
-                }
-                if (trimmed.isEmpty() || trimmed.startsWith(";") || trimmed.startsWith("#"))
-                    continue;
-                int equals = trimmed.indexOf('=');
-                if (equals <= 0)
-                    continue;
-                String key = trimmed.substring(0, equals).trim().toLowerCase(Locale.US);
-                for (String[] allowed : SETTINGS_ALLOWLIST)
-                    if (section.equalsIgnoreCase("[" + allowed[0] + "]") && key.equals(allowed[1])) {
-                        if (!allowed[0].equals(written)) {
-                            kept.append('[').append(allowed[0]).append("]\n");
-                            written = allowed[0];
-                        }
-                        kept.append(trimmed).append('\n');
-                    }
-            }
-            text.append(kept.length() == 0 ? "no allowlisted setting is set\n" : kept);
+            String kept = DiagnosticLog.filterIniAllowlist(
+                    DiagnosticLog.tail(ini, SETTINGS_BYTES), SETTINGS_ALLOWLIST);
+            text.append(kept.isEmpty() ? "no allowlisted setting is set\n" : kept);
         } catch (IOException error) {
             text.append("Cannot read settings: ").append(error).append('\n');
         }
