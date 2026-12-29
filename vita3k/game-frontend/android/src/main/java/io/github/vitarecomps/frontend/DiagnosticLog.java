@@ -91,4 +91,36 @@ final class DiagnosticLog {
         return NETWORK_CONTEXT.matcher(message).find()
                 && (HOSTNAME.matcher(message).find() || UNRESOLVED_PEER.matcher(message).find());
     }
+
+    /** Keeps only allowlisted [section] key = value entries from a redacted INI snapshot. */
+    static String filterIniAllowlist(String redactedIni, String[][] allowlist) {
+        String section = "";
+        String written = null;
+        StringBuilder kept = new StringBuilder();
+        for (String line : redactedIni.split("\n")) {
+            String trimmed = line.trim();
+            if (trimmed.equals("[network line omitted]") || trimmed.equals("[key line omitted]"))
+                continue;
+            if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+                section = trimmed;
+                continue;
+            }
+            if (trimmed.isEmpty() || trimmed.startsWith(";") || trimmed.startsWith("#"))
+                continue;
+            int equals = trimmed.indexOf('=');
+            if (equals <= 0)
+                continue;
+            String key = trimmed.substring(0, equals).trim().toLowerCase(java.util.Locale.US);
+            for (String[] allowed : allowlist) {
+                if (section.equalsIgnoreCase("[" + allowed[0] + "]") && key.equals(allowed[1])) {
+                    if (!allowed[0].equals(written)) {
+                        kept.append('[').append(allowed[0]).append("]\n");
+                        written = allowed[0];
+                    }
+                    kept.append(trimmed).append('\n');
+                }
+            }
+        }
+        return kept.toString();
+    }
 }

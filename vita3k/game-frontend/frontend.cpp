@@ -924,8 +924,6 @@ int run(Profile &profile, int argc, char *argv[]) {
     }
 
 #ifdef __ANDROID__
-    // Vulkan driver packages a PC put in drivers/, into the app's internal storage ([debug] gpu_driver)
-    const std::string new_driver_package = android_install_driver_packages(ctx.exe_dir);
     apply_android_env(ctx.exe_dir);
 #endif
     // --dump-elfs: no recompiled modules, everything on the JIT, as the desktop setup has always run it
@@ -980,30 +978,6 @@ int run(Profile &profile, int argc, char *argv[]) {
         set_env("VITA3K_HITCH_MS", std::to_string(settings.hitch_log_ms));
     cfg.disable_surface_sync = settings.surface_sync == 3;
     cfg.memory_mapping = "double-buffer";
-#ifdef __ANDROID__
-    // If a new or updated driver package was just installed while gpu_driver was stuck on system
-    // (for example, after an earlier startup crash guard fallback), switch back to auto so it takes effect.
-    if (!new_driver_package.empty() && settings.gpu_driver == "system") {
-        LOG_INFO("New Vulkan driver package '{}' installed; switching [debug] gpu_driver from system back to auto", new_driver_package);
-        settings.gpu_driver = "auto";
-        settings.values.values["debug.gpu_driver"] = "auto";
-        std::string error;
-        if (!save_setting(settings_file(ctx.exe_dir, profile.id, ctx.player), "debug", "gpu_driver", "auto", error))
-            LOG_ERROR("Settings: {}", error);
-    }
-    // a Turnip build or another libadrenotools package in the app's files/driver/ (ss-delta 09-android)
-    cfg.custom_driver_name = android_gpu_driver(settings.gpu_driver);
-    if (const std::string crashed = android_driver_check_and_arm_startup(cfg.custom_driver_name); !crashed.empty()) {
-        LOG_WARN("Vulkan driver '{}' crashed during the previous startup; falling back to the device's own driver and resetting [debug] gpu_driver = system", crashed);
-        cfg.custom_driver_name.clear();
-        settings.gpu_driver = "system";
-        settings.values.values["debug.gpu_driver"] = "system";
-        std::string error;
-        if (!save_setting(settings_file(ctx.exe_dir, profile.id, ctx.player), "debug", "gpu_driver", "system", error))
-            LOG_ERROR("Settings: {}", error);
-    }
-    LOG_INFO("Vulkan driver: {} ([debug] gpu_driver = {})", cfg.custom_driver_name.empty() ? "the system's" : cfg.custom_driver_name, settings.gpu_driver);
-#endif
     // a pipeline seen for the first time is compiled in the background (its draws are skipped
     // meanwhile) and kept in the pipeline cache next to the executable; no on-screen notice
     cfg.async_pipeline_compilation = true;
@@ -1251,6 +1225,36 @@ int run(Profile &profile, int argc, char *argv[]) {
 
     if (profile.hooks.before_run)
         profile.hooks.before_run(ctx);
+
+#ifdef __ANDROID__
+    // Unpack Vulkan driver packages and arm the startup crash guard only when actually launching the
+    // renderer — never during non-rendering CLI steps (--install-firmware, --install-content,
+    // --remove-mods) or before early validation exits, which return without ever clearing .pending
+    // and would otherwise make the next run falsely fall back to [debug] gpu_driver = system (ss-delta #97).
+    const std::string new_driver_package = android_install_driver_packages(ctx.exe_dir);
+    if (!new_driver_package.empty() && settings.gpu_driver == "system") {
+        LOG_INFO("New Vulkan driver package '{}' installed; switching [debug] gpu_driver from system back to auto", new_driver_package);
+        settings.gpu_driver = "auto";
+        settings.values.values["debug.gpu_driver"] = "auto";
+        std::string error;
+        if (!save_setting(settings_file(ctx.exe_dir, profile.id, ctx.player), "debug", "gpu_driver", "auto", error))
+            LOG_ERROR("Settings: {}", error);
+    }
+    // a Turnip build or another libadrenotools package in the app's files/driver/ (ss-delta 09-android)
+    std::string custom_driver = android_gpu_driver(settings.gpu_driver);
+    if (const std::string crashed = android_driver_check_and_arm_startup(custom_driver); !crashed.empty()) {
+        LOG_WARN("Vulkan driver '{}' crashed during the previous startup; falling back to the device's own driver and resetting [debug] gpu_driver = system", crashed);
+        custom_driver.clear();
+        settings.gpu_driver = "system";
+        settings.values.values["debug.gpu_driver"] = "system";
+        std::string error;
+        if (!save_setting(settings_file(ctx.exe_dir, profile.id, ctx.player), "debug", "gpu_driver", "system", error))
+            LOG_ERROR("Settings: {}", error);
+    }
+    emuenv.cfg.custom_driver_name = custom_driver;
+    emuenv.cfg.current_config.custom_driver_name = custom_driver;
+    LOG_INFO("Vulkan driver: {} ([debug] gpu_driver = {})", custom_driver.empty() ? "the system's" : custom_driver, settings.gpu_driver);
+#endif
 
     // window: size and fullscreen from the settings, F11 or Alt+Enter switch, frame rate in the title
     SDL_Window *window = nullptr;
